@@ -1,0 +1,150 @@
+package protocol
+
+// xrayInboundSchema assembles the JSON Schema shared by Xray-native drivers.
+// extraProperties and extraRules are JSON fragments that start with a comma, or
+// are empty. ValidateInbound remains authoritative: rules that JSON Schema
+// cannot express, such as key pairs matching, are only checked there.
+func xrayInboundSchema(title, extraProperties, extraRules string) []byte {
+	return []byte(`{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "` + title + `",
+  "type": "object",
+  "required": ["tag", "listen_port", "network", "security"],
+  "properties": {
+    "tag": {"type": "string", "title": "Tag", "minLength": 1},
+    "listen_port": {"type": "integer", "title": "Listen port", "minimum": 1, "maximum": 65535},
+    "network": {"type": "string", "title": "Transport", "enum": ["tcp", "raw", "xhttp", "ws"], "default": "tcp"},
+    "security": {"type": "string", "title": "Security", "enum": ["reality", "tls"], "default": "reality"},
+    "transport_params": {
+      "type": "object",
+      "title": "Transport parameters",
+      "additionalProperties": false,
+      "properties": {
+        "server": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "host": {"type": "string", "title": "HTTP host"},
+            "path": {"type": "string", "title": "HTTP path", "default": "/"},
+            "mode": {"type": "string", "title": "XHTTP mode", "enum": ["", "stream-one"], "default": "stream-one"},
+            "xPaddingBytes": {"$ref": "#/$defs/range"},
+            "noSSEHeader": {"type": "boolean", "default": false},
+            "scMaxEachPostBytes": {"$ref": "#/$defs/range"}
+          }
+        },
+        "client": {
+          "type": "object",
+          "additionalProperties": false,
+          "not": {"required": ["xmux", "extra"], "properties": {"extra": {"required": ["xmux"]}}},
+          "properties": {
+            "xPaddingBytes": {"$ref": "#/$defs/range"},
+            "xmux": {"$ref": "#/$defs/xmux"},
+            "extra": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {"xmux": {"$ref": "#/$defs/xmux"}}
+            }
+          }
+        }
+      }
+    },
+    "reality_target": {"type": "string", "title": "Reality target", "description": "host:port of the camouflage site"},
+    "reality_xver": {"type": "integer", "title": "PROXY protocol version", "minimum": 0, "maximum": 2, "default": 0},
+    "reality_private_key": {"type": "string", "title": "Reality private key", "writeOnly": true},
+    "reality_public_key": {"type": "string", "title": "Reality public key"},
+    "reality_short_ids": {
+      "type": "array",
+      "title": "Reality short IDs",
+      "items": {"type": "string", "pattern": "^([0-9a-fA-F]{2}){0,8}$"}
+    },
+    "reality_fingerprint": {
+      "type": "string",
+      "title": "Client TLS fingerprint",
+      "enum": ["", "chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized"],
+      "default": "firefox"
+    },
+    "sni_pool": {
+      "type": "array",
+      "title": "SNI pool",
+      "description": "Exact server names, without wildcards",
+      "items": {"$ref": "#/$defs/fqdn"}
+    },
+    "settings": {
+      "type": "object",
+      "title": "TLS settings",
+      "additionalProperties": false,
+      "properties": {
+        "certificates": {
+          "type": "array",
+          "title": "Certificates",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["certificate_file", "key_file"],
+            "properties": {
+              "certificate_file": {"type": "string", "title": "Certificate file on the node", "pattern": "^/"},
+              "key_file": {"type": "string", "title": "Key file on the node", "pattern": "^/"}
+            }
+          }
+        }
+      }
+    }` + extraProperties + `
+  },
+  "allOf": [
+    {
+      "if": {"required": ["security"], "properties": {"security": {"const": "reality"}}},
+      "then": {
+        "required": ["reality_target", "reality_private_key", "reality_public_key", "reality_short_ids", "sni_pool"],
+        "properties": {
+          "network": {"enum": ["tcp", "raw", "xhttp"]},
+          "reality_target": {"minLength": 1},
+          "reality_private_key": {"pattern": "^[A-Za-z0-9_-]{43}$"},
+          "reality_public_key": {"pattern": "^[A-Za-z0-9_-]{43}$"},
+          "reality_short_ids": {"minItems": 1},
+          "sni_pool": {"minItems": 1}
+        }
+      }
+    },
+    {
+      "if": {"required": ["security"], "properties": {"security": {"const": "tls"}}},
+      "then": {
+        "required": ["settings"],
+        "properties": {
+          "settings": {"required": ["certificates"], "properties": {"certificates": {"minItems": 1}}}
+        }
+      }
+    },
+    {
+      "if": {"required": ["network"], "properties": {"network": {"const": "ws"}}},
+      "then": {"properties": {"security": {"const": "tls"}, "sni_pool": {"maxItems": 0}}}
+    }` + extraRules + `
+  ],
+  "$defs": {
+    "fqdn": {
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
+    },
+    "range": {
+      "description": "An integer, or a string from-to",
+      "oneOf": [
+        {"type": "integer", "minimum": 0},
+        {"type": "string", "pattern": "^[0-9]+(-[0-9]+)?$"}
+      ]
+    },
+    "xmux": {
+      "type": "object",
+      "additionalProperties": false,
+      "not": {"required": ["maxConcurrency", "maxConnections"]},
+      "properties": {
+        "maxConcurrency": {"$ref": "#/$defs/range"},
+        "maxConnections": {"$ref": "#/$defs/range"},
+        "cMaxReuseTimes": {"$ref": "#/$defs/range"},
+        "hMaxRequestTimes": {"$ref": "#/$defs/range"},
+        "hMaxReusableSecs": {"$ref": "#/$defs/range"},
+        "hKeepAlivePeriod": {"type": "integer"}
+      }
+    }
+  }
+}`)
+}

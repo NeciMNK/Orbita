@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Go Test, Lint & License Gate
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: stratum
+          POSTGRES_PASSWORD: stratum_test_password
+          POSTGRES_DB: stratum_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Download modules
+        run: go mod download
+
+      - name: Run unit tests with race detector
+        env:
+          CI: "true"
+          TEST_PG_DSN: postgres://stratum:stratum_test_password@127.0.0.1:5432/stratum_test?sslmode=disable
+        run: go test -race -v ./...
+
+      - name: Build panel and agent binaries
+        run: |
+          go build ./cmd/panel
+          go build ./cmd/agent
+
+      - name: Lint Go
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: latest
+
+      - name: Check Go dependency licenses (no GPL/AGPL)
+        run: |
+          go install github.com/google/go-licenses@latest
+          go-licenses check ./... --disallowed_types=forbidden,restricted
+
+  frontend:
+    name: Frontend Typecheck, Build & License Gate
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci || npm install
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Check npm dependency licenses (no GPL/AGPL)
+        run: npx --yes license-checker --production --failOn "GPL;AGPL;LGPL"

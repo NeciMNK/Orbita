@@ -1,0 +1,289 @@
+openapi: 3.1.0
+info:
+  title: Stratum Panel API
+  version: 0.1.0
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+servers:
+  - url: /api/v1
+paths:
+  /health:
+    get:
+      summary: Health check
+      operationId: getHealth
+      responses:
+        "200":
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+  /protocols:
+    get:
+      summary: List registered protocol drivers and their JSON Schemas
+      operationId: listProtocols
+      responses:
+        "200":
+          description: Registered protocol drivers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ProtocolDriverInfo"
+  /users:
+    get:
+      summary: List VPN users
+      operationId: listUsers
+      responses:
+        "200":
+          description: User list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/User"
+    post:
+      summary: Create VPN user
+      operationId: createUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateUserRequest"
+      responses:
+        "201":
+          description: Created user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+  /users/{id}/extend:
+    post:
+      summary: Extend or adjust user subscription by N days
+      operationId: extendUser
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [days]
+              properties:
+                days:
+                  type: integer
+                  description: Positive or negative number of days
+      responses:
+        "200":
+          description: Updated user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+  /users/bulk-extend:
+    post:
+      summary: Bulk extend subscriptions for a squad
+      operationId: bulkExtendUsers
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [squad_id, days]
+              properties:
+                squad_id:
+                  type: string
+                  format: uuid
+                days:
+                  type: integer
+      responses:
+        "200":
+          description: Number of updated users
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  updated:
+                    type: integer
+  /routing-presets:
+    get:
+      summary: List client routing presets
+      operationId: listRoutingPresets
+      responses:
+        "200":
+          description: Routing presets
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/RoutingPreset"
+  /sub-settings:
+    get:
+      summary: Get global subscription settings
+      operationId: getSubSettings
+      responses:
+        "200":
+          description: Subscription settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubSettings"
+  /hosts/{id}/swap-relay-ip:
+    post:
+      summary: Swap allowlist relay DNS A-record IP (TTL=60, proxied=false)
+      operationId: swapRelayIP
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [new_ip]
+              properties:
+                new_ip:
+                  type: string
+      responses:
+        "200":
+          description: DNS record updated and cache version bumped
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+components:
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status, service, version]
+      properties:
+        status:
+          type: string
+        service:
+          type: string
+        version:
+          type: string
+    ProtocolDriverInfo:
+      type: object
+      required: [id, display_name, runtime_kind, settings_schema]
+      properties:
+        id:
+          type: string
+        display_name:
+          type: string
+        runtime_kind:
+          type: string
+          enum: [xray_native, sidecar_process, external_plugin]
+        settings_schema:
+          type: object
+    User:
+      type: object
+      required: [id, username, vless_uuid, sub_token, status, traffic_limit_bytes, traffic_used_bytes]
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+        vless_uuid:
+          type: string
+          format: uuid
+        sub_token:
+          type: string
+        status:
+          type: string
+          enum: [active, disabled, expired, limited]
+        expire_at:
+          type: string
+          format: date-time
+          nullable: true
+        traffic_limit_bytes:
+          type: integer
+          format: int64
+        traffic_used_bytes:
+          type: integer
+          format: int64
+        is_free_plan:
+          type: boolean
+        is_trusted:
+          type: boolean
+        is_friend:
+          type: boolean
+        is_non_paying:
+          type: boolean
+        grace_days:
+          type: integer
+    CreateUserRequest:
+      type: object
+      required: [username]
+      properties:
+        username:
+          type: string
+        expire_days:
+          type: integer
+        traffic_limit_bytes:
+          type: integer
+          format: int64
+        is_free_plan:
+          type: boolean
+    RoutingPreset:
+      type: object
+      required: [id, name, block_quic_udp443, direct_local_default, regional_profile, bittorrent_direct]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        block_quic_udp443:
+          type: boolean
+        direct_local_default:
+          type: boolean
+        regional_profile:
+          type: string
+        custom_direct_domains:
+          type: array
+          items:
+            type: string
+        bittorrent_direct:
+          type: boolean
+    SubSettings:
+      type: object
+      required: [profile_title, update_interval_hours, shuffle_enabled, data_version]
+      properties:
+        profile_title:
+          type: string
+        announce_text:
+          type: string
+        support_url:
+          type: string
+        web_page_url:
+          type: string
+        update_interval_hours:
+          type: integer
+        shuffle_enabled:
+          type: boolean
+        data_version:
+          type: integer
+          format: int64

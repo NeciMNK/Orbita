@@ -1,0 +1,361 @@
+// Package api implements the REST API defined in api/openapi.yaml.
+//
+// The API does not authenticate callers yet and returns subscription tokens. It
+// must only be reachable by trusted clients until admin login and RBAC exist.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime"
+	"net"
+	"net/http"
+	"net/netip"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/NeciMNK/stratum-panel/internal/ports"
+	"github.com/NeciMNK/stratum-panel/internal/protocol"
+)
+
+const (
+	maxBodyBytes      = 1 << 20
+	maxDays           = 3650
+	maxUsernameLength = 64
+	dnsTimeout        = 15 * time.Second
+)
+
+// Options configures the API handler.
+type Options struct {
+	Registry *protocol.Registry
+	Store    *MemoryStore
+	// DNS may be nil; relay IP swaps then fail with 503.
+	DNS     ports.DNSProvider
+	Logger  *slog.Logger // defaults to slog.Default()
+	Version string
+}
+
+type server struct {
+	Options
+	swapMu sync.Mutex // keeps DNS updates and their audit entries in order
+}
+
+// NewHandler returns the HTTP handler for all /api/v1 routes.
+func NewHandler(opts Options) http.Handler {
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
+	s := &server{Options: opts}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/health", s.getHealth)
+	mux.HandleFunc("GET /api/v1/protocols", s.listProtocols)
+	mux.HandleFunc("GET /api/v1/users", s.listUsers)
+	mux.HandleFunc("POST /api/v1/users", s.createUser)
+	mux.HandleFunc("POST /api/v1/users/{id}/extend", s.extendUser)
+	mux.HandleFunc("POST /api/v1/users/bulk-extend", s.bulkExtendUsers)
+	mux.HandleFunc("GET /api/v1/sub-settings", s.getSubSettings)
+	mux.HandleFunc("GET /api/v1/routing-presets", s.listRoutingPresets)
+	mux.HandleFunc("POST /api/v1/hosts/{id}/swap-relay-ip", s.swapRelayIP)
+	return mux
+}
+
+func (s *server) getHealth(w http.ResponseWriter, _ *http.Request) {
+	s.writeJSON(w, http.StatusOK, map[string]string{
+		"status": "ok", "service": "stratum-panel", "version": s.Version,
+	})
+}
+
+type protocolInfo struct {
+	ID             string               `json:"id"`
+	DisplayName    string               `json:"display_name"`
+	RuntimeKind    protocol.RuntimeKind `json:"runtime_kind"`
+	SettingsSchema json.RawMessage      `json:"settings_schema"`
+}
+
+func (s *server) listProtocols(w http.ResponseWriter, _ *http.Request) {
+	drivers := s.Registry.List()
+	out := make([]protocolInfo, 0, len(drivers))
+	for _, d := range drivers {
+		out = append(out, protocolInfo{d.ID(), d.DisplayName(), d.RuntimeKind(), d.SettingsJSONSchema()})
+	}
+	s.writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) listUsers(w http.ResponseWriter, _ *http.Request) {
+	s.writeJSON(w, http.StatusOK, s.Store.ListUsers())
+}
+
+func (s *server) createUser(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username          string `json:"username"`
+		ExpireDays        int    `json:"expire_days"`
+		TrafficLimitBytes int64  `json:"traffic_limit_bytes"`
+		IsFreePlan        bool   `json:"is_free_plan"`
+	}
+	if !s.readJSON(w, r, &req) {
+		return
+	}
+	switch {
+	case !validUsername(req.Username):
+		s.writeError(w, http.StatusBadRequest,
+			fmt.Sprintf("username must be 1-%d printable characters without surrounding spaces", maxUsernameLength))
+		return
+	case req.ExpireDays < 0 || req.ExpireDays > maxDays:
+		s.writeError(w, http.StatusBadRequest, fmt.Sprintf("expire_days must be between 0 and %d", maxDays))
+		return
+	case req.TrafficLimitBytes < 0:
+		s.writeError(w, http.StatusBadRequest, "traffic_limit_bytes must not be negative")
+		return
+	}
+	user, err := s.Store.CreateUser(NewUser(req), clientIP(r))
+	if err != nil {
+		s.writeStoreError(w, err)
+		return
+	}
+	s.writeJSON(w, http.StatusCreated, user)
+}
+
+func (s *server) extendUser(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.pathID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Days int `json:"days"`
+	}
+	if !s.readJSON(w, r, &req) || !s.checkDays(w, req.Days) {
+		return
+	}
+	user, err := s.Store.ExtendUser(id, req.Days, clientIP(r))
+	if err != nil {
+		s.writeStoreError(w, err)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, user)
+}
+
+func (s *server) bulkExtendUsers(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SquadID string `json:"squad_id"`
+		Days    int    `json:"days"`
+	}
+	if !s.readJSON(w, r, &req) {
+		return
+	}
+	if !uuidPattern.MatchString(req.SquadID) {
+		s.writeError(w, http.StatusBadRequest, "squad_id must be a UUID")
+		return
+	}
+	if !s.checkDays(w, req.Days) {
+		return
+	}
+	updated, err := s.Store.BulkExtend(strings.ToLower(req.SquadID), req.Days, clientIP(r))
+	if err != nil {
+		s.writeStoreError(w, err)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]int{"updated": updated})
+}
+
+func (s *server) getSubSettings(w http.ResponseWriter, _ *http.Request) {
+	s.writeJSON(w, http.StatusOK, s.Store.SubSettings())
+}
+
+func (s *server) listRoutingPresets(w http.ResponseWriter, _ *http.Request) {
+	s.writeJSON(w, http.StatusOK, s.Store.RoutingPresets())
+}
+
+func (s *server) swapRelayIP(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.pathID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		NewIP string `json:"new_ip"`
+	}
+	if !s.readJSON(w, r, &req) {
+		return
+	}
+	ip, err := parsePublicIPv4(req.NewIP)
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, "new_ip "+err.Error())
+		return
+	}
+	host, err := s.Store.Host(id)
+	if err != nil {
+		s.writeStoreError(w, err)
+		return
+	}
+	if !host.IsWhitelistRelay {
+		s.writeError(w, http.StatusConflict, "host is not an allowlist relay")
+		return
+	}
+	if host.DNSZoneID == "" {
+		s.writeError(w, http.StatusConflict, "host has no DNS zone configured")
+		return
+	}
+	if s.DNS == nil {
+		s.writeError(w, http.StatusServiceUnavailable, "no DNS provider is configured")
+		return
+	}
+
+	s.swapMu.Lock()
+	defer s.swapMu.Unlock()
+	ctx, cancel := context.WithTimeout(r.Context(), dnsTimeout)
+	defer cancel()
+	err = s.DNS.UpsertARecord(ctx, ports.ARecord{
+		Provider: host.DNSProvider,
+		ZoneID:   host.DNSZoneID,
+		RecordID: host.DNSRecordID,
+		Name:     host.Domain,
+		IP:       ip,
+		TTL:      ports.RelayRecordTTL,
+		Proxied:  false,
+	})
+	if err != nil {
+		// Provider errors may contain account details, so only log them.
+		s.Logger.Error("relay DNS update failed", "host_id", id, "error", err)
+		s.writeError(w, http.StatusBadGateway, "DNS provider rejected the update")
+		return
+	}
+	s.Store.RecordRelaySwap(id, ip, clientIP(r))
+	s.writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+}
+
+// nonPublicIPv4 lists special-purpose ranges (IANA registry, RFC 6890) that
+// netip's own predicates do not cover.
+var nonPublicIPv4 = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+}
+
+// parsePublicIPv4 accepts public unicast IPv4 addresses only, because the
+// address ends up in a DNS A record.
+func parsePublicIPv4(text string) (netip.Addr, error) {
+	ip, err := netip.ParseAddr(text)
+	if err != nil {
+		return netip.Addr{}, errors.New("is not a valid IP address")
+	}
+	if !ip.Is4() {
+		return netip.Addr{}, errors.New("must be an IPv4 address")
+	}
+	public := ip.IsGlobalUnicast() && !ip.IsPrivate()
+	for _, prefix := range nonPublicIPv4 {
+		public = public && !prefix.Contains(ip)
+	}
+	if !public {
+		return netip.Addr{}, errors.New("must be a public unicast address")
+	}
+	return ip, nil
+}
+
+func validUsername(name string) bool {
+	return name != "" && utf8.ValidString(name) &&
+		utf8.RuneCountInString(name) <= maxUsernameLength &&
+		strings.TrimSpace(name) == name &&
+		!strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
+var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+func (s *server) pathID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id := r.PathValue("id")
+	if !uuidPattern.MatchString(id) {
+		s.writeError(w, http.StatusBadRequest, "id must be a UUID")
+		return "", false
+	}
+	return strings.ToLower(id), true
+}
+
+// checkDays also catches a missing "days" field, which decodes as zero.
+func (s *server) checkDays(w http.ResponseWriter, days int) bool {
+	if days == 0 || days < -maxDays || days > maxDays {
+		s.writeError(w, http.StatusBadRequest,
+			fmt.Sprintf("days is required and must be a non-zero integer between -%d and %d", maxDays, maxDays))
+		return false
+	}
+	return true
+}
+
+// clientIP returns the peer address. Forwarding headers are ignored because
+// anyone can set them.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// readJSON decodes the request body, or writes an error and returns false.
+// Requiring a JSON content type also stops browsers from sending cross-site
+// form posts without a CORS preflight.
+func (s *server) readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		s.writeError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+		return false
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	err = dec.Decode(v)
+	if err == nil {
+		if _, err = dec.Token(); errors.Is(err, io.EOF) {
+			return true
+		}
+	}
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		s.writeError(w, http.StatusRequestEntityTooLarge, "request body is too large")
+	} else {
+		s.writeError(w, http.StatusBadRequest, "request body is not a valid JSON document for this operation")
+	}
+	return false
+}
+
+func (s *server) writeStoreError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errNotFound):
+		s.writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, errConflict):
+		s.writeError(w, http.StatusConflict, err.Error())
+	default:
+		s.Logger.Error("store operation failed", "error", err)
+		s.writeError(w, http.StatusInternalServerError, "internal error")
+	}
+}
+
+func (s *server) writeError(w http.ResponseWriter, status int, message string) {
+	s.writeJSON(w, status, map[string]string{"error": message})
+}
+
+func (s *server) writeJSON(w http.ResponseWriter, status int, v any) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		s.Logger.Error("encode response", "error", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	if _, err := w.Write(body); err != nil {
+		s.Logger.Debug("write response", "error", err)
+	}
+}
