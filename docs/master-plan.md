@@ -1,4 +1,4 @@
-# Stratum Panel — Master Plan (Clean-Room, Apache-2.0)
+# Orbita — Master Plan (Clean-Room, Apache-2.0)
 
 - **Product Philosophy:** Out-of-the-box ergonomics and rich protocol coverage (fast Go binaries, clear UI, minimal dependencies) combined with a modern Master + Thin Agent architecture (single Master with PostgreSQL, stateless Nodes without DB, single-command node onboarding, Xray Profiles from Master, Squads, Hosts separated from Inbounds, unified user UUID across all nodes, polished subscription web page).
 - **License & Openness:** **Apache-2.0** (public repository, strict clean-room implementation without a single line of code from third-party GPL/AGPL panels).
@@ -41,7 +41,7 @@ type ProtocolDriver interface {
 
 - **Tier 1 (Xray-native):** `vless` (Reality / XHTTP stream-one / WS+TLS / gRPC), `vmess`, `trojan`, `shadowsocks-2022`, `wireguard`, `http`, `socks`, `tunnel`.
 - **Tier 2 (Managed agent sidecars):** `hysteria2`, `tuic`, `amneziawg`, `mtproto`.
-- **Tier 3 (External plugins without rebuilding Stratum):** external driver binary configured via `plugins.d/<proto>.yaml` over local gRPC/HTTP, exporting its own `SettingsJSONSchema` for automatic UI rendering.
+- **Tier 3 (External plugins without rebuilding Orbita):** external driver binary configured via `plugins.d/<proto>.yaml` over local gRPC/HTTP, exporting its own `SettingsJSONSchema` for automatic UI rendering.
 
 ---
 

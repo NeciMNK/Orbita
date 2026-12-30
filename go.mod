@@ -1,3 +1,3 @@
-module github.com/NeciMNK/stratum-panel
+module github.com/NeciMNK/orbita
 
 go 1.24

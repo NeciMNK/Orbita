@@ -47,7 +47,7 @@ export function App() {
         <Layout style={{ minHeight: '100vh' }}>
           <Layout.Sider breakpoint="lg" collapsible>
             <Typography.Title level={4} ellipsis style={{ margin: 0, padding: 16 }}>
-              Stratum
+              Orbita
             </Typography.Title>
             <Menu
               theme="dark"

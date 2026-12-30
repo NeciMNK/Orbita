@@ -1,7 +1,7 @@
 # Blueprint: Allowlist Failover & Dynamic Subscriptions Subsystem
 
 - **Status:** Reviewed & Ready
-- **Repository:** `stratum-panel` (Apache-2.0, strict clean-room)
+- **Repository:** `orbita` (Apache-2.0, strict clean-room)
 - **External Interfaces (mockable in tests):** `DNSProvider`, `Notifier`, `TrafficReader`, `NodeMetrics`, `CacheInvalidator`.
 
 ---

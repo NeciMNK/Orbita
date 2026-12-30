@@ -23,4 +23,4 @@
 ## 4. Node Onboarding (`--join`)
 
 - Admin generates a single-use, time-limited join token on the master.
-- `install-node.sh --join <token>` installs `agent` + `xray-core`, generates an ECDSA keypair, submits a CSR with the join token, receives a signed mTLS client certificate + cluster CA, and starts `stratum-agent.service`.
+- `install-node.sh --join <token>` installs `agent` + `xray-core`, generates an ECDSA keypair, submits a CSR with the join token, receives a signed mTLS client certificate + cluster CA, and starts `orbita-agent.service`.

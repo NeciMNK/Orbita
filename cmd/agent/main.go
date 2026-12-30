@@ -1,4 +1,4 @@
-// Command agent is the thin, stateless Stratum node agent.
+// Command agent is the thin, stateless Orbita node agent.
 //
 // This is the phase 1 skeleton: it validates its configuration and registers
 // the protocol drivers. The outbound gRPC + mTLS connection to the master
@@ -14,8 +14,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/NeciMNK/stratum-panel/internal/config"
-	"github.com/NeciMNK/stratum-panel/internal/protocol"
+	"github.com/NeciMNK/orbita/internal/config"
+	"github.com/NeciMNK/orbita/internal/protocol"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".

@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/NeciMNK/stratum-panel/internal/ports"
-	"github.com/NeciMNK/stratum-panel/internal/protocol"
+	"github.com/NeciMNK/orbita/internal/ports"
+	"github.com/NeciMNK/orbita/internal/protocol"
 )
 
 var (
@@ -123,7 +123,7 @@ func NewMemoryStore() *MemoryStore {
 		squads: make(map[string]map[string]bool),
 		hosts:  make(map[string]Host),
 		settings: SubSettings{
-			ProfileTitle:        "Stratum VPN",
+			ProfileTitle:        "Orbita VPN",
 			UpdateIntervalHours: 1,
 			ShuffleEnabled:      true,
 			DataVersion:         1,

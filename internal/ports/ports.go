@@ -1,4 +1,4 @@
-// Package ports declares the interfaces through which Stratum's core talks to
+// Package ports declares the interfaces through which Orbita's core talks to
 // external systems. Every interface is small enough to fake in tests.
 package ports
 

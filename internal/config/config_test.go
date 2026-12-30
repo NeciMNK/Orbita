@@ -28,7 +28,7 @@ func TestLoadValues(t *testing.T) {
 	got, err := loadFrom(map[string]string{
 		"PANEL_LISTEN_ADDR": ":9000",
 		"SUB_LISTEN_ADDR":   "[::1]:9001",
-		"DATABASE_URL":      "postgres://u:p@db/stratum",
+		"DATABASE_URL":      "postgres://u:p@db/orbita",
 		"MASTER_ENDPOINTS":  "m1.example.com:8443, m2.example.com:8443,",
 		"NODE_NAME":         "nl-1",
 	})
@@ -38,7 +38,7 @@ func TestLoadValues(t *testing.T) {
 	want := Config{
 		PanelListenAddr: ":9000",
 		SubListenAddr:   "[::1]:9001",
-		DatabaseURL:     "postgres://u:p@db/stratum",
+		DatabaseURL:     "postgres://u:p@db/orbita",
 		MasterEndpoints: []string{"m1.example.com:8443", "m2.example.com:8443"},
 		NodeName:        "nl-1",
 	}

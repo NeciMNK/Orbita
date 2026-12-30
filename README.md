@@ -1,6 +1,6 @@
-# Stratum Panel
+# Orbita
 
-**Stratum** is an open-source, clean-room multi-node VPN control plane licensed under **Apache-2.0**.
+**Orbita** is an open-source, clean-room multi-node VPN control plane licensed under **Apache-2.0**.
 
 It combines an out-of-the-box single-binary master (`panel`) and thin stateless node agent (`agent`) architecture with a pluggable protocol driver SDK (`ProtocolDriver`), PostgreSQL 17 storage, OpenAPI-first REST API, and a modern React 19 + Ant Design 6 web UI.
 
@@ -15,7 +15,7 @@ It combines an out-of-the-box single-binary master (`panel`) and thin stateless 
 ## Repository Layout
 
 ```text
-stratum-panel/
+orbita/
 ├── api/                 # OpenAPI 3.1 contract (openapi.yaml)
 ├── cmd/
 │   ├── panel/           # Master control plane binary

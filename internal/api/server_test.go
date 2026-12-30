@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NeciMNK/stratum-panel/internal/ports"
-	"github.com/NeciMNK/stratum-panel/internal/protocol"
+	"github.com/NeciMNK/orbita/internal/ports"
+	"github.com/NeciMNK/orbita/internal/protocol"
 )
 
 const unknownID = "00000000-0000-4000-8000-000000000000"
@@ -119,7 +119,7 @@ func inDays(days int) *time.Time {
 
 func TestHealth(t *testing.T) {
 	got := call[map[string]string](newTestAPI(t), "GET", "/health", "", http.StatusOK)
-	if got["status"] != "ok" || got["service"] != "stratum-panel" || got["version"] != "test" {
+	if got["status"] != "ok" || got["service"] != "orbita" || got["version"] != "test" {
 		t.Errorf("unexpected response: %v", got)
 	}
 }
@@ -327,7 +327,7 @@ func TestBulkExtend(t *testing.T) {
 func TestSubSettingsAndRoutingPresets(t *testing.T) {
 	a := newTestAPI(t)
 	settings := call[SubSettings](a, "GET", "/sub-settings", "", http.StatusOK)
-	want := SubSettings{ProfileTitle: "Stratum VPN", UpdateIntervalHours: 1, ShuffleEnabled: true, DataVersion: 1}
+	want := SubSettings{ProfileTitle: "Orbita VPN", UpdateIntervalHours: 1, ShuffleEnabled: true, DataVersion: 1}
 	if settings != want {
 		t.Errorf("got %+v, want %+v", settings, want)
 	}

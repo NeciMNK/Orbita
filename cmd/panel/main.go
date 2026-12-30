@@ -1,4 +1,4 @@
-// Command panel is the Stratum master control plane.
+// Command panel is the Orbita master control plane.
 package main
 
 import (
@@ -13,9 +13,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/NeciMNK/stratum-panel/internal/api"
-	"github.com/NeciMNK/stratum-panel/internal/config"
-	"github.com/NeciMNK/stratum-panel/internal/protocol"
+	"github.com/NeciMNK/orbita/internal/api"
+	"github.com/NeciMNK/orbita/internal/config"
+	"github.com/NeciMNK/orbita/internal/protocol"
 )
 
 const shutdownTimeout = 20 * time.Second

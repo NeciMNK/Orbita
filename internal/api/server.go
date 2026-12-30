@@ -22,8 +22,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/NeciMNK/stratum-panel/internal/ports"
-	"github.com/NeciMNK/stratum-panel/internal/protocol"
+	"github.com/NeciMNK/orbita/internal/ports"
+	"github.com/NeciMNK/orbita/internal/protocol"
 )
 
 const (
@@ -70,7 +70,7 @@ func NewHandler(opts Options) http.Handler {
 
 func (s *server) getHealth(w http.ResponseWriter, _ *http.Request) {
 	s.writeJSON(w, http.StatusOK, map[string]string{
-		"status": "ok", "service": "stratum-panel", "version": s.Version,
+		"status": "ok", "service": "orbita", "version": s.Version,
 	})
 }
 

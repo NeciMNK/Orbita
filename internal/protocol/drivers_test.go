@@ -57,8 +57,8 @@ func tlsConfig(network string) object {
 		"network":     network,
 		"security":    "tls",
 		"settings": object{"certificates": []object{
-			{"certificate_file": "/etc/stratum/a.pem", "key_file": "/etc/stratum/a.key"},
-			{"certificate_file": "/etc/stratum/b.pem", "key_file": "/etc/stratum/b.key"},
+			{"certificate_file": "/etc/orbita/a.pem", "key_file": "/etc/orbita/a.key"},
+			{"certificate_file": "/etc/orbita/b.pem", "key_file": "/etc/orbita/b.key"},
 		}},
 	}
 }
@@ -342,8 +342,8 @@ func TestVLESSServerWSTLS(t *testing.T) {
 	wantEqual(t, "path", dig(t, out, "streamSettings", "wsSettings", "path"), "/ws")
 	wantEqual(t, "alpn", dig(t, out, "streamSettings", "tlsSettings", "alpn"), []any{"http/1.1"})
 	wantEqual(t, "certificates", dig(t, out, "streamSettings", "tlsSettings", "certificates"), []any{
-		object{"certificateFile": "/etc/stratum/a.pem", "keyFile": "/etc/stratum/a.key"},
-		object{"certificateFile": "/etc/stratum/b.pem", "keyFile": "/etc/stratum/b.key"},
+		object{"certificateFile": "/etc/orbita/a.pem", "keyFile": "/etc/orbita/a.key"},
+		object{"certificateFile": "/etc/orbita/b.pem", "keyFile": "/etc/orbita/b.key"},
 	})
 }
 

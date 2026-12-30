@@ -1,5 +1,5 @@
 -- +goose Up
--- Stratum Panel initial PostgreSQL 17 schema (Apache-2.0, clean-room).
+-- Orbita initial PostgreSQL 17 schema (Apache-2.0, clean-room).
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
@@ -151,7 +151,7 @@ CREATE TABLE host_health (
 
 CREATE TABLE sub_settings (
     id                    smallint PRIMARY KEY CHECK (id = 1),
-    profile_title         text NOT NULL DEFAULT 'Stratum VPN',
+    profile_title         text NOT NULL DEFAULT 'Orbita VPN',
     announce_text         text NOT NULL DEFAULT '',
     support_url           text NOT NULL DEFAULT '',
     web_page_url          text NOT NULL DEFAULT '',
@@ -160,7 +160,7 @@ CREATE TABLE sub_settings (
     data_version          bigint NOT NULL DEFAULT 1
 );
 
-INSERT INTO sub_settings (id, profile_title) VALUES (1, 'Stratum VPN') ON CONFLICT (id) DO NOTHING;
+INSERT INTO sub_settings (id, profile_title) VALUES (1, 'Orbita VPN') ON CONFLICT (id) DO NOTHING;
 
 CREATE TABLE traffic_reports (
     node_id     uuid NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,

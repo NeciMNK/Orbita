@@ -2,7 +2,7 @@
 
 ## 1. Purpose
 
-`ProtocolDriver` decouples Stratum's control plane, node agent, subscription generator, and React admin UI from protocol-specific details. Built-in Xray protocols, managed sidecars, and third-party external plugins all implement the same contract.
+`ProtocolDriver` decouples Orbita's control plane, node agent, subscription generator, and React admin UI from protocol-specific details. Built-in Xray protocols, managed sidecars, and third-party external plugins all implement the same contract.
 
 ## 2. Runtime Kinds
 

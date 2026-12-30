@@ -1,8 +1,8 @@
-# AGENTS.md — Stratum Panel Clean-Room & Engineering Rules
+# AGENTS.md — Orbita Clean-Room & Engineering Rules
 
 ## 1. Clean-Room Development Policy (Apache-2.0)
 
-Stratum is a clean-room open-source project under **Apache-2.0**. Every contributor and AI agent must follow these rules strictly:
+Orbita is a clean-room open-source project under **Apache-2.0**. Every contributor and AI agent must follow these rules strictly:
 
 1. **Zero Copied Code:** Never copy code, type names, internal structures, or string literals from 3x-ui, Remnawave, Marzban, Hiddify, or any GPL/AGPL-licensed panel.
 2. **Role Separation:**
