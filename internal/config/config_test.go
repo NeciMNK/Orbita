@@ -19,7 +19,10 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{PanelListenAddr: "127.0.0.1:8080", SubListenAddr: "127.0.0.1:8081", NodeName: "os-host"}
+	want := Config{
+		PanelListenAddr: "127.0.0.1:8080", SubListenAddr: "127.0.0.1:8081", NodeListenAddr: ":8443",
+		NodeName: "os-host", DataDir: "data", XrayBin: "xray",
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
@@ -32,6 +35,10 @@ func TestLoadValues(t *testing.T) {
 		"DATABASE_URL":      "postgres://u:p@db/orbita",
 		"MASTER_ENDPOINTS":  "m1.example.com:8443, m2.example.com:8443,",
 		"NODE_NAME":         "nl-1",
+		"NODE_LISTEN_ADDR":  ":9443",
+		"ORBITA_DATA_DIR":   "/var/lib/orbita",
+		"ORBITA_PUBLIC_URL": "https://panel.example.com:444/",
+		"XRAY_BIN":          "/opt/xray",
 
 		"ORBITA_ADMIN_USER":        "root",
 		"ORBITA_ADMIN_PASS":        " spaces are kept ",
@@ -48,6 +55,10 @@ func TestLoadValues(t *testing.T) {
 		DatabaseURL:     "postgres://u:p@db/orbita",
 		MasterEndpoints: []string{"m1.example.com:8443", "m2.example.com:8443"},
 		NodeName:        "nl-1",
+		NodeListenAddr:  ":9443",
+		DataDir:         "/var/lib/orbita",
+		PublicURL:       "https://panel.example.com:444",
+		XrayBin:         "/opt/xray",
 		AdminUser:       "root",
 		AdminPass:       " spaces are kept ",
 		AdminTOTPSecret: "SECRET",
@@ -69,6 +80,11 @@ func TestLoadRejects(t *testing.T) {
 		{"DATABASE_URL", "postgres://u:hunter2@db:bad port/x"},
 		{"MASTER_ENDPOINTS", "m1.example.com"},
 		{"MASTER_ENDPOINTS", ":8443"},
+		{"NODE_LISTEN_ADDR", "8443"},
+		{"NODE_LISTEN_ADDR", "127.0.0.1:8080"}, // same as the panel default
+		{"ORBITA_PUBLIC_URL", "http://panel.example.com"},
+		{"ORBITA_PUBLIC_URL", "https://panel.example.com/admin"},
+		{"ORBITA_PUBLIC_URL", "https://a'b;c"},
 		{"ORBITA_TRUSTED_PROXIES", "proxy.example.com"},
 		{"ORBITA_TRUSTED_PROXIES", "10.0.0.0/99"},
 		{"ORBITA_INSECURE_COOKIES", "maybe"},

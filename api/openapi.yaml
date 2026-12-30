@@ -3,8 +3,8 @@ info:
   title: Orbita API
   version: 0.1.0
   description: |
-    Every operation except `getHealth` and `login` requires a session cookie and
-    answers 401 without one. The role must permit the operation, else the answer
+    Every operation except `getHealth`, `login`, `joinNode` and
+    `getInstallScript` requires a session cookie and answers 401 without one. The role must permit the operation, else the answer
     is 403: `viewer` may only read and cannot see the audit log, `operator` and
     `owner` may do everything.
 
@@ -287,6 +287,147 @@ paths:
                 properties:
                   status:
                     type: string
+  /nodes:
+    get:
+      summary: List nodes, sorted by name
+      operationId: listNodes
+      responses:
+        "200":
+          description: Node list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Node"
+    post:
+      summary: Register a node before its server exists (owner and operator)
+      operationId: createNode
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NodeSpec"
+      responses:
+        "201":
+          description: Registered node
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Node"
+        "409":
+          description: The name is taken
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /nodes/join-tokens:
+    post:
+      summary: Create a single-use join token (owner and operator)
+      operationId: createJoinToken
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateJoinTokenRequest"
+      responses:
+        "201":
+          description: The token, which is shown only once
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JoinToken"
+        "404":
+          description: Unknown node_id
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The name is taken or too many tokens are open
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: MASTER_ENDPOINTS is not configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /nodes/join:
+    post:
+      summary: Exchange a join token for a node certificate
+      operationId: joinNode
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JoinRequest"
+      responses:
+        "200":
+          description: Certificate and master endpoints
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JoinResponse"
+        "401":
+          description: The token is unknown, expired or already used
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: The node name was taken since the token was created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /nodes/install.sh:
+    get:
+      summary: Download the node installer
+      operationId: getInstallScript
+      security: []
+      responses:
+        "200":
+          description: Shell script
+          content:
+            text/x-shellscript:
+              schema:
+                type: string
+  /topology:
+    get:
+      summary: Get the cluster topology
+      operationId: getTopology
+      responses:
+        "200":
+          description: Current snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TopologySnapshot"
+  /topology/stream:
+    get:
+      summary: Stream the cluster topology
+      description: |
+        Server-sent events, one every two seconds. The `data` of each is a
+        TopologySnapshot. The stream ends when the session does.
+      operationId: streamTopology
+      responses:
+        "200":
+          description: Event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
 components:
   securitySchemes:
     sessionCookie:
@@ -436,6 +577,184 @@ components:
           format: int64
         is_free_plan:
           type: boolean
+    NodeRole:
+      type: string
+      enum: [direct, wl_relay, gaming]
+    NodeStatus:
+      type: string
+      enum: [online, offline, degraded]
+    NodeSpec:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 64
+        address:
+          type: string
+          description: Host name or IP address
+        country_code:
+          type: string
+          description: ISO 3166-1 alpha-2
+        role:
+          $ref: "#/components/schemas/NodeRole"
+    Node:
+      type: object
+      required: [id, name, address, country_code, role, status, enrolled, cpu_percent, ram_percent, load_score, online_users, desired_config_version, applied_config_version, config_error, agent_version, uplink_bytes, downlink_bytes, last_seen_at, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        address:
+          type: string
+        country_code:
+          type: string
+        role:
+          $ref: "#/components/schemas/NodeRole"
+        status:
+          $ref: "#/components/schemas/NodeStatus"
+        enrolled:
+          type: boolean
+          description: False until the node has joined
+        cpu_percent:
+          type: number
+        ram_percent:
+          type: number
+        load_score:
+          type: number
+          minimum: 0
+          maximum: 1
+        online_users:
+          type: integer
+        desired_config_version:
+          type: integer
+          format: int64
+        applied_config_version:
+          type: integer
+          format: int64
+        config_error:
+          type: string
+          description: Why the node refused the desired config, else empty
+        agent_version:
+          type: string
+        uplink_bytes:
+          type: integer
+          format: int64
+        downlink_bytes:
+          type: integer
+          format: int64
+        last_seen_at:
+          type: [string, "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+    CreateJoinTokenRequest:
+      type: object
+      description: Either `node_id`, to join an existing node again, or the properties of a new node.
+      properties:
+        node_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          maxLength: 64
+        address:
+          type: string
+        country_code:
+          type: string
+        role:
+          $ref: "#/components/schemas/NodeRole"
+        ttl_minutes:
+          type: integer
+          minimum: 1
+          maximum: 1440
+          default: 60
+    JoinToken:
+      type: object
+      required: [token, expires_at, install_command]
+      properties:
+        token:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        install_command:
+          type: string
+    JoinRequest:
+      type: object
+      required: [token, public_key_pem]
+      properties:
+        token:
+          type: string
+        public_key_pem:
+          type: string
+          description: ECDSA P-256 public key (PKIX)
+        agent_version:
+          type: string
+    JoinResponse:
+      type: object
+      required: [node_id, node_name, certificate_pem, ca_pem, master_endpoints]
+      properties:
+        node_id:
+          type: string
+          format: uuid
+        node_name:
+          type: string
+        certificate_pem:
+          type: string
+        ca_pem:
+          type: string
+        master_endpoints:
+          type: array
+          items:
+            type: string
+          description: host:port of the mTLS node listeners, in failover order
+    TopologySnapshot:
+      type: object
+      required: [generated_at, masters, nodes, links]
+      properties:
+        generated_at:
+          type: string
+          format: date-time
+        masters:
+          type: array
+          items:
+            type: object
+            required: [id, name, status, version, cpu_percent, ram_percent]
+            properties:
+              id:
+                type: string
+              name:
+                type: string
+              status:
+                type: string
+              version:
+                type: string
+              cpu_percent:
+                type: number
+              ram_percent:
+                type: number
+        nodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/Node"
+        links:
+          type: array
+          items:
+            type: object
+            required: [source, target, status]
+            properties:
+              source:
+                type: string
+                description: ID of a master
+              target:
+                type: string
+                description: ID of a node
+              status:
+                $ref: "#/components/schemas/NodeStatus"
     RoutingPreset:
       type: object
       required: [id, name, block_quic_udp443, direct_local_default, regional_profile, bittorrent_direct]

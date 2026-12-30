@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -17,19 +18,38 @@ import (
 const (
 	defaultPanelListenAddr = "127.0.0.1:8080"
 	defaultSubListenAddr   = "127.0.0.1:8081"
+	// The node listener is the exception: it speaks mTLS itself, and nodes must
+	// reach it from outside without a proxy that would terminate their TLS.
+	defaultNodeListenAddr = ":8443"
+
+	defaultDataDir = "data"
+	defaultXrayBin = "xray"
 )
 
 // Config is the configuration shared by the panel and agent binaries.
 type Config struct {
-	PanelListenAddr string   // PANEL_LISTEN_ADDR
-	SubListenAddr   string   // SUB_LISTEN_ADDR
-	DatabaseURL     string   // DATABASE_URL; contains credentials, never log it
-	MasterEndpoints []string // MASTER_ENDPOINTS, comma-separated host:port list
-	NodeName        string   // NODE_NAME, defaults to the OS host name
+	PanelListenAddr string // PANEL_LISTEN_ADDR
+	SubListenAddr   string // SUB_LISTEN_ADDR
+	DatabaseURL     string // DATABASE_URL; contains credentials, never log it
+	// MasterEndpoints (MASTER_ENDPOINTS) is a comma-separated host:port list of the
+	// node listeners of all masters, in failover order. The panel hands it to
+	// joining nodes; on an agent it overrides the list received that way.
+	MasterEndpoints []string
+	NodeName        string // NODE_NAME, defaults to the OS host name
+	// DataDir (ORBITA_DATA_DIR) holds private keys: the cluster CA of a panel, the
+	// identity of an agent.
+	DataDir string
+
+	// XrayBin (XRAY_BIN) is the xray executable, used by the agent only.
+	XrayBin string
 
 	// The fields below are used by the panel only. AdminPass and AdminTOTPSecret
 	// are credentials, never log them.
 
+	NodeListenAddr string // NODE_LISTEN_ADDR, mTLS listener for agents
+	// PublicURL (ORBITA_PUBLIC_URL) is the panel URL written into install commands.
+	// If empty, the address the admin uses is taken.
+	PublicURL       string
 	AdminUser       string // ORBITA_ADMIN_USER, name of the initial owner
 	AdminPass       string // ORBITA_ADMIN_PASS; empty means generate one
 	AdminTOTPSecret string // ORBITA_ADMIN_TOTP_SECRET, Base32; empty disables 2FA
@@ -58,6 +78,10 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 		SubListenAddr:   get("SUB_LISTEN_ADDR", defaultSubListenAddr),
 		DatabaseURL:     get("DATABASE_URL", ""),
 		NodeName:        get("NODE_NAME", ""),
+		DataDir:         get("ORBITA_DATA_DIR", defaultDataDir),
+		XrayBin:         get("XRAY_BIN", defaultXrayBin),
+		NodeListenAddr:  get("NODE_LISTEN_ADDR", defaultNodeListenAddr),
+		PublicURL:       strings.TrimRight(get("ORBITA_PUBLIC_URL", ""), "/"),
 		AdminUser:       get("ORBITA_ADMIN_USER", ""),
 		AdminPass:       getenv("ORBITA_ADMIN_PASS"), // spaces may be part of a password
 		AdminTOTPSecret: get("ORBITA_ADMIN_TOTP_SECRET", ""),
@@ -71,6 +95,15 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 	}
 	if cfg.PanelListenAddr == cfg.SubListenAddr {
 		return Config{}, errors.New("SUB_LISTEN_ADDR: must differ from PANEL_LISTEN_ADDR")
+	}
+	if err := checkAddr(cfg.NodeListenAddr, false); err != nil {
+		return Config{}, fmt.Errorf("NODE_LISTEN_ADDR: %w", err)
+	}
+	if cfg.NodeListenAddr == cfg.PanelListenAddr || cfg.NodeListenAddr == cfg.SubListenAddr {
+		return Config{}, errors.New("NODE_LISTEN_ADDR: must differ from the other listeners")
+	}
+	if cfg.PublicURL != "" && !publicURLPattern.MatchString(cfg.PublicURL) {
+		return Config{}, errors.New("ORBITA_PUBLIC_URL: must look like https://panel.example.com")
 	}
 	if cfg.DatabaseURL != "" {
 		// The parse error is dropped on purpose: it quotes the URL and password.
@@ -114,6 +147,11 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 	}
 	return cfg, nil
 }
+
+// publicURLPattern allows HTTPS only, because nodes send their join token to this
+// URL. A path is refused, as the API is always served from the root. The host
+// characters are limited because the URL becomes part of a shell command.
+var publicURLPattern = regexp.MustCompile(`^https://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?$`)
 
 // parsePrefix accepts a CIDR or a single address.
 func parsePrefix(text string) (netip.Prefix, error) {

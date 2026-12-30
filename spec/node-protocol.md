@@ -20,7 +20,23 @@
 - Agent periodically snapshots per-user byte counters with a monotonic `report_seq` per `(node_id, boot_id)`.
 - Master deduplicates by `(node_id, boot_id, report_seq)` inside a PostgreSQL transaction so retries after network partitions never double-count traffic.
 
+### 3.1 Phase 2 Wire Format
+
+Phase 2 carries the protocol as JSON over HTTPS (TLS 1.3, mTLS) instead of gRPC, so that both binaries need only the Go standard library. Requests always originate from the agent, to the node listener of a master (`NODE_LISTEN_ADDR`).
+
+| Request | Body | 200 response |
+| --- | --- | --- |
+| `POST /node/v1/sync` | `HeartbeatReport{agent_version, applied_config_version, cpu_percent, ram_percent, load_score, online_users, xray_running, config_error}` | `DesiredState{config_version, xray_config?}` |
+| `POST /node/v1/traffic` | `TrafficReport{node_id, boot_id, report_seq, users[{user, uplink_bytes, downlink_bytes}]}` | `TrafficAck{duplicate}` |
+
+- The client certificate identifies the node. A `node_id` that differs from it is answered with 403.
+- `xray_config` is absent if the node already applied `config_version` or if the master has no config for it. The agent then keeps its current config.
+- An agent sends report `n + 1` only after report `n` was acknowledged, and repeats an unacknowledged report unchanged. A master may therefore treat every `report_seq` up to the highest one seen for `(node_id, boot_id)` as a duplicate.
+- 400 and 413 mean that the request is at fault: the agent does not try another master. After any other error it does.
+- `HotSyncUsers` is not part of phase 2: every config change restarts Xray.
+- Until masters share PostgreSQL, deduplication works per master only.
+
 ## 4. Node Onboarding (`--join`)
 
 - Admin generates a single-use, time-limited join token on the master.
-- `install-node.sh --join <token>` installs `agent` + `xray-core`, generates an ECDSA keypair, submits a CSR with the join token, receives a signed mTLS client certificate + cluster CA, and starts `orbita-agent.service`.
+- `install-node.sh --join <token>` installs `agent` + `xray-core`, generates an ECDSA P-256 keypair, submits the public key with the join token to `POST /api/v1/nodes/join` (no CSR; the private key never leaves the node), receives a signed mTLS client certificate + cluster CA, and starts `orbita-agent.service`.

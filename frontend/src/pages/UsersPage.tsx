@@ -20,6 +20,7 @@ import { useState } from 'react';
 import { createUser, errorMessage, extendUser, listUsers } from '../api/client';
 import type { User, UserStatus } from '../api/client';
 import { LoadError } from '../components/LoadError';
+import { formatBytes } from '../format';
 import { useApi } from '../hooks/useApi';
 import { canWrite, useSession } from '../hooks/useSession';
 
@@ -35,17 +36,6 @@ const STATUS_COLORS: Record<UserStatus, string> = {
   limited: 'warning',
   disabled: 'default',
 };
-
-function formatBytes(bytes: number): string {
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit++;
-  }
-  return `${Number(value.toFixed(2))} ${units[unit]}`;
-}
 
 function signedDays(days: number): string {
   return `${days > 0 ? '+' : ''}${days}d`;

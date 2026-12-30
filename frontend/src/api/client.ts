@@ -103,6 +103,75 @@ export interface AuditEntry {
   created_at: string;
 }
 
+export type NodeRole = 'direct' | 'wl_relay' | 'gaming';
+
+export type NodeStatus = 'online' | 'offline' | 'degraded';
+
+export interface NodeSpec {
+  name: string;
+  /** Host name or IP address; may be empty. */
+  address?: string;
+  /** ISO 3166-1 alpha-2; may be empty. */
+  country_code?: string;
+  role?: NodeRole;
+}
+
+export interface ClusterNode extends Required<NodeSpec> {
+  id: string;
+  status: NodeStatus;
+  /** False until the node has joined with a token. */
+  enrolled: boolean;
+  cpu_percent: number;
+  ram_percent: number;
+  /** 0 is idle, 1 is saturated. */
+  load_score: number;
+  online_users: number;
+  desired_config_version: number;
+  applied_config_version: number;
+  /** Why the node refused the desired config; empty if it did not. */
+  config_error: string;
+  agent_version: string;
+  uplink_bytes: number;
+  downlink_bytes: number;
+  last_seen_at: string | null;
+  created_at: string;
+}
+
+/** Either node_id of an existing node or the properties of a new one. */
+export interface CreateJoinTokenRequest extends Partial<NodeSpec> {
+  node_id?: string;
+  ttl_minutes?: number;
+}
+
+export interface JoinToken {
+  /** Shown once; the panel stores only a hash. */
+  token: string;
+  expires_at: string;
+  install_command: string;
+}
+
+export interface TopologyMaster {
+  id: string;
+  name: string;
+  status: string;
+  version: string;
+  cpu_percent: number;
+  ram_percent: number;
+}
+
+export interface TopologyLink {
+  source: string;
+  target: string;
+  status: NodeStatus;
+}
+
+export interface TopologySnapshot {
+  generated_at: string;
+  masters: TopologyMaster[];
+  nodes: ClusterNode[];
+  links: TopologyLink[];
+}
+
 export class ApiError extends Error {
   readonly status: number;
 
@@ -221,6 +290,30 @@ export function bulkExtendUsers(body: BulkExtendRequest): Promise<BulkExtendResp
 
 export function getSubSettings(signal?: AbortSignal): Promise<SubSettings> {
   return get<SubSettings>('/sub-settings', signal);
+}
+
+export function listNodes(signal?: AbortSignal): Promise<ClusterNode[]> {
+  return get<ClusterNode[]>('/nodes', signal);
+}
+
+export function createNode(body: NodeSpec): Promise<ClusterNode> {
+  return post<ClusterNode>('/nodes', body);
+}
+
+export function createJoinToken(body: CreateJoinTokenRequest): Promise<JoinToken> {
+  return post<JoinToken>('/nodes/join-tokens', body);
+}
+
+export function getTopology(signal?: AbortSignal): Promise<TopologySnapshot> {
+  return get<TopologySnapshot>('/topology', signal);
+}
+
+/**
+ * Opens the live topology stream. EventSource sends the session cookie by
+ * itself, as the API has the same origin. The caller must close it.
+ */
+export function openTopologyStream(): EventSource {
+  return new EventSource(`${BASE_URL}/topology/stream`);
 }
 
 export function listRoutingPresets(signal?: AbortSignal): Promise<RoutingPreset[]> {

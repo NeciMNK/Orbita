@@ -29,6 +29,8 @@ orbita/
 │   ├── auth/            # Password hashing, TOTP, sessions, CSRF, rate limiting & RBAC
 │   ├── config/          # Environment & file configuration
 │   ├── db/              # sqlc-generated PostgreSQL access layer
+│   ├── nodecontrol/     # Master-side node hub & node-side sync agent
+│   ├── pki/             # Cluster CA & mTLS configuration
 │   ├── ports/           # Cross-package interfaces (DNS, Notifier, Cache, Metrics)
 │   ├── protocol/        # ProtocolDriver SDK & built-in protocol drivers
 │   └── xrayproc/        # Local Xray-core process manager
@@ -47,6 +49,21 @@ The panel creates one `owner` account at startup, configured by environment vari
 | `ORBITA_ADMIN_TOTP_SECRET` | Base32 secret of at least 128 bits, also added to an authenticator app. If unset, 2FA is off |
 | `ORBITA_TRUSTED_PROXIES` | IPs or CIDRs of reverse proxies whose `X-Forwarded-For` is believed. Set it behind a proxy; otherwise all clients share one login rate limit |
 | `ORBITA_INSECURE_COOKIES` | `true` allows login over plain HTTP if the browser rejects `Secure` cookies on localhost. Development only |
+
+## Adding Nodes
+
+1. Set `MASTER_ENDPOINTS` on the panel to the public `host:port` of its node listener, for example `panel.example.com:8443`. With several masters, list all of them and copy `$ORBITA_DATA_DIR/pki` to each one.
+2. Open "Nodes", choose "Add node" and run the generated command on the server.
+
+| Variable | Used by | Meaning |
+| --- | --- | --- |
+| `MASTER_ENDPOINTS` | both | Node listeners of all masters in failover order. Without it the panel accepts no nodes; on an agent it overrides the list received when joining |
+| `NODE_LISTEN_ADDR` | panel | mTLS listener for agents, default `:8443`. A proxy in front must pass TCP through and not terminate TLS |
+| `ORBITA_PUBLIC_URL` | panel | `https://` URL in install commands. Default: the address in the admin's browser |
+| `ORBITA_DATA_DIR` | both | Private keys, default `data`. On the panel it contains the cluster CA: back it up, all nodes must join again if it is lost |
+| `XRAY_BIN` | agent | Path of the `xray` executable, default `xray` |
+
+The panel keeps nodes in memory for now. After a restart, joined nodes reappear by themselves and keep running their config; open join tokens and node traffic totals are lost.
 
 ## License
 

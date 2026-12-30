@@ -21,6 +21,8 @@ frontend/.vite/
 *.pem
 *.key
 *.crt
+# Default ORBITA_DATA_DIR: cluster CA key, node identity
+/data/
 
 # IDE / OS
 .idea/

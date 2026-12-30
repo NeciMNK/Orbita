@@ -1,0 +1,226 @@
+package api
+
+// This file implements node management, enrollment and the topology. The logic
+// lives in internal/nodecontrol; agents talk to its mTLS listener and use this
+// API only once, to join.
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	nodedeploy "github.com/NeciMNK/orbita/deploy/node"
+	"github.com/NeciMNK/orbita/internal/nodecontrol"
+)
+
+const (
+	topologyInterval = 2 * time.Second
+	// streamWriteTimeout ends streams to clients that stopped reading.
+	streamWriteTimeout = 10 * time.Second
+
+	installScriptPath = "/api/v1/nodes/install.sh"
+)
+
+func (s *server) listNodes(w http.ResponseWriter, _ *http.Request) {
+	s.writeJSON(w, http.StatusOK, s.Nodes.Nodes())
+}
+
+func (s *server) createNode(w http.ResponseWriter, r *http.Request) {
+	var spec nodecontrol.NodeSpec
+	if !s.readJSON(w, r, &spec) {
+		return
+	}
+	node, err := s.Nodes.RegisterNode(spec)
+	if err != nil {
+		s.writeNodeError(w, err)
+		return
+	}
+	s.Store.recordNode("node.create", node.ID, s.actor(r), map[string]any{"name": node.Name})
+	s.writeJSON(w, http.StatusCreated, node)
+}
+
+// joinTokenResponse is the JoinToken schema of api/openapi.yaml.
+type joinTokenResponse struct {
+	nodecontrol.JoinToken
+	InstallCommand string `json:"install_command"`
+}
+
+func (s *server) createJoinToken(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		NodeID string `json:"node_id"` // existing node, or
+		nodecontrol.NodeSpec
+		TTLMinutes int `json:"ttl_minutes"`
+	}
+	if !s.readJSON(w, r, &req) {
+		return
+	}
+	// Check the range before the conversion, which could overflow.
+	maxMinutes := int(nodecontrol.MaxTokenTTL / time.Minute)
+	if req.TTLMinutes < 0 || req.TTLMinutes > maxMinutes {
+		s.writeError(w, http.StatusBadRequest, fmt.Sprintf("ttl_minutes must be between 1 and %d", maxMinutes))
+		return
+	}
+	panelURL, err := s.panelURL(r)
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	nodeID := strings.ToLower(req.NodeID)
+	token, err := s.Nodes.CreateJoinToken(nodeID, req.NodeSpec, time.Duration(req.TTLMinutes)*time.Minute)
+	if err != nil {
+		s.writeNodeError(w, err)
+		return
+	}
+	// The token itself is a credential and must not appear in the audit log.
+	s.Store.recordNode("node.join_token", nodeID, s.actor(r),
+		map[string]any{"name": req.Name, "expires_at": token.ExpiresAt})
+	s.writeJSON(w, http.StatusCreated, joinTokenResponse{
+		JoinToken: token,
+		InstallCommand: fmt.Sprintf("curl -fsSL '%s%s' | sudo bash -s -- --join '%s' --master '%s'",
+			panelURL, installScriptPath, token.Token, panelURL),
+	})
+}
+
+// hostPattern contains no character with a meaning in a shell.
+var hostPattern = regexp.MustCompile(`^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?$`)
+
+// panelURL returns the URL under which a node can reach this panel: the
+// configured one, or else the address in the browser of the admin.
+func (s *server) panelURL(r *http.Request) (string, error) {
+	if s.PublicURL != "" {
+		return s.PublicURL, nil
+	}
+	// The Host header is client input and ends up in a command that runs as root.
+	if !hostPattern.MatchString(r.Host) {
+		return "", errors.New("the Host header is not a valid host name")
+	}
+	// Always HTTPS: the panel sits behind a TLS proxy, and the installer refuses
+	// plain HTTP.
+	return "https://" + r.Host, nil
+}
+
+// joinNode is reachable without a session: the join token authenticates the
+// request. It has 256 random bits, so guessing needs no rate limit.
+func (s *server) joinNode(w http.ResponseWriter, r *http.Request) {
+	var req nodecontrol.JoinRequest
+	if !s.readJSON(w, r, &req) {
+		return
+	}
+	resp, err := s.Nodes.Enroll(req)
+	if err != nil {
+		s.writeNodeError(w, err)
+		return
+	}
+	s.Store.recordNode("node.join", resp.NodeID, Actor{IP: s.clientIP(r)}, map[string]any{"name": resp.NodeName})
+	s.writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *server) getInstallScript(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if _, err := w.Write(nodedeploy.InstallScript); err != nil {
+		s.Logger.Debug("write response", "error", err)
+	}
+}
+
+func (s *server) getTopology(w http.ResponseWriter, _ *http.Request) {
+	s.writeJSON(w, http.StatusOK, s.Nodes.Topology())
+}
+
+// streamTopology sends a snapshot every topologyInterval as server-sent events.
+// Complete snapshots instead of changes let a client join or reconnect at any
+// time without extra logic.
+func (s *server) streamTopology(w http.ResponseWriter, r *http.Request) {
+	control := http.NewResponseController(w)
+	// The server's read timeout covers the whole request and would cut the stream.
+	// Response recorders in tests do not support deadlines, hence the ignored
+	// errors.
+	_ = control.SetReadDeadline(time.Time{})
+	header := w.Header()
+	header.Set("Content-Type", "text/event-stream")
+	header.Set("Cache-Control", "no-store")
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("X-Accel-Buffering", "no") // nginx would hold the events back
+
+	ticker := time.NewTicker(topologyInterval)
+	defer ticker.Stop()
+	for {
+		data, err := json.Marshal(s.Nodes.Topology())
+		if err != nil {
+			s.Logger.Error("encode topology", "error", err)
+			return
+		}
+		_ = control.SetWriteDeadline(time.Now().Add(streamWriteTimeout))
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+			return
+		}
+		if err := control.Flush(); err != nil {
+			return
+		}
+		select {
+		case <-ticker.C:
+		case <-r.Context().Done():
+			return
+		case <-s.Shutdown:
+			return
+		}
+		// The guard checked the session only when the stream began. Without this, a
+		// logged-out or expired admin would keep receiving data.
+		if !s.disableAuth {
+			if _, ok := s.sessions.Get(s.cookies.Token(r)); !ok {
+				return
+			}
+		}
+	}
+}
+
+func (s *server) writeNodeError(w http.ResponseWriter, err error) {
+	status := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, nodecontrol.ErrInvalid):
+		status = http.StatusBadRequest
+	case errors.Is(err, nodecontrol.ErrTokenRejected):
+		status = http.StatusUnauthorized
+	case errors.Is(err, nodecontrol.ErrNotFound):
+		status = http.StatusNotFound
+	case errors.Is(err, nodecontrol.ErrNameTaken), errors.Is(err, nodecontrol.ErrTooManyTokens):
+		status = http.StatusConflict
+	case errors.Is(err, nodecontrol.ErrNoEndpoints):
+		status = http.StatusServiceUnavailable
+	default:
+		s.Logger.Error("node operation failed", "error", err)
+		s.writeError(w, status, "internal error")
+		return
+	}
+	s.writeError(w, status, err.Error())
+}
+
+// recordNode writes an audit entry for a node operation.
+func (s *MemoryStore) recordNode(action, nodeID string, actor Actor, payload map[string]any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.record(action, "node", nodeID, actor, payload)
+}
+
+// AddTraffic adds the traffic reported by a node to the users, identified by
+// their ID. It is a nodecontrol.TrafficSink; the hub has removed duplicates.
+// Unknown users are skipped, because a user may be gone before the last report.
+func (s *MemoryStore) AddTraffic(traffic []nodecontrol.UserTraffic) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Index once: searching for every entry would be quadratic.
+	byID := make(map[string]*User, len(s.users))
+	for _, u := range s.users {
+		byID[u.ID] = u
+	}
+	for _, t := range traffic {
+		if u := byID[t.User]; u != nil {
+			u.TrafficUsedBytes = nodecontrol.AddBytes(u.TrafficUsedBytes, nodecontrol.AddBytes(t.UplinkBytes, t.DownlinkBytes))
+		}
+	}
+}

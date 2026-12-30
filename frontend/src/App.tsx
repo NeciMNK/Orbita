@@ -2,8 +2,10 @@
 // the navigation with the selected page. The session state follows the API: any
 // 401 response returns the user to the login page.
 import {
+  ApartmentOutlined,
   ApiOutlined,
   AuditOutlined,
+  CloudServerOutlined,
   DashboardOutlined,
   LinkOutlined,
   LogoutOutlined,
@@ -30,8 +32,10 @@ import { SessionContext, canWrite } from './hooks/useSession';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { LoginPage } from './pages/LoginPage';
+import { NodesPage } from './pages/NodesPage';
 import { ProtocolsPage } from './pages/ProtocolsPage';
 import { SubscriptionsPage } from './pages/SubscriptionsPage';
+import { TopologyPage } from './pages/TopologyPage';
 import { UsersPage } from './pages/UsersPage';
 
 interface Page {
@@ -46,6 +50,8 @@ interface Page {
 const PAGES: Page[] = [
   { key: 'dashboard', label: 'Dashboard', icon: <DashboardOutlined />, component: DashboardPage },
   { key: 'users', label: 'Users', icon: <TeamOutlined />, component: UsersPage },
+  { key: 'nodes', label: 'Nodes', icon: <CloudServerOutlined />, component: NodesPage },
+  { key: 'topology', label: 'Topology', icon: <ApartmentOutlined />, component: TopologyPage },
   { key: 'protocols', label: 'Protocols', icon: <ApiOutlined />, component: ProtocolsPage },
   {
     key: 'subscriptions',

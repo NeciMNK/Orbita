@@ -4,7 +4,8 @@
 // (session, CSRF, role) to a handler, which validates the input and calls
 // MemoryStore. The store applies the change and writes the audit log.
 //
-// Boundaries: only /health and /auth/login are reachable without a session. The
+// Boundaries: only /health, /auth/login, /nodes/install.sh and /nodes/join are
+// reachable without a session; the last one requires a join token instead. The
 // API speaks plain HTTP and expects a reverse proxy to terminate TLS.
 package api
 
@@ -28,6 +29,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/NeciMNK/orbita/internal/auth"
+	"github.com/NeciMNK/orbita/internal/nodecontrol"
 	"github.com/NeciMNK/orbita/internal/ports"
 	"github.com/NeciMNK/orbita/internal/protocol"
 )
@@ -44,9 +46,17 @@ type Options struct {
 	Registry *protocol.Registry
 	Store    *MemoryStore
 	// DNS may be nil; relay IP swaps then fail with 503.
-	DNS     ports.DNSProvider
+	DNS ports.DNSProvider
+	// Nodes may be nil; the node and topology routes then do not exist.
+	Nodes   *nodecontrol.Hub
 	Logger  *slog.Logger // defaults to slog.Default()
 	Version string
+	// PublicURL is the panel URL for install commands. If empty, the Host header of
+	// the admin's request is used.
+	PublicURL string
+	// Shutdown ends open event streams when closed. http.Server.Shutdown waits for
+	// active requests and would otherwise hang on them. It may be nil.
+	Shutdown <-chan struct{}
 	// TrustedProxies are the peers whose X-Forwarded-For header is believed. By
 	// default there are none, because anyone can set the header.
 	TrustedProxies []netip.Prefix
@@ -101,6 +111,16 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("GET /api/v1/sub-settings", require(auth.PermRead, s.getSubSettings))
 	mux.Handle("GET /api/v1/routing-presets", require(auth.PermRead, s.listRoutingPresets))
 	mux.Handle("POST /api/v1/hosts/{id}/swap-relay-ip", require(auth.PermWrite, s.swapRelayIP))
+	if opts.Nodes != nil {
+		mux.Handle("GET /api/v1/nodes", require(auth.PermRead, s.listNodes))
+		mux.Handle("POST /api/v1/nodes", require(auth.PermWrite, s.createNode))
+		mux.Handle("POST /api/v1/nodes/join-tokens", require(auth.PermWrite, s.createJoinToken))
+		// Called by new servers, which have no session.
+		mux.HandleFunc("POST /api/v1/nodes/join", s.joinNode)
+		mux.HandleFunc("GET "+installScriptPath, s.getInstallScript)
+		mux.Handle("GET /api/v1/topology", require(auth.PermRead, s.getTopology))
+		mux.Handle("GET /api/v1/topology/stream", require(auth.PermRead, s.streamTopology))
+	}
 	return mux
 }
 

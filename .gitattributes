@@ -1,0 +1,3 @@
+# The installer is embedded into the panel and runs on Linux, where CRLF line
+# endings from a Windows checkout would break it.
+*.sh text eol=lf

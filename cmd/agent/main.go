@@ -1,21 +1,26 @@
-// Command agent is the thin, stateless Orbita node agent.
+// Command agent is the thin Orbita node agent.
 //
-// This is the phase 1 skeleton: it validates its configuration and registers
-// the protocol drivers. The outbound gRPC + mTLS connection to the master
-// (spec/node-protocol.md) is not implemented yet.
+// "agent join --master URL" exchanges the one-time token in ORBITA_JOIN_TOKEN for
+// an mTLS certificate and stores it in ORBITA_DATA_DIR. Without arguments the
+// agent connects outbound to the masters, runs Xray with the config they send,
+// and reports health and traffic (spec/node-protocol.md).
 package main
 
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/NeciMNK/orbita/internal/config"
-	"github.com/NeciMNK/orbita/internal/protocol"
+	"github.com/NeciMNK/orbita/internal/nodecontrol"
+	"github.com/NeciMNK/orbita/internal/xrayproc"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -25,35 +30,86 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, logger); err != nil {
+	if err := dispatch(ctx, logger, os.Args[1:]); err != nil {
 		logger.Error("agent stopped", "error", err)
 		stop()
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, logger *slog.Logger) error {
+func dispatch(ctx context.Context, logger *slog.Logger, args []string) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
-	if len(cfg.MasterEndpoints) == 0 {
-		return errors.New("MASTER_ENDPOINTS must list at least one master")
+	switch {
+	case len(args) == 0:
+		return run(ctx, logger, cfg)
+	case args[0] == "join":
+		return join(ctx, logger, cfg, args[1:])
+	default:
+		return fmt.Errorf("unknown command %q, expected none or join", args[0])
 	}
-	registry, err := protocol.NewBuiltinRegistry()
+}
+
+func join(ctx context.Context, logger *slog.Logger, cfg config.Config, args []string) error {
+	flags := flag.NewFlagSet("join", flag.ContinueOnError)
+	master := flags.String("master", "", "public URL of the panel, https://...")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	// Not a flag, because command lines are visible to all users of the machine.
+	token := os.Getenv("ORBITA_JOIN_TOKEN")
+	if *master == "" || token == "" {
+		return errors.New("join needs --master and the environment variable ORBITA_JOIN_TOKEN")
+	}
+	identity, err := nodecontrol.Join(ctx, nil, *master, token, version)
 	if err != nil {
 		return err
 	}
-
-	ids := make([]string, 0, 2)
-	for _, d := range registry.List() {
-		ids = append(ids, d.ID())
+	if err := nodecontrol.SaveIdentity(cfg.DataDir, identity); err != nil {
+		return fmt.Errorf("save identity: %w", err)
 	}
-	logger.Info("agent started", "version", version, "node", cfg.NodeName,
-		"masters", cfg.MasterEndpoints, "protocols", ids)
-	logger.Warn("master connection is not implemented yet; the agent is idle")
+	logger.Info("node joined", "node_id", identity.NodeID, "name", identity.NodeName, "masters", identity.MasterEndpoints)
+	return nil
+}
 
-	<-ctx.Done()
+func run(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
+	identity, err := nodecontrol.LoadIdentity(cfg.DataDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("this node has not joined a cluster yet, run \"agent join\" first (data directory %s)", cfg.DataDir)
+	}
+	if err != nil {
+		return fmt.Errorf("load identity: %w", err)
+	}
+	manager, err := xrayproc.New(xrayproc.Options{
+		Binary:     cfg.XrayBin,
+		ConfigPath: filepath.Join(cfg.DataDir, "xray.json"),
+		Logger:     logger,
+	})
+	if err != nil {
+		return err
+	}
+	agent, err := nodecontrol.NewAgent(nodecontrol.AgentOptions{
+		Identity:  identity,
+		Endpoints: cfg.MasterEndpoints,
+		DataDir:   cfg.DataDir,
+		Applier:   manager,
+		Traffic:   nodecontrol.XrayStats{Binary: cfg.XrayBin},
+		Version:   version,
+		Logger:    logger,
+	})
+	if err != nil {
+		return err
+	}
+	logger.Info("agent started", "version", version, "node_id", identity.NodeID, "name", identity.NodeName)
+	agent.Run(ctx)
+
+	// Xray is a child process. Left behind, it would keep the ports and block the
+	// Xray of the next agent.
 	logger.Info("shutting down")
+	if err := manager.Stop(); err != nil {
+		return fmt.Errorf("stop xray: %w", err)
+	}
 	return nil
 }
