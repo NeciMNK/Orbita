@@ -28,7 +28,7 @@ type admin struct {
 // AddAdmin creates an admin account and returns its ID. An empty totpSecret
 // disables the second factor.
 func (s *MemoryStore) AddAdmin(username, password string, role auth.Role, totpSecret string) (string, error) {
-	if !validUsername(username) {
+	if !validName(username, maxUsernameLength) {
 		return "", errors.New("invalid admin username")
 	}
 	if !role.Valid() {

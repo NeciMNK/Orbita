@@ -34,14 +34,42 @@ func freeAddr(t *testing.T) string {
 	return listener.Addr().String()
 }
 
+// checkSubscriptionListener verifies that the subscription port serves the page of a
+// new user but no part of the admin API.
+func checkSubscriptionListener(t *testing.T, addr string, createUser func(body, out any)) {
+	t.Helper()
+	var user struct {
+		SubToken string `json:"sub_token"`
+	}
+	createUser(map[string]string{"username": "alice"}, &user)
+	client := &http.Client{Timeout: 10 * time.Second}
+	for path, want := range map[string]int{
+		"/sub/" + user.SubToken: http.StatusOK, "/": http.StatusNotFound, "/api/v1/health": http.StatusNotFound,
+	} {
+		req, err := http.NewRequest("GET", "http://"+addr+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Accept", "text/html")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("GET %s on the subscription port: got %s, want %d", path, resp.Status, want)
+		}
+	}
+}
+
 // TestNodeJoinsRunningPanel covers the whole path through both real listeners:
 // log in, create a token, join, sync over mTLS, appear online, shut down.
 func TestNodeJoinsRunningPanel(t *testing.T) {
 	const password = "correct horse battery"
-	panelAddr, nodeAddr := freeAddr(t), freeAddr(t)
+	panelAddr, nodeAddr, subAddr := freeAddr(t), freeAddr(t), freeAddr(t)
 	for key, value := range map[string]string{
 		"PANEL_LISTEN_ADDR": panelAddr, "NODE_LISTEN_ADDR": nodeAddr, "MASTER_ENDPOINTS": nodeAddr,
-		"SUB_LISTEN_ADDR": "", "DATABASE_URL": "", "NODE_NAME": "m1", "ORBITA_PUBLIC_URL": "",
+		"SUB_LISTEN_ADDR": subAddr, "ORBITA_SUB_PUBLIC_URL": "", "ORBITA_REGIONAL_PROFILES": "", "DATABASE_URL": "", "NODE_NAME": "m1", "ORBITA_PUBLIC_URL": "",
 		"ORBITA_DATA_DIR": filepath.Join(t.TempDir(), "panel"), "ORBITA_ADMIN_USER": "", "ORBITA_ADMIN_PASS": password,
 		"ORBITA_ADMIN_TOTP_SECRET": "", "ORBITA_TRUSTED_PROXIES": "", "ORBITA_INSECURE_COOKIES": "true",
 	} {
@@ -131,6 +159,8 @@ func TestNodeJoinsRunningPanel(t *testing.T) {
 	if topology.Masters[0].Name != "m1" || topology.Nodes[0].AppliedConfigVersion != 1 {
 		t.Errorf("unexpected topology: %+v", topology)
 	}
+
+	checkSubscriptionListener(t, subAddr, func(body, out any) { call("POST", "/users", body, out) })
 
 	stopAgent()
 	<-agentDone

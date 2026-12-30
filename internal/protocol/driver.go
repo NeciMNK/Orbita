@@ -235,6 +235,15 @@ func SanitizeSlug(name string) string {
 	return slug
 }
 
+// DisplayName returns the host name to show to users. It falls back to the slug if
+// the name is blank or contains a UUID, which could be a database identifier.
+func DisplayName(name string) string {
+	if strings.TrimSpace(name) == "" || embeddedUUID.MatchString(strings.ToLower(name)) {
+		return SanitizeSlug(name)
+	}
+	return name
+}
+
 func hash32(s string) uint32 {
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(s))

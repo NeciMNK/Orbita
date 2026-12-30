@@ -1,9 +1,11 @@
 // Command panel is the Orbita master control plane.
 //
 // It loads the configuration from the environment, creates the initial owner
-// admin and the cluster CA, and serves two listeners until it receives SIGINT or
-// SIGTERM: the REST API (plain HTTP behind a TLS proxy) and, if MASTER_ENDPOINTS
-// is set, the mTLS listener to which node agents connect.
+// admin and the cluster CA, and serves up to three listeners until it receives
+// SIGINT or SIGTERM: the REST API and the user subscriptions (each plain HTTP behind
+// a TLS proxy) and, if MASTER_ENDPOINTS is set, the mTLS listener to which node
+// agents connect. Subscriptions have their own port, so that it can be published
+// through a CDN without exposing the admin API.
 package main
 
 import (
@@ -28,6 +30,8 @@ import (
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 	"github.com/NeciMNK/orbita/internal/pki"
 	"github.com/NeciMNK/orbita/internal/protocol"
+	"github.com/NeciMNK/orbita/internal/routingpreset"
+	"github.com/NeciMNK/orbita/internal/subserver"
 )
 
 const (
@@ -85,6 +89,13 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 
+	var profiles routingpreset.Profiles
+	if cfg.RegionalProfiles != "" {
+		if profiles, err = routingpreset.LoadProfiles(cfg.RegionalProfiles); err != nil {
+			return fmt.Errorf("ORBITA_REGIONAL_PROFILES: %w", err)
+		}
+	}
+
 	logger.Warn("using the in-memory store: all data is lost on restart",
 		"database_url_ignored", cfg.DatabaseURL != "")
 	store := api.NewMemoryStore()
@@ -112,13 +123,14 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 
-	listener, err := net.Listen("tcp", cfg.PanelListenAddr)
+	listener, err := listenPlain(cfg.PanelListenAddr, logger)
 	if err != nil {
 		return err
 	}
-	if addr, ok := listener.Addr().(*net.TCPAddr); ok && !addr.IP.IsLoopback() {
-		logger.Warn("listening for plain HTTP on a non-loopback address, put a TLS reverse proxy in front",
-			"addr", addr.String())
+	subListener, err := listenPlain(cfg.SubListenAddr, logger)
+	if err != nil {
+		_ = listener.Close()
+		return fmt.Errorf("subscription listener: %w", err)
 	}
 
 	server := &http.Server{
@@ -130,7 +142,8 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			TrustedProxies:  cfg.TrustedProxies,
 			InsecureCookies: cfg.InsecureCookies,
 			Nodes:           hub,
-			PublicURL:       cfg.PublicURL,
+			Profiles:        profiles,
+			PublicURL:      cfg.PublicURL,
 			Shutdown:        ctx.Done(),
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -138,9 +151,24 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	// Buffered for both servers, so that neither goroutine blocks after run returns.
-	serveErr := make(chan error, 2)
-	servers := []*http.Server{server}
+	subServer := &http.Server{
+		Handler: subserver.NewHandler(subserver.Options{
+			Source:         api.NewSubscriptionSource(store, hub, profiles),
+			Registry:       registry,
+			Logger:         logger,
+			TrustedProxies: cfg.TrustedProxies,
+			PublicURL:      cfg.SubPublicURL,
+		}),
+		// Tighter than for the API: this port is public and only answers small GETs.
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       5 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+	// Buffered for all servers, so that no goroutine blocks after run returns.
+	serveErr := make(chan error, 3)
+	servers := []*http.Server{server, subServer}
 	if len(cfg.MasterEndpoints) == 0 {
 		// Without endpoints no node could ever join, so do not open the port.
 		logger.Warn("MASTER_ENDPOINTS is not set: the node listener is off and nodes cannot join")
@@ -148,14 +176,17 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		nodeServer, nodeListener, err := listenNodes(cfg, ca, hub, logger)
 		if err != nil {
 			_ = listener.Close()
+			_ = subListener.Close()
 			return fmt.Errorf("node listener: %w", err)
 		}
 		servers = append(servers, nodeServer)
 		go func() { serveErr <- nodeServer.Serve(nodeListener) }()
 		logger.Info("node listener started", "addr", nodeListener.Addr().String(), "endpoints", cfg.MasterEndpoints)
 	}
+	go func() { serveErr <- subServer.Serve(subListener) }()
 	go func() { serveErr <- server.Serve(listener) }()
-	logger.Info("panel started", "version", version, "addr", listener.Addr().String())
+	logger.Info("panel started", "version", version, "addr", listener.Addr().String(),
+		"subscription_addr", subListener.Addr().String())
 
 	select {
 	case err := <-serveErr:
@@ -177,6 +208,19 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		}
 	}
 	return nil
+}
+
+// listenPlain opens a plain HTTP listener and warns if it is reachable from outside.
+func listenPlain(addr string, logger *slog.Logger) (net.Listener, error) {
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	if tcp, ok := listener.Addr().(*net.TCPAddr); ok && !tcp.IP.IsLoopback() {
+		logger.Warn("listening for plain HTTP on a non-loopback address, put a TLS reverse proxy in front",
+			"addr", tcp.String())
+	}
+	return listener, nil
 }
 
 // listenNodes opens the mTLS listener for agents. The server key exists only in

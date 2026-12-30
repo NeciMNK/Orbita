@@ -457,15 +457,12 @@ func newClientEndpoint(x *xrayInbound, host Host, seed string) (*clientEndpoint,
 		// The "proxy-wl-" prefix is matched by the balancer cost rule, so other
 		// hosts get a prefix that can never collide with it.
 		tag:     "proxy-direct-" + slug,
-		remark:  host.Name,
+		remark:  DisplayName(host.Name),
 		address: host.Domain,
 		port:    host.Port,
 	}
 	if host.IsWhitelistRelay {
 		c.tag = "proxy-wl-" + slug
-	}
-	if strings.TrimSpace(host.Name) == "" || embeddedUUID.MatchString(strings.ToLower(host.Name)) {
-		c.remark = slug
 	}
 
 	seed += "|" + host.Domain

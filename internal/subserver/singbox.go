@@ -1,0 +1,147 @@
+package subserver
+
+import (
+	"encoding/json"
+
+	"github.com/NeciMNK/orbita/internal/routingpreset"
+)
+
+// Tags of the groups in Sing-box configs. Host tags start with "proxy-" and cannot
+// collide with them.
+const (
+	singboxSelector = "select"
+	singboxAuto     = "auto"
+)
+
+// singboxOutbound covers the outbound types vless, trojan, selector, urltest and
+// direct.
+type singboxOutbound struct {
+	Type       string            `json:"type"`
+	Tag        string            `json:"tag"`
+	Server     string            `json:"server,omitempty"`
+	ServerPort int               `json:"server_port,omitempty"`
+	UUID       string            `json:"uuid,omitempty"`
+	Password   string            `json:"password,omitempty"`
+	Flow       string            `json:"flow,omitempty"`
+	TLS        *singboxTLS       `json:"tls,omitempty"`
+	Transport  *singboxTransport `json:"transport,omitempty"`
+
+	Outbounds []string `json:"outbounds,omitempty"`
+	Default   string   `json:"default,omitempty"`
+	URL       string   `json:"url,omitempty"`
+	Interval  string   `json:"interval,omitempty"`
+}
+
+type singboxTLS struct {
+	Enabled    bool            `json:"enabled"`
+	ServerName string          `json:"server_name"`
+	ALPN       []string        `json:"alpn,omitempty"`
+	UTLS       singboxUTLS     `json:"utls"`
+	Reality    *singboxReality `json:"reality,omitempty"`
+}
+
+type singboxUTLS struct {
+	Enabled     bool   `json:"enabled"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+type singboxReality struct {
+	Enabled   bool   `json:"enabled"`
+	PublicKey string `json:"public_key"`
+	ShortID   string `json:"short_id"`
+}
+
+type singboxTransport struct {
+	Type    string            `json:"type"`
+	Path    string            `json:"path"`
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
+func newSingboxOutbound(n *node) singboxOutbound {
+	out := singboxOutbound{
+		Type: n.protocol, Tag: n.tag(), Server: n.address, ServerPort: n.port, Flow: n.flow,
+		TLS: &singboxTLS{
+			Enabled: true, ServerName: n.sni, ALPN: n.alpn,
+			UTLS: singboxUTLS{Enabled: true, Fingerprint: n.fingerprint},
+		},
+	}
+	if n.protocol == "trojan" {
+		out.Password = n.credential
+	} else {
+		out.UUID = n.credential
+	}
+	if n.security == "reality" {
+		out.TLS.Reality = &singboxReality{Enabled: true, PublicKey: n.publicKey, ShortID: n.shortID}
+	}
+	if n.network == "ws" {
+		out.Transport = &singboxTransport{Type: "ws", Path: n.wsPath, Headers: map[string]string{"Host": n.wsHost}}
+	}
+	return out
+}
+
+// renderSingbox returns a config for Sing-box 1.12 and later. XHTTP hosts are left
+// out, because Sing-box has no such transport.
+//
+// Relays are separate selector entries and never part of the urltest group: it picks
+// the lowest latency without a cost factor, and would therefore send ordinary traffic
+// through a nearby relay. Users choose a relay by hand when filtering sets in.
+func renderSingbox(full plan) ([]byte, error) {
+	p := full.portable()
+	if len(p.directs)+len(p.relays) == 0 {
+		return nil, errNoHosts
+	}
+	var hosts []singboxOutbound
+	var directTags, tags []string
+	for _, n := range p.directs {
+		hosts = append(hosts, newSingboxOutbound(n))
+		directTags = append(directTags, n.tag())
+	}
+	var groups []singboxOutbound
+	if len(directTags) > 0 {
+		tags = append(tags, singboxAuto)
+		groups = append(groups, singboxOutbound{
+			Type: "urltest", Tag: singboxAuto, Outbounds: directTags, URL: probeURL, Interval: "3m",
+		})
+	}
+	tags = append(tags, directTags...)
+	for _, n := range p.relays {
+		hosts = append(hosts, newSingboxOutbound(n))
+		tags = append(tags, n.tag())
+	}
+	selector := singboxOutbound{Type: "selector", Tag: singboxSelector, Outbounds: tags, Default: tags[0]}
+	outbounds := append([]singboxOutbound{selector}, groups...)
+	outbounds = append(outbounds, hosts...)
+	outbounds = append(outbounds, singboxOutbound{Type: "direct", Tag: routingpreset.TagDirect})
+
+	// Sniffing must come first, since later rules match its result. DNS must be
+	// hijacked before the private-network rule, which would otherwise send queries to
+	// the virtual resolver of the tunnel out directly.
+	rules := append([]routingpreset.SingboxRule{
+		{Action: "sniff"},
+		{Protocol: []string{"dns"}, Action: "hijack-dns"},
+	}, routingpreset.ToSingboxRules(p.preset)...)
+
+	return json.Marshal(map[string]any{
+		"log": map[string]any{"level": "warn"},
+		"dns": map[string]any{
+			"servers": []any{
+				// Queries travel inside the tunnel. The address is an IP, so finding the
+				// resolver needs no DNS itself.
+				map[string]any{"type": "https", "tag": "remote", "server": "1.1.1.1", "detour": singboxSelector},
+				map[string]any{"type": "local", "tag": "local"},
+			},
+			"final": "remote",
+		},
+		"inbounds": []any{map[string]any{
+			"type": "tun", "tag": "tun-in", "address": []string{"172.19.0.1/30", "fdfe:dcba:9876::1/126"},
+			"auto_route": true, "strict_route": true,
+		}},
+		"outbounds": outbounds,
+		"route": map[string]any{
+			"rules": rules, "final": singboxSelector, "auto_detect_interface": true,
+			// Names of the servers themselves must resolve outside of the tunnel, which
+			// does not exist yet at that point.
+			"default_domain_resolver": "local",
+		},
+	})
+}

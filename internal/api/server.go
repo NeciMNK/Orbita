@@ -17,11 +17,9 @@ import (
 	"io"
 	"log/slog"
 	"mime"
-	"net"
 	"net/http"
 	"net/netip"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +30,7 @@ import (
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 	"github.com/NeciMNK/orbita/internal/ports"
 	"github.com/NeciMNK/orbita/internal/protocol"
+	"github.com/NeciMNK/orbita/internal/routingpreset"
 )
 
 const (
@@ -48,8 +47,10 @@ type Options struct {
 	// DNS may be nil; relay IP swaps then fail with 503.
 	DNS ports.DNSProvider
 	// Nodes may be nil; the node and topology routes then do not exist.
-	Nodes   *nodecontrol.Hub
-	Logger  *slog.Logger // defaults to slog.Default()
+	Nodes *nodecontrol.Hub
+	// Profiles are the regional domain lists that routing presets may refer to.
+	Profiles routingpreset.Profiles
+	Logger   *slog.Logger // defaults to slog.Default()
 	Version string
 	// PublicURL is the panel URL for install commands. If empty, the Host header of
 	// the admin's request is used.
@@ -109,7 +110,16 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("POST /api/v1/users/{id}/extend", require(auth.PermWrite, s.extendUser))
 	mux.Handle("POST /api/v1/users/bulk-extend", require(auth.PermWrite, s.bulkExtendUsers))
 	mux.Handle("GET /api/v1/sub-settings", require(auth.PermRead, s.getSubSettings))
+	mux.Handle("PUT /api/v1/sub-settings", require(auth.PermWrite, s.updateSubSettings))
 	mux.Handle("GET /api/v1/routing-presets", require(auth.PermRead, s.listRoutingPresets))
+	mux.Handle("POST /api/v1/routing-presets", require(auth.PermWrite, s.createRoutingPreset))
+	mux.Handle("PUT /api/v1/routing-presets/{id}", require(auth.PermWrite, s.updateRoutingPreset))
+	mux.Handle("DELETE /api/v1/routing-presets/{id}", require(auth.PermWrite, s.deleteRoutingPreset))
+	mux.Handle("GET /api/v1/squads", require(auth.PermRead, s.listSquads))
+	mux.Handle("POST /api/v1/squads", require(auth.PermWrite, s.createSquad))
+	mux.Handle("GET /api/v1/hosts", require(auth.PermRead, s.listHosts))
+	mux.Handle("POST /api/v1/hosts", require(auth.PermWrite, s.createHost))
+	mux.Handle("DELETE /api/v1/hosts/{id}", require(auth.PermWrite, s.deleteHost))
 	mux.Handle("POST /api/v1/hosts/{id}/swap-relay-ip", require(auth.PermWrite, s.swapRelayIP))
 	if opts.Nodes != nil {
 		mux.Handle("GET /api/v1/nodes", require(auth.PermRead, s.listNodes))
@@ -161,7 +171,7 @@ func (s *server) createUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
-	case !validUsername(req.Username):
+	case !validName(req.Username, maxUsernameLength):
 		s.writeError(w, http.StatusBadRequest,
 			fmt.Sprintf("username must be 1-%d printable characters without surrounding spaces", maxUsernameLength))
 		return
@@ -220,14 +230,6 @@ func (s *server) bulkExtendUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSON(w, http.StatusOK, map[string]int{"updated": updated})
-}
-
-func (s *server) getSubSettings(w http.ResponseWriter, _ *http.Request) {
-	s.writeJSON(w, http.StatusOK, s.Store.SubSettings())
-}
-
-func (s *server) listRoutingPresets(w http.ResponseWriter, _ *http.Request) {
-	s.writeJSON(w, http.StatusOK, s.Store.RoutingPresets())
 }
 
 func (s *server) swapRelayIP(w http.ResponseWriter, r *http.Request) {
@@ -321,9 +323,11 @@ func parsePublicIPv4(text string) (netip.Addr, error) {
 	return ip, nil
 }
 
-func validUsername(name string) bool {
+// validName reports whether a display name is non-empty, printable, free of
+// surrounding spaces and at most limit characters long.
+func validName(name string, limit int) bool {
 	return name != "" && utf8.ValidString(name) &&
-		utf8.RuneCountInString(name) <= maxUsernameLength &&
+		utf8.RuneCountInString(name) <= limit &&
 		strings.TrimSpace(name) == name &&
 		!strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) })
 }
@@ -349,36 +353,9 @@ func (s *server) checkDays(w http.ResponseWriter, days int) bool {
 	return true
 }
 
-// clientIP returns the address used for rate limiting and the audit log. That is
-// the peer address unless the peer is a trusted proxy. X-Forwarded-For is then
-// read from the right, where proxies append, up to the first untrusted address.
-// Everything further left was sent by the client and may be forged.
+// clientIP returns the address used for rate limiting and the audit log.
 func (s *server) clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	client, err := netip.ParseAddr(host)
-	if err != nil {
-		return host
-	}
-	client = client.Unmap()
-	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
-	for _, hop := range slices.Backward(hops) {
-		if !s.trustedProxy(client) {
-			break
-		}
-		next, err := netip.ParseAddr(strings.TrimSpace(hop))
-		if err != nil {
-			break
-		}
-		client = next.Unmap()
-	}
-	return client.String()
-}
-
-func (s *server) trustedProxy(ip netip.Addr) bool {
-	return slices.ContainsFunc(s.TrustedProxies, func(p netip.Prefix) bool { return p.Contains(ip) })
+	return auth.ClientIP(r, s.TrustedProxies)
 }
 
 // readJSON decodes the request body, or writes an error and returns false.
@@ -412,6 +389,8 @@ func (s *server) writeStoreError(w http.ResponseWriter, err error) {
 		s.writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, errConflict):
 		s.writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, errInvalidReference):
+		s.writeError(w, http.StatusBadRequest, err.Error())
 	default:
 		s.Logger.Error("store operation failed", "error", err)
 		s.writeError(w, http.StatusInternalServerError, "internal error")

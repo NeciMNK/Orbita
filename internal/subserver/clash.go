@@ -1,0 +1,189 @@
+package subserver
+
+import (
+	"bytes"
+	"fmt"
+	"strconv"
+
+	"github.com/NeciMNK/orbita/internal/routingpreset"
+)
+
+// Names of the groups in Clash configs. Host names start with "proxy-" and cannot
+// collide with them.
+const (
+	clashSelector       = "PROXY"
+	clashAuto           = "Auto"
+	clashFallbackPrefix = "Fallback-"
+)
+
+// yamlField is one entry of a yamlMap. Keys are always constants of this file.
+type yamlField struct {
+	key   string
+	value any
+}
+
+// yamlMap is a mapping with a fixed key order, which makes the output deterministic.
+type yamlMap []yamlField
+
+// writeYAML writes a value in block style. It supports exactly the types used below
+// and panics on others, which would be a programming error.
+//
+// The writer exists because Orbita uses no YAML dependency here. It is safe because
+// it is minimal: every string is written as a quoted scalar, so no value can
+// introduce a key, a comment, an anchor or a tag, or change its type.
+func writeYAML(b *bytes.Buffer, value any, indent int) {
+	pad := func() {
+		b.WriteByte('\n')
+		for range indent {
+			b.WriteString("  ")
+		}
+	}
+	switch v := value.(type) {
+	case string:
+		writeYAMLString(b, v)
+	case int:
+		b.WriteString(strconv.Itoa(v))
+	case bool:
+		b.WriteString(strconv.FormatBool(v))
+	case yamlMap:
+		for i, field := range v {
+			// The first key of a list item continues the line of its dash.
+			if i > 0 || !bytes.HasSuffix(b.Bytes(), []byte("- ")) && b.Len() > 0 {
+				pad()
+			}
+			b.WriteString(field.key + ":")
+			switch field.value.(type) {
+			case yamlMap, []any:
+				writeYAML(b, field.value, indent+1)
+			default:
+				b.WriteByte(' ')
+				writeYAML(b, field.value, indent+1)
+			}
+		}
+	case []any:
+		if len(v) == 0 {
+			b.WriteString(" []") // nothing at all would mean null
+			return
+		}
+		for _, item := range v {
+			pad()
+			b.WriteString("- ")
+			writeYAML(b, item, indent+1)
+		}
+	default:
+		panic(fmt.Sprintf("subserver: YAML type %T is not supported", value))
+	}
+}
+
+// writeYAMLString writes a double-quoted scalar. Besides the quote and backslash it
+// escapes everything outside of YAML's printable set, and the Unicode line
+// separators, which YAML 1.1 parsers treat as line breaks.
+func writeYAMLString(b *bytes.Buffer, s string) {
+	b.WriteByte('"')
+	for _, r := range s { // invalid UTF-8 becomes U+FFFD
+		switch {
+		case r == '"' || r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r < 0x20 || r >= 0x7f && r < 0xa0 || r == 0x2028 || r == 0x2029 || r == 0xfeff || r == 0xfffe || r == 0xffff:
+			fmt.Fprintf(b, `\u%04x`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+}
+
+// yamlList converts strings to a YAML sequence.
+func yamlList(items []string) []any {
+	out := make([]any, len(items))
+	for i, item := range items {
+		out[i] = item
+	}
+	return out
+}
+
+func newClashProxy(n *node) yamlMap {
+	proxy := yamlMap{
+		{"name", n.tag()}, {"type", n.protocol}, {"server", n.address}, {"port", n.port},
+		{"udp", true}, {"network", n.network}, {"client-fingerprint", n.fingerprint},
+	}
+	if n.protocol == "trojan" {
+		// Trojan always uses TLS and names the SNI field differently.
+		proxy = append(proxy, yamlField{"password", n.credential}, yamlField{"sni", n.sni})
+	} else {
+		proxy = append(proxy, yamlField{"uuid", n.credential}, yamlField{"tls", true}, yamlField{"servername", n.sni})
+		if n.flow != "" {
+			proxy = append(proxy, yamlField{"flow", n.flow})
+		}
+	}
+	if len(n.alpn) > 0 {
+		proxy = append(proxy, yamlField{"alpn", yamlList(n.alpn)})
+	}
+	if n.security == "reality" {
+		proxy = append(proxy, yamlField{"reality-opts", yamlMap{{"public-key", n.publicKey}, {"short-id", n.shortID}}})
+	}
+	if n.network == "ws" {
+		proxy = append(proxy, yamlField{"ws-opts", yamlMap{
+			{"path", n.wsPath}, {"headers", yamlMap{{"Host", n.wsHost}}},
+		}})
+	}
+	return proxy
+}
+
+// renderClash returns a config for Mihomo and compatible clients. XHTTP hosts are left
+// out for portability across client versions.
+//
+// Every relay gets a native fallback group of its decoy and itself. Clash uses the
+// first member that passes the health check, which gives the behavior of WL_Balancer:
+// direct while possible, relay during filtering, and back afterwards.
+func renderClash(full plan) ([]byte, error) {
+	p := full.portable()
+	if len(p.directs)+len(p.relays) == 0 {
+		return nil, errNoHosts
+	}
+	var proxies, groups []any
+	var directNames, relayNames, choices []string
+	for _, n := range p.directs {
+		proxies = append(proxies, newClashProxy(n))
+		directNames = append(directNames, n.tag())
+	}
+	if len(directNames) > 0 {
+		choices = append(choices, clashAuto)
+		groups = append(groups, yamlMap{
+			{"name", clashAuto}, {"type", "url-test"}, {"proxies", yamlList(directNames)},
+			{"url", probeURL}, {"interval", 180},
+		})
+	}
+	for _, relay := range p.relays {
+		proxies = append(proxies, newClashProxy(relay))
+		relayNames = append(relayNames, relay.tag())
+		if decoy := p.decoy(relay); decoy != nil {
+			name := clashFallbackPrefix + relay.slug
+			choices = append(choices, name)
+			groups = append(groups, yamlMap{
+				{"name", name}, {"type", "fallback"}, {"proxies", yamlList([]string{decoy.tag(), relay.tag()})},
+				{"url", probeURL}, {"interval", 20},
+				// By default Clash probes only groups in use. Probing always means that
+				// the state is already known when the user switches to the group.
+				{"lazy", false},
+			})
+		}
+	}
+	choices = append(append(choices, directNames...), relayNames...)
+	selector := yamlMap{{"name", clashSelector}, {"type", "select"}, {"proxies", yamlList(choices)}}
+
+	var rules []any
+	for _, rule := range routingpreset.ToClashRules(p.preset) {
+		rules = append(rules, rule.String())
+	}
+	rules = append(rules, routingpreset.ClashRule{Type: "MATCH", Target: clashSelector}.String())
+
+	var b bytes.Buffer
+	writeYAML(&b, yamlMap{
+		{"mixed-port", 7890}, {"allow-lan", false}, {"mode", "rule"}, {"log-level", "warning"},
+		{"proxies", proxies}, {"proxy-groups", append([]any{selector}, groups...)}, {"rules", rules},
+	}, 0)
+	b.WriteByte('\n')
+	return b.Bytes(), nil
+}

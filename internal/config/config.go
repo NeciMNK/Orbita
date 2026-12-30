@@ -49,8 +49,15 @@ type Config struct {
 	NodeListenAddr string // NODE_LISTEN_ADDR, mTLS listener for agents
 	// PublicURL (ORBITA_PUBLIC_URL) is the panel URL written into install commands.
 	// If empty, the address the admin uses is taken.
-	PublicURL       string
-	AdminUser       string // ORBITA_ADMIN_USER, name of the initial owner
+	PublicURL string
+	// SubPublicURL (ORBITA_SUB_PUBLIC_URL) is the external base URL of the
+	// subscription server. If empty, the Host header of each request is used.
+	SubPublicURL string
+	// RegionalProfiles (ORBITA_REGIONAL_PROFILES) is the path of a JSON file with
+	// regional direct-routing domain lists. If empty, there are none.
+	RegionalProfiles string
+
+	AdminUser      string // ORBITA_ADMIN_USER, name of the initial owner
 	AdminPass       string // ORBITA_ADMIN_PASS; empty means generate one
 	AdminTOTPSecret string // ORBITA_ADMIN_TOTP_SECRET, Base32; empty disables 2FA
 	// TrustedProxies (ORBITA_TRUSTED_PROXIES, comma-separated IPs or CIDRs) are
@@ -82,6 +89,8 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 		XrayBin:         get("XRAY_BIN", defaultXrayBin),
 		NodeListenAddr:  get("NODE_LISTEN_ADDR", defaultNodeListenAddr),
 		PublicURL:       strings.TrimRight(get("ORBITA_PUBLIC_URL", ""), "/"),
+		SubPublicURL:    strings.TrimRight(get("ORBITA_SUB_PUBLIC_URL", ""), "/"),
+		RegionalProfiles: get("ORBITA_REGIONAL_PROFILES", ""),
 		AdminUser:       get("ORBITA_ADMIN_USER", ""),
 		AdminPass:       getenv("ORBITA_ADMIN_PASS"), // spaces may be part of a password
 		AdminTOTPSecret: get("ORBITA_ADMIN_TOTP_SECRET", ""),
@@ -104,6 +113,9 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 	}
 	if cfg.PublicURL != "" && !publicURLPattern.MatchString(cfg.PublicURL) {
 		return Config{}, errors.New("ORBITA_PUBLIC_URL: must look like https://panel.example.com")
+	}
+	if cfg.SubPublicURL != "" && !publicURLPattern.MatchString(cfg.SubPublicURL) {
+		return Config{}, errors.New("ORBITA_SUB_PUBLIC_URL: must look like https://sub.example.com")
 	}
 	if cfg.DatabaseURL != "" {
 		// The parse error is dropped on purpose: it quotes the URL and password.

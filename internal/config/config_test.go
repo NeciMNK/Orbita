@@ -40,6 +40,9 @@ func TestLoadValues(t *testing.T) {
 		"ORBITA_PUBLIC_URL": "https://panel.example.com:444/",
 		"XRAY_BIN":          "/opt/xray",
 
+		"ORBITA_SUB_PUBLIC_URL":    "https://sub.example.com/",
+		"ORBITA_REGIONAL_PROFILES": "/etc/orbita/regions.json",
+
 		"ORBITA_ADMIN_USER":        "root",
 		"ORBITA_ADMIN_PASS":        " spaces are kept ",
 		"ORBITA_ADMIN_TOTP_SECRET": "SECRET",
@@ -59,6 +62,10 @@ func TestLoadValues(t *testing.T) {
 		DataDir:         "/var/lib/orbita",
 		PublicURL:       "https://panel.example.com:444",
 		XrayBin:         "/opt/xray",
+		SubPublicURL:    "https://sub.example.com",
+
+		RegionalProfiles: "/etc/orbita/regions.json",
+
 		AdminUser:       "root",
 		AdminPass:       " spaces are kept ",
 		AdminTOTPSecret: "SECRET",
@@ -85,6 +92,8 @@ func TestLoadRejects(t *testing.T) {
 		{"ORBITA_PUBLIC_URL", "http://panel.example.com"},
 		{"ORBITA_PUBLIC_URL", "https://panel.example.com/admin"},
 		{"ORBITA_PUBLIC_URL", "https://a'b;c"},
+		{"ORBITA_SUB_PUBLIC_URL", "http://sub.example.com"},
+		{"ORBITA_SUB_PUBLIC_URL", "https://sub.example.com/sub"},
 		{"ORBITA_TRUSTED_PROXIES", "proxy.example.com"},
 		{"ORBITA_TRUSTED_PROXIES", "10.0.0.0/99"},
 		{"ORBITA_INSECURE_COOKIES", "maybe"},

@@ -6,6 +6,7 @@ package api
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -82,14 +83,34 @@ type SubSettings struct {
 	DataVersion         int64  `json:"data_version"`
 }
 
-// Host holds the host fields needed for relay management.
+// Host is a client-facing endpoint. It is never encoded directly, because Inbound
+// contains the Reality private key; see newHostInfo for the public form.
 type Host struct {
 	ID               string
+	Name             string
 	Domain           string
+	Port             int
+	Weight           int
 	IsWhitelistRelay bool
+	RelayNodeID      string // node that runs the relay; relays only
+	DecoyHostID      string // direct host tried before this relay; may be empty
 	DNSProvider      string
 	DNSZoneID        string
 	DNSRecordID      string
+	Enabled          bool
+	// Inbound terminates the connection. For a relay it is the exit inbound. It is
+	// stored with the host until inbounds become a resource of their own.
+	Inbound protocol.Inbound
+}
+
+// Squad is a group of users who share a routing preset.
+type Squad struct {
+	ID              string
+	Name            string
+	RoutingPresetID string // empty means the default policy
+	IsDefaultFree   bool   // marks the squad meant for free-plan users
+
+	members map[string]bool // user IDs
 }
 
 // Actor identifies who performed an operation, for the audit log.
@@ -125,8 +146,9 @@ type MemoryStore struct {
 	mu       sync.RWMutex // guards all fields below
 	admins   []*admin
 	users    []*User // in creation order; ExpireAt pointees are never mutated
-	squads   map[string]map[string]bool
-	hosts    map[string]Host
+	byToken  map[[sha256.Size]byte]*User // the same users by hashed SubToken
+	squads   []*Squad                    // in creation order
+	hosts    []Host                      // in creation order
 	presets  []RoutingPreset
 	settings SubSettings
 	audit    []AuditEntry // oldest first
@@ -139,9 +161,8 @@ var _ ports.CacheInvalidator = (*MemoryStore)(nil)
 // from migrations/00001_init.sql.
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
-		now:    time.Now,
-		squads: make(map[string]map[string]bool),
-		hosts:  make(map[string]Host),
+		now:     time.Now,
+		byToken: make(map[[sha256.Size]byte]*User),
 		settings: SubSettings{
 			ProfileTitle:        "Orbita VPN",
 			UpdateIntervalHours: 1,
@@ -229,6 +250,7 @@ func (s *MemoryStore) CreateUser(in NewUser, actor Actor) (User, error) {
 		u.ExpireAt = &expireAt
 	}
 	s.users = append(s.users, u)
+	s.byToken[sha256.Sum256([]byte(u.SubToken))] = u
 	s.record("user.create", "user", u.ID, actor, map[string]any{"username": u.Username})
 	return s.snapshot(u), nil
 }
@@ -278,13 +300,13 @@ func (s *MemoryStore) ExtendUser(id string, days int, actor Actor) (User, error)
 func (s *MemoryStore) BulkExtend(squadID string, days int, actor Actor) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	members, ok := s.squads[squadID]
-	if !ok {
+	i := slices.IndexFunc(s.squads, func(squad *Squad) bool { return squad.ID == squadID })
+	if i < 0 {
 		return 0, fmt.Errorf("squad %w", errNotFound)
 	}
 	updated := 0
 	for _, u := range s.users {
-		if members[u.ID] {
+		if s.squads[i].members[u.ID] {
 			s.extend(u, days)
 			updated++
 		}
@@ -293,43 +315,15 @@ func (s *MemoryStore) BulkExtend(squadID string, days int, actor Actor) (int, er
 	return updated, nil
 }
 
-// AddSquad creates a squad with the given existing users and returns its ID.
-func (s *MemoryStore) AddSquad(userIDs ...string) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	members := make(map[string]bool, len(userIDs))
-	for _, id := range userIDs {
-		if s.find(id) == nil {
-			return "", fmt.Errorf("user %w", errNotFound)
-		}
-		members[id] = true
-	}
-	id := newUUID()
-	s.squads[id] = members
-	return id, nil
-}
-
-// AddHost stores a host under a new ID, which it returns.
-func (s *MemoryStore) AddHost(h Host) (string, error) {
-	if h.IsWhitelistRelay && !protocol.IsFQDN(h.Domain) {
-		return "", errors.New("allowlist relay domain must be an FQDN")
-	}
-	h.ID = newUUID()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.hosts[h.ID] = h
-	return h.ID, nil
-}
-
 // Host returns a host by ID.
 func (s *MemoryStore) Host(id string) (Host, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	h, ok := s.hosts[id]
-	if !ok {
+	i := s.hostIndex(id)
+	if i < 0 {
 		return Host{}, fmt.Errorf("host %w", errNotFound)
 	}
-	return h, nil
+	return s.hosts[i], nil
 }
 
 // RecordRelaySwap writes the audit entry for a completed DNS change and bumps
@@ -354,16 +348,6 @@ func (s *MemoryStore) SubSettings() SubSettings {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.settings
-}
-
-// AddRoutingPreset stores a preset under a new ID, which it returns.
-func (s *MemoryStore) AddRoutingPreset(p RoutingPreset) string {
-	p.ID = newUUID()
-	p.CustomDirectDomains = append([]string{}, p.CustomDirectDomains...) // never null in JSON
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.presets = append(s.presets, p)
-	return p.ID
 }
 
 // RoutingPresets returns all presets sorted by name.
