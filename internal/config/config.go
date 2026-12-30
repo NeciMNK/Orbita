@@ -5,14 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
 )
 
-// Defaults bind to loopback: the admin API has no authentication yet, and both
-// listeners are meant to sit behind a reverse proxy.
+// Defaults bind to loopback: both listeners speak plain HTTP and are meant to
+// sit behind a reverse proxy that terminates TLS.
 const (
 	defaultPanelListenAddr = "127.0.0.1:8080"
 	defaultSubListenAddr   = "127.0.0.1:8081"
@@ -25,6 +26,19 @@ type Config struct {
 	DatabaseURL     string   // DATABASE_URL; contains credentials, never log it
 	MasterEndpoints []string // MASTER_ENDPOINTS, comma-separated host:port list
 	NodeName        string   // NODE_NAME, defaults to the OS host name
+
+	// The fields below are used by the panel only. AdminPass and AdminTOTPSecret
+	// are credentials, never log them.
+
+	AdminUser       string // ORBITA_ADMIN_USER, name of the initial owner
+	AdminPass       string // ORBITA_ADMIN_PASS; empty means generate one
+	AdminTOTPSecret string // ORBITA_ADMIN_TOTP_SECRET, Base32; empty disables 2FA
+	// TrustedProxies (ORBITA_TRUSTED_PROXIES, comma-separated IPs or CIDRs) are
+	// the peers whose X-Forwarded-For header is believed.
+	TrustedProxies []netip.Prefix
+	// InsecureCookies (ORBITA_INSECURE_COOKIES) allows login over plain HTTP. For
+	// development only.
+	InsecureCookies bool
 }
 
 // Load reads the configuration from the process environment.
@@ -44,6 +58,9 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 		SubListenAddr:   get("SUB_LISTEN_ADDR", defaultSubListenAddr),
 		DatabaseURL:     get("DATABASE_URL", ""),
 		NodeName:        get("NODE_NAME", ""),
+		AdminUser:       get("ORBITA_ADMIN_USER", ""),
+		AdminPass:       getenv("ORBITA_ADMIN_PASS"), // spaces may be part of a password
+		AdminTOTPSecret: get("ORBITA_ADMIN_TOTP_SECRET", ""),
 	}
 
 	if err := checkAddr(cfg.PanelListenAddr, false); err != nil {
@@ -72,6 +89,22 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 		}
 		cfg.MasterEndpoints = append(cfg.MasterEndpoints, endpoint)
 	}
+	for _, text := range strings.Split(getenv("ORBITA_TRUSTED_PROXIES"), ",") {
+		text = strings.TrimSpace(text)
+		if text == "" {
+			continue
+		}
+		prefix, err := parsePrefix(text)
+		if err != nil {
+			return Config{}, fmt.Errorf("ORBITA_TRUSTED_PROXIES: %q is not an IP address or CIDR", text)
+		}
+		cfg.TrustedProxies = append(cfg.TrustedProxies, prefix)
+	}
+	insecure, err := strconv.ParseBool(get("ORBITA_INSECURE_COOKIES", "false"))
+	if err != nil {
+		return Config{}, errors.New("ORBITA_INSECURE_COOKIES: must be true or false")
+	}
+	cfg.InsecureCookies = insecure
 	if cfg.NodeName == "" {
 		name, err := hostname()
 		if err != nil {
@@ -80,6 +113,18 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 		cfg.NodeName = name
 	}
 	return cfg, nil
+}
+
+// parsePrefix accepts a CIDR or a single address.
+func parsePrefix(text string) (netip.Prefix, error) {
+	if strings.Contains(text, "/") {
+		return netip.ParsePrefix(text)
+	}
+	addr, err := netip.ParseAddr(text)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	return netip.PrefixFrom(addr, addr.BitLen()), nil
 }
 
 // checkAddr validates host:port. Remote addresses need a host and real port.

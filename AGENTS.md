@@ -28,3 +28,11 @@ Orbita is a clean-room open-source project under **Apache-2.0**. Every contribut
   - Internal database UUIDs must never be exposed in client outbound tags/slugs.
   - Allowlist relay hosts (`is_whitelist_relay = true`) must use valid RFC-1123 FQDNs, never raw IPv4/IPv6 addresses.
 - **Commits:** Conventional Commits (`feat(area): ...`, `fix(area): ...`, `docs(spec): ...`, `chore(ci): ...`).
+
+## 3. Code Commenting Standard ("What & Why")
+
+Every Go and TypeScript file must be easy for a human engineer to audit without guessing intent:
+- **Package / Module Header:** Every Go package (`doc.go` or primary file) and TypeScript feature module starts with a concise comment explaining its role, data flow, and boundaries.
+- **Exported Symbols:** Every exported Go type, interface, method, and function has a doc comment describing its contract and key invariants.
+- **Inline "Why" Comments:** Non-obvious security checks, locking order, state transitions, protocol quirks (e.g., Reality exact SNI, XHTTP server/client split), and retry/hysteresis logic must carry a brief 1–2 line comment explaining *why* it is done that way.
+- **No Noise:** Do not restate trivial syntax (`i++ // increment i`). Comments explain decisions, trade-offs, and safety guarantees.

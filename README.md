@@ -25,14 +25,28 @@ orbita/
 ├── docs/                # Architecture roadmap & blueprints
 ├── frontend/            # React 19 + TypeScript + Ant Design 6 + Vite
 ├── internal/
-│   ├── api/             # HTTP router, handlers, RBAC & middleware
+│   ├── api/             # HTTP router, handlers & access policy
+│   ├── auth/            # Password hashing, TOTP, sessions, CSRF, rate limiting & RBAC
 │   ├── config/          # Environment & file configuration
 │   ├── db/              # sqlc-generated PostgreSQL access layer
 │   ├── ports/           # Cross-package interfaces (DNS, Notifier, Cache, Metrics)
-│   └── protocol/        # ProtocolDriver SDK & built-in protocol drivers
+│   ├── protocol/        # ProtocolDriver SDK & built-in protocol drivers
+│   └── xrayproc/        # Local Xray-core process manager
 ├── migrations/          # Numbered goose PostgreSQL migrations
 └── spec/                # Clean-room behavioral specifications
 ```
+
+## Admin Login
+
+The panel creates one `owner` account at startup, configured by environment variables:
+
+| Variable | Meaning |
+| --- | --- |
+| `ORBITA_ADMIN_USER` | Username, default `admin` |
+| `ORBITA_ADMIN_PASS` | Password, at least 12 characters. If unset, a random one is generated and logged once per start |
+| `ORBITA_ADMIN_TOTP_SECRET` | Base32 secret of at least 128 bits, also added to an authenticator app. If unset, 2FA is off |
+| `ORBITA_TRUSTED_PROXIES` | IPs or CIDRs of reverse proxies whose `X-Forwarded-For` is believed. Set it behind a proxy; otherwise all clients share one login rate limit |
+| `ORBITA_INSECURE_COOKIES` | `true` allows login over plain HTTP if the browser rejects `Secure` cookies on localhost. Development only |
 
 ## License
 

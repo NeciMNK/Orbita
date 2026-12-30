@@ -47,6 +47,7 @@ type testAPI struct {
 	dns     *fakeDNS
 }
 
+// newTestAPI serves the API without authentication, which auth_test.go covers.
 func newTestAPI(t *testing.T) *testAPI {
 	t.Helper()
 	registry, err := protocol.NewBuiltinRegistry()
@@ -57,7 +58,7 @@ func newTestAPI(t *testing.T) *testAPI {
 	store.now = func() time.Time { return testNow }
 	dns := &fakeDNS{}
 	handler := NewHandler(Options{
-		Registry: registry, Store: store, DNS: dns, Version: "test",
+		Registry: registry, Store: store, DNS: dns, Version: "test", disableAuth: true,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	return &testAPI{t: t, handler: handler, store: store, dns: dns}
@@ -101,7 +102,7 @@ func (a *testAPI) wantError(method, path, body string, wantStatus int) {
 // addUser creates a user and forces the given state.
 func (a *testAPI) addUser(name string, status UserStatus, expireAt *time.Time) string {
 	a.t.Helper()
-	u, err := a.store.CreateUser(NewUser{Username: name}, "")
+	u, err := a.store.CreateUser(NewUser{Username: name}, Actor{})
 	if err != nil {
 		a.t.Fatal(err)
 	}
@@ -407,7 +408,7 @@ func TestSwapRelayIPRejects(t *testing.T) {
 	}
 
 	withoutDNS := *a
-	withoutDNS.handler = NewHandler(Options{Registry: protocol.NewRegistry(), Store: a.store})
+	withoutDNS.handler = NewHandler(Options{Registry: protocol.NewRegistry(), Store: a.store, disableAuth: true})
 	withoutDNS.wantError("POST", path(relay), valid, http.StatusServiceUnavailable)
 
 	if len(a.dns.records) != 0 || len(a.store.AuditLog()) != 0 || a.store.SubSettings().DataVersion != 1 {

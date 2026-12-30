@@ -1,5 +1,8 @@
 package api
 
+// This file holds the in-memory state behind the handlers. Every change is
+// written to the audit log under the same lock, so neither can exist alone.
+
 import (
 	"context"
 	"crypto/rand"
@@ -89,28 +92,45 @@ type Host struct {
 	DNSRecordID      string
 }
 
-// AuditEntry records one administrative change.
-type AuditEntry struct {
-	Action       string
-	ResourceType string
-	ResourceID   string
-	Payload      map[string]any
-	IPAddress    string
-	CreatedAt    time.Time
+// Actor identifies who performed an operation, for the audit log.
+type Actor struct {
+	AdminID  string // empty for anonymous requests, such as failed logins
+	Username string
+	IP       string
 }
+
+// AuditEntry is the AuditEntry schema of api/openapi.yaml. Payloads must never
+// contain credentials, because operators can read them.
+type AuditEntry struct {
+	ID            int64          `json:"id"`
+	AdminID       string         `json:"admin_id"`
+	AdminUsername string         `json:"admin_username"`
+	Action        string         `json:"action"`
+	ResourceType  string         `json:"resource_type"`
+	ResourceID    string         `json:"resource_id"`
+	Payload       map[string]any `json:"payload"`
+	IPAddress     string         `json:"ip_address"`
+	CreatedAt     time.Time      `json:"created_at"`
+}
+
+// maxAuditEntries bounds the memory used by the log, since failed logins let
+// anonymous clients add entries. The oldest entries are dropped first.
+const maxAuditEntries = 10_000
 
 // MemoryStore keeps all state in memory and is safe for concurrent use. Its
 // contents are lost on restart; PostgreSQL replaces it in a later phase.
 type MemoryStore struct {
 	now func() time.Time
 
-	mu       sync.RWMutex
+	mu       sync.RWMutex // guards all fields below
+	admins   []*admin
 	users    []*User // in creation order; ExpireAt pointees are never mutated
 	squads   map[string]map[string]bool
 	hosts    map[string]Host
 	presets  []RoutingPreset
 	settings SubSettings
-	audit    []AuditEntry
+	audit    []AuditEntry // oldest first
+	auditID  int64        // ID of the newest entry
 }
 
 var _ ports.CacheInvalidator = (*MemoryStore)(nil)
@@ -162,10 +182,18 @@ func (s *MemoryStore) find(id string) *User {
 }
 
 // record requires s.mu to be held for writing.
-func (s *MemoryStore) record(action, resourceType, resourceID, ip string, payload map[string]any) {
+func (s *MemoryStore) record(action, resourceType, resourceID string, actor Actor, payload map[string]any) {
+	if payload == nil {
+		payload = map[string]any{} // never null in JSON
+	}
+	s.auditID++
+	if len(s.audit) >= maxAuditEntries {
+		s.audit = s.audit[1:] // the next reallocation by append frees the entry
+	}
 	s.audit = append(s.audit, AuditEntry{
+		ID: s.auditID, AdminID: actor.AdminID, AdminUsername: actor.Username,
 		Action: action, ResourceType: resourceType, ResourceID: resourceID,
-		Payload: payload, IPAddress: ip, CreatedAt: s.now().UTC(),
+		Payload: payload, IPAddress: actor.IP, CreatedAt: s.now().UTC(),
 	})
 }
 
@@ -181,7 +209,7 @@ func (s *MemoryStore) ListUsers() []User {
 }
 
 // CreateUser adds an active user with fresh credentials.
-func (s *MemoryStore) CreateUser(in NewUser, ip string) (User, error) {
+func (s *MemoryStore) CreateUser(in NewUser, actor Actor) (User, error) {
 	u := &User{
 		ID:                newUUID(),
 		Username:          in.Username,
@@ -201,7 +229,7 @@ func (s *MemoryStore) CreateUser(in NewUser, ip string) (User, error) {
 		u.ExpireAt = &expireAt
 	}
 	s.users = append(s.users, u)
-	s.record("user.create", "user", u.ID, ip, map[string]any{"username": u.Username})
+	s.record("user.create", "user", u.ID, actor, map[string]any{"username": u.Username})
 	return s.snapshot(u), nil
 }
 
@@ -234,7 +262,7 @@ func (s *MemoryStore) extend(u *User, days int) {
 }
 
 // ExtendUser shifts the expiry of one user by a number of days.
-func (s *MemoryStore) ExtendUser(id string, days int, ip string) (User, error) {
+func (s *MemoryStore) ExtendUser(id string, days int, actor Actor) (User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	u := s.find(id)
@@ -242,12 +270,12 @@ func (s *MemoryStore) ExtendUser(id string, days int, ip string) (User, error) {
 		return User{}, fmt.Errorf("user %w", errNotFound)
 	}
 	s.extend(u, days)
-	s.record("user.extend", "user", id, ip, map[string]any{"days": days})
+	s.record("user.extend", "user", id, actor, map[string]any{"days": days})
 	return s.snapshot(u), nil
 }
 
 // BulkExtend shifts the expiry of all users in a squad and returns their number.
-func (s *MemoryStore) BulkExtend(squadID string, days int, ip string) (int, error) {
+func (s *MemoryStore) BulkExtend(squadID string, days int, actor Actor) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	members, ok := s.squads[squadID]
@@ -261,7 +289,7 @@ func (s *MemoryStore) BulkExtend(squadID string, days int, ip string) (int, erro
 			updated++
 		}
 	}
-	s.record("user.bulk_extend", "squad", squadID, ip, map[string]any{"days": days, "updated": updated})
+	s.record("user.bulk_extend", "squad", squadID, actor, map[string]any{"days": days, "updated": updated})
 	return updated, nil
 }
 
@@ -306,10 +334,10 @@ func (s *MemoryStore) Host(id string) (Host, error) {
 
 // RecordRelaySwap writes the audit entry for a completed DNS change and bumps
 // the data version in one step.
-func (s *MemoryStore) RecordRelaySwap(hostID string, newIP netip.Addr, ip string) {
+func (s *MemoryStore) RecordRelaySwap(hostID string, newIP netip.Addr, actor Actor) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.record("host.swap_relay_ip", "host", hostID, ip, map[string]any{"new_ip": newIP.String()})
+	s.record("host.swap_relay_ip", "host", hostID, actor, map[string]any{"new_ip": newIP.String()})
 	s.settings.DataVersion++
 }
 
@@ -352,6 +380,16 @@ func (s *MemoryStore) AuditLog() []AuditEntry {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return slices.Clone(s.audit)
+}
+
+// RecentAudit returns up to limit audit entries, newest first.
+func (s *MemoryStore) RecentAudit(limit int) []AuditEntry {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	// Appending to a non-nil slice keeps an empty log from becoming null in JSON.
+	out := append([]AuditEntry{}, s.audit[max(0, len(s.audit)-limit):]...)
+	slices.Reverse(out)
+	return out
 }
 
 // newUUID returns a random (version 4) UUID.

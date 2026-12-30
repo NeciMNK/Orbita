@@ -1,7 +1,11 @@
 // Package api implements the REST API defined in api/openapi.yaml.
 //
-// The API does not authenticate callers yet and returns subscription tokens. It
-// must only be reachable by trusted clients until admin login and RBAC exist.
+// Data flow: NewHandler routes a request through the auth.Guard middleware
+// (session, CSRF, role) to a handler, which validates the input and calls
+// MemoryStore. The store applies the change and writes the audit log.
+//
+// Boundaries: only /health and /auth/login are reachable without a session. The
+// API speaks plain HTTP and expects a reverse proxy to terminate TLS.
 package api
 
 import (
@@ -16,12 +20,14 @@ import (
 	"net/http"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/NeciMNK/orbita/internal/auth"
 	"github.com/NeciMNK/orbita/internal/ports"
 	"github.com/NeciMNK/orbita/internal/protocol"
 )
@@ -41,11 +47,23 @@ type Options struct {
 	DNS     ports.DNSProvider
 	Logger  *slog.Logger // defaults to slog.Default()
 	Version string
+	// TrustedProxies are the peers whose X-Forwarded-For header is believed. By
+	// default there are none, because anyone can set the header.
+	TrustedProxies []netip.Prefix
+	// InsecureCookies allows login over plain HTTP. For development only.
+	InsecureCookies bool
+
+	// disableAuth serves all routes without a session. It is unexported so that
+	// only tests of this package, and never a production binary, can set it.
+	disableAuth bool
 }
 
 type server struct {
 	Options
-	swapMu sync.Mutex // keeps DNS updates and their audit entries in order
+	sessions *auth.SessionStore
+	cookies  auth.Cookies
+	logins   *auth.RateLimiter
+	swapMu   sync.Mutex // keeps DNS updates and their audit entries in order
 }
 
 // NewHandler returns the HTTP handler for all /api/v1 routes.
@@ -53,18 +71,36 @@ func NewHandler(opts Options) http.Handler {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	s := &server{Options: opts}
+	s := &server{
+		Options:  opts,
+		sessions: auth.NewSessionStore(sessionTTL),
+		cookies:  auth.Cookies{Insecure: opts.InsecureCookies},
+		logins:   auth.NewRateLimiter(loginBurst, loginRefill),
+	}
+	guard := auth.Guard{Sessions: s.sessions, Cookies: s.cookies, Deny: s.writeError}
+	// Every protected route names its permission below, so the whole access policy
+	// can be audited in one place.
+	require := func(p auth.Permission, h http.HandlerFunc) http.Handler {
+		if opts.disableAuth {
+			return h
+		}
+		return guard.Require(p, h)
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", s.getHealth)
-	mux.HandleFunc("GET /api/v1/protocols", s.listProtocols)
-	mux.HandleFunc("GET /api/v1/users", s.listUsers)
-	mux.HandleFunc("POST /api/v1/users", s.createUser)
-	mux.HandleFunc("POST /api/v1/users/{id}/extend", s.extendUser)
-	mux.HandleFunc("POST /api/v1/users/bulk-extend", s.bulkExtendUsers)
-	mux.HandleFunc("GET /api/v1/sub-settings", s.getSubSettings)
-	mux.HandleFunc("GET /api/v1/routing-presets", s.listRoutingPresets)
-	mux.HandleFunc("POST /api/v1/hosts/{id}/swap-relay-ip", s.swapRelayIP)
+	mux.HandleFunc("POST /api/v1/auth/login", s.login)
+	mux.Handle("POST /api/v1/auth/logout", require(auth.PermRead, s.logout))
+	mux.Handle("GET /api/v1/auth/me", require(auth.PermRead, s.getMe))
+	mux.Handle("GET /api/v1/audit-logs", require(auth.PermAudit, s.listAuditLogs))
+	mux.Handle("GET /api/v1/protocols", require(auth.PermRead, s.listProtocols))
+	mux.Handle("GET /api/v1/users", require(auth.PermRead, s.listUsers))
+	mux.Handle("POST /api/v1/users", require(auth.PermWrite, s.createUser))
+	mux.Handle("POST /api/v1/users/{id}/extend", require(auth.PermWrite, s.extendUser))
+	mux.Handle("POST /api/v1/users/bulk-extend", require(auth.PermWrite, s.bulkExtendUsers))
+	mux.Handle("GET /api/v1/sub-settings", require(auth.PermRead, s.getSubSettings))
+	mux.Handle("GET /api/v1/routing-presets", require(auth.PermRead, s.listRoutingPresets))
+	mux.Handle("POST /api/v1/hosts/{id}/swap-relay-ip", require(auth.PermWrite, s.swapRelayIP))
 	return mux
 }
 
@@ -116,7 +152,7 @@ func (s *server) createUser(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusBadRequest, "traffic_limit_bytes must not be negative")
 		return
 	}
-	user, err := s.Store.CreateUser(NewUser(req), clientIP(r))
+	user, err := s.Store.CreateUser(NewUser(req), s.actor(r))
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -135,7 +171,7 @@ func (s *server) extendUser(w http.ResponseWriter, r *http.Request) {
 	if !s.readJSON(w, r, &req) || !s.checkDays(w, req.Days) {
 		return
 	}
-	user, err := s.Store.ExtendUser(id, req.Days, clientIP(r))
+	user, err := s.Store.ExtendUser(id, req.Days, s.actor(r))
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -158,7 +194,7 @@ func (s *server) bulkExtendUsers(w http.ResponseWriter, r *http.Request) {
 	if !s.checkDays(w, req.Days) {
 		return
 	}
-	updated, err := s.Store.BulkExtend(strings.ToLower(req.SquadID), req.Days, clientIP(r))
+	updated, err := s.Store.BulkExtend(strings.ToLower(req.SquadID), req.Days, s.actor(r))
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -227,7 +263,7 @@ func (s *server) swapRelayIP(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusBadGateway, "DNS provider rejected the update")
 		return
 	}
-	s.Store.RecordRelaySwap(id, ip, clientIP(r))
+	s.Store.RecordRelaySwap(id, ip, s.actor(r))
 	s.writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
 }
 
@@ -293,14 +329,36 @@ func (s *server) checkDays(w http.ResponseWriter, days int) bool {
 	return true
 }
 
-// clientIP returns the peer address. Forwarding headers are ignored because
-// anyone can set them.
-func clientIP(r *http.Request) string {
+// clientIP returns the address used for rate limiting and the audit log. That is
+// the peer address unless the peer is a trusted proxy. X-Forwarded-For is then
+// read from the right, where proxies append, up to the first untrusted address.
+// Everything further left was sent by the client and may be forged.
+func (s *server) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
-	return host
+	client, err := netip.ParseAddr(host)
+	if err != nil {
+		return host
+	}
+	client = client.Unmap()
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for _, hop := range slices.Backward(hops) {
+		if !s.trustedProxy(client) {
+			break
+		}
+		next, err := netip.ParseAddr(strings.TrimSpace(hop))
+		if err != nil {
+			break
+		}
+		client = next.Unmap()
+	}
+	return client.String()
+}
+
+func (s *server) trustedProxy(ip netip.Addr) bool {
+	return slices.ContainsFunc(s.TrustedProxies, func(p netip.Prefix) bool { return p.Contains(ip) })
 }
 
 // readJSON decodes the request body, or writes an error and returns false.

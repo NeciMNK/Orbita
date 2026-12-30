@@ -21,6 +21,7 @@ import { createUser, errorMessage, extendUser, listUsers } from '../api/client';
 import type { User, UserStatus } from '../api/client';
 import { LoadError } from '../components/LoadError';
 import { useApi } from '../hooks/useApi';
+import { canWrite, useSession } from '../hooks/useSession';
 
 const EXTEND_DAYS = [1, 3, 7, 14, 30];
 const MAX_DAYS = 3650; // enforced by the API
@@ -186,6 +187,7 @@ function CustomDaysModal({ user, saving, onClose, onSubmit }: CustomDaysModalPro
 export function UsersPage() {
   const { message } = App.useApp();
   const users = useApi(listUsers);
+  const writable = canWrite(useSession());
   const [creating, setCreating] = useState(false);
   const [customUser, setCustomUser] = useState<User | null>(null);
   const [extendingId, setExtendingId] = useState<string | null>(null);
@@ -239,7 +241,7 @@ export function UsersPage() {
       render: (_, user) => {
         // Extending has no effect on unlimited users, except to reactivate them.
         const unlimited = !user.expire_at && user.status !== 'expired';
-        const disabled = unlimited || extendingId !== null || users.loading;
+        const disabled = !writable || unlimited || extendingId !== null || users.loading;
         return (
           <Tooltip title={unlimited ? 'This user never expires' : undefined}>
             <span>
@@ -270,7 +272,12 @@ export function UsersPage() {
             <Button icon={<ReloadOutlined />} loading={users.loading} onClick={users.reload}>
               Reload
             </Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              disabled={!writable}
+              onClick={() => setCreating(true)}
+            >
               Create user
             </Button>
           </Space>

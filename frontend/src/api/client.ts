@@ -76,6 +76,33 @@ export interface SubSettings {
   data_version: number;
 }
 
+export type Role = 'owner' | 'operator' | 'viewer';
+
+export interface LoginRequest {
+  username: string;
+  password: string;
+  totp_code?: string;
+}
+
+export interface Session {
+  id: string;
+  username: string;
+  role: Role;
+  expires_at: string;
+}
+
+export interface AuditEntry {
+  id: number;
+  admin_id: string;
+  admin_username: string;
+  action: string;
+  resource_type: string;
+  resource_id: string;
+  payload: Record<string, unknown>;
+  ip_address: string;
+  created_at: string;
+}
+
 export class ApiError extends Error {
   readonly status: number;
 
@@ -92,8 +119,37 @@ export function errorMessage(error: unknown): string {
 
 const BASE_URL = '/api/v1';
 
+// The panel drops the __Host- prefix when it runs with insecure cookies.
+const CSRF_COOKIES = ['__Host-orbita_csrf', 'orbita_csrf'];
+
+// Read the cookie for every request instead of caching it, because a login in
+// another tab replaces the token.
+function csrfToken(): string {
+  const cookies = new Map(
+    document.cookie.split('; ').map((pair): [string, string] => {
+      const separator = pair.indexOf('=');
+      return [pair.slice(0, separator), pair.slice(separator + 1)];
+    }),
+  );
+  for (const name of CSRF_COOKIES) {
+    const value = cookies.get(name);
+    if (value) return value;
+  }
+  return '';
+}
+
+let onUnauthorized: () => void = () => {};
+
+/** Sets the callback for 401 responses, i.e. when the session has ended. */
+export function setUnauthorizedHandler(handler: () => void): void {
+  onUnauthorized = handler;
+}
+
 async function request<T>(path: string, init: RequestInit): Promise<T> {
   const response = await fetch(BASE_URL + path, init);
+  if (response.status === 401) {
+    onUnauthorized();
+  }
   if (!response.ok) {
     throw new ApiError(response.status, await readError(response));
   }
@@ -118,9 +174,25 @@ function get<T>(path: string, signal?: AbortSignal): Promise<T> {
 function post<T>(path: string, body: unknown): Promise<T> {
   return request<T>(path, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken() },
     body: JSON.stringify(body),
   });
+}
+
+export function login(body: LoginRequest): Promise<Session> {
+  return post<Session>('/auth/login', body);
+}
+
+export function logout(): Promise<unknown> {
+  return post<unknown>('/auth/logout', {});
+}
+
+export function getMe(signal?: AbortSignal): Promise<Session> {
+  return get<Session>('/auth/me', signal);
+}
+
+export function listAuditLogs(signal?: AbortSignal): Promise<AuditEntry[]> {
+  return get<AuditEntry[]>('/audit-logs?limit=500', signal);
 }
 
 export function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
