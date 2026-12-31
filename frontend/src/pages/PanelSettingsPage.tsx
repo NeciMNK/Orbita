@@ -1,101 +1,97 @@
-// Settings of the panel itself in one place: updates, the outbound proxy, the Edge Proxy and the
-// subscriptions.
+// Settings of the panel, one section per item of the submenu "Panel settings".
 //
-// Data flow: each tab loads its own data when it is opened first. Apart from the updates, the tabs
-// show the same cards as the pages for certificates and subscriptions, so a setting has only one
-// implementation. The API enforces the permissions.
-import { Alert, Card, Descriptions, Flex, Tabs, Tag, Typography } from 'antd';
+// Data flow: the hash "#settings/<section>" selects the section, and each card loads its own data
+// when it is shown. The page only arranges the cards; a setting that also appears elsewhere uses the
+// same component there. The API enforces the permissions.
+import { Button, Flex } from 'antd';
+import type { ComponentType } from 'react';
 import { getSubSettings } from '../api/client';
+import { AccountCard } from '../components/AccountCard';
+import { AlertRoutingCard } from '../components/AlertRoutingCard';
+import { BackupsCard } from '../components/BackupsCard';
+import { BalancersOverview } from '../components/BalancersOverview';
 import { EdgeProxyCard } from '../components/EdgeProxyCard';
-import { LoadError } from '../components/LoadError';
+import { ImportMigrationCard } from '../components/ImportMigrationCard';
 import { PanelProxyCard } from '../components/PanelProxyCard';
+import { SplitTunnelingCard } from '../components/SplitTunnelingCard';
+import { SubFormatsCard } from '../components/SubFormatsCard';
 import { SubSettingsCard } from '../components/SubSettingsCard';
-import { UpdateActions } from '../components/UpdateActions';
+import { TelegramBotCard } from '../components/TelegramBotCard';
+import { UpdatesCard } from '../components/UpdatesCard';
+import { WebhooksCard } from '../components/WebhooksCard';
 import { useApi } from '../hooks/useApi';
 import { navigate, useHash } from '../hooks/useHash';
-import { useUpdate } from '../hooks/useUpdate';
+import { canWrite, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
+import { SETTINGS_SECTIONS, findSection } from '../navigation';
+import type { SettingsSection } from '../navigation';
+import { CertificatesPage } from './CertificatesPage';
 
-function UpdatesTab() {
-  const { t, locale } = useI18n();
-  const state = useUpdate();
-  const { error, data: status, loading, reload } = state.update;
-  const date = (text: string | null) => (text ? new Date(text).toLocaleString(locale) : '—');
+function PanelSection() {
   return (
     <Flex vertical gap="middle">
-      <LoadError what={t('the update status')} error={error} onRetry={reload} />
-      {status?.restart_required && (
-        <Alert type="warning" showIcon title={t('An update is installed. Restart the panel to use it.')} />
-      )}
-      {status?.last_error && (
-        <Alert type="error" showIcon title={t('The latest check for updates failed')} description={status.last_error} />
-      )}
-      <Card title={t('GitHub updates')} loading={loading && !status} extra={<UpdateActions state={state} />}>
-        {status && (
-          <>
-            <Descriptions
-              column={{ xs: 1, lg: 2 }}
-              items={[
-                { key: 'current', label: t('Current version'), children: status.current_version },
-                {
-                  key: 'latest',
-                  label: t('Latest version'),
-                  children: status.latest_version ? (
-                    <Flex wrap gap="small">
-                      {status.latest_version}
-                      <Tag color={status.update_available ? 'warning' : 'success'}>
-                        {status.update_available ? t('Update available') : t('Up to date')}
-                      </Tag>
-                    </Flex>
-                  ) : (
-                    t('Not checked yet')
-                  ),
-                },
-                { key: 'published', label: t('Published'), children: date(status.published_at) },
-                { key: 'checked', label: t('Last checked'), children: date(status.checked_at) },
-              ]}
-            />
-            {status.release_notes && (
-              <>
-                <Typography.Title level={5}>{t('Release notes')}</Typography.Title>
-                {/* As plain text: rendering foreign Markdown would need a sanitizer. */}
-                <Typography.Paragraph style={{ whiteSpace: 'pre-wrap', maxHeight: 360, overflow: 'auto' }}>
-                  {status.release_notes}
-                </Typography.Paragraph>
-              </>
-            )}
-            {status.release_url && (
-              <Typography.Link href={status.release_url} target="_blank" rel="noopener noreferrer">
-                {t('Open the release on GitHub')}
-              </Typography.Link>
-            )}
-          </>
-        )}
-      </Card>
+      <UpdatesCard />
+      <PanelProxyCard />
+      <EdgeProxyCard />
     </Flex>
   );
 }
 
-function SubscriptionsTab() {
-  return <SubSettingsCard settings={useApi(getSubSettings)} />;
+function BackupsSection() {
+  const { t } = useI18n();
+  return (
+    <Flex vertical gap="middle">
+      <BackupsCard />
+      <div>
+        <Button onClick={() => navigate('cluster')}>{t('Masters of the cluster')}</Button>
+      </div>
+    </Flex>
+  );
 }
 
-const TABS = ['updates', 'proxy', 'edge-proxy', 'subscriptions'];
-
-export function PanelSettingsPage() {
-  const { t } = useI18n();
-  const { section } = useHash();
+function NotificationsSection() {
+  const writable = canWrite(useSession());
   return (
-    <Tabs
-      // The tab is part of the URL, so that the quick search and the dashboard can open it.
-      activeKey={TABS.includes(section) ? section : TABS[0]}
-      onChange={(key) => navigate(`settings/${key}`)}
-      items={[
-        { key: 'updates', label: t('GitHub updates'), children: <UpdatesTab /> },
-        { key: 'proxy', label: t('Panel outbound proxy'), children: <PanelProxyCard /> },
-        { key: 'edge-proxy', label: t('Edge Proxy (Ports 443 / 80)'), children: <EdgeProxyCard /> },
-        { key: 'subscriptions', label: t('Subscriptions'), children: <SubscriptionsTab /> },
-      ]}
-    />
+    <Flex vertical gap="middle">
+      {/* The API hides webhooks from viewers, because their URLs may contain tokens. */}
+      {writable && <WebhooksCard />}
+      <AlertRoutingCard />
+    </Flex>
   );
+}
+
+function SubscriptionSection() {
+  return (
+    <Flex vertical gap="middle">
+      <SubSettingsCard settings={useApi(getSubSettings)} />
+    </Flex>
+  );
+}
+
+function FormatsSection() {
+  return (
+    <Flex vertical gap="middle">
+      <SplitTunnelingCard />
+      <SubFormatsCard />
+    </Flex>
+  );
+}
+
+const CONTENT: Record<SettingsSection, ComponentType> = {
+  panel: PanelSection,
+  account: AccountCard,
+  certificates: CertificatesPage,
+  backups: BackupsSection,
+  telegram: TelegramBotCard,
+  notifications: NotificationsSection,
+  subscription: SubscriptionSection,
+  formats: FormatsSection,
+  balancers: BalancersOverview,
+  import: ImportMigrationCard,
+};
+
+/** Shows the section named in the URL. */
+export function PanelSettingsPage() {
+  const Content = CONTENT[findSection(SETTINGS_SECTIONS, useHash().section).key];
+  return <Content />;
 }

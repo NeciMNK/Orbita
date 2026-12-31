@@ -1,8 +1,8 @@
-// Card with the global settings of all subscriptions, shown on the pages for subscriptions and for
-// the settings of the panel.
+// Card with the global settings of all subscriptions.
 //
-// Data flow: the page owns the loaded settings and passes them in, because other changes, such as
-// those of a routing preset, raise the data version that the card shows.
+// Data flow: the page owns the loaded settings and passes them in. The per-app fields, which belong
+// to the same resource, have a card of their own (SplitTunnelingCard) and are left out when saving,
+// so that the server keeps them.
 import { App, Button, Card, Col, Form, Input, InputNumber, Row, Space, Switch, Tag } from 'antd';
 import { useState } from 'react';
 import { errorMessage, updateSubSettings } from '../api/client';

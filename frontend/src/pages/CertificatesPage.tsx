@@ -1,10 +1,9 @@
-// Certificates page: TLS certificates of the panel, the Edge Proxy (Nginx on ports 443 and 80, see
-// EdgeProxyCard), and the proxy through which the panel itself reaches the certificate authority, Cloudflare and Telegram.
+// Certificates section of the panel settings: TLS certificates issued through ACME DNS-01. The Edge
+// Proxy and the outbound proxy, which it depends on, are in the section "Panel".
 //
 // Data flow: issuing runs in the background on the server, so the list is polled to follow the
 // status. Secrets are only sent, never loaded: the API returns neither private keys nor API
-// tokens, and masks the password of the proxy. The API enforces the permissions, the page
-// merely disables the controls.
+// tokens. The API enforces the permissions, the page merely disables the controls.
 import { DeleteOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { App, Button, Card, Flex, Form, Input, Modal, Popconfirm, Switch, Table, Tag, Tooltip, Typography } from 'antd';
 import type { TableProps } from 'antd';
@@ -17,9 +16,7 @@ import {
   renewCertificate,
 } from '../api/client';
 import type { Certificate, CertificateStatus, CreateCertificateRequest } from '../api/client';
-import { EdgeProxyCard } from '../components/EdgeProxyCard';
 import { LoadError } from '../components/LoadError';
-import { PanelProxyCard } from '../components/PanelProxyCard';
 import { useApi } from '../hooks/useApi';
 import { canWrite, isOwner, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
@@ -295,12 +292,6 @@ export function CertificatesPage() {
           scroll={{ x: 'max-content' }}
         />
       </Card>
-      <div id="edge-proxy">
-        <EdgeProxyCard />
-      </div>
-      <div id="outbound-proxy">
-        <PanelProxyCard />
-      </div>
       {issuing && (
         <IssueModal
           onClose={() => setIssuing(false)}

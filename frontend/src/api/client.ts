@@ -68,6 +68,12 @@ export interface RoutingPreset {
   bittorrent_direct: boolean;
 }
 
+/**
+ * Which Android apps use the tunnel: all of them, all but the listed ones ("exclude", i.e. the
+ * listed apps connect directly), or only the listed ones ("include").
+ */
+export type PerAppMode = 'off' | 'exclude' | 'include';
+
 export interface SubSettings {
   profile_title: string;
   announce_text?: string;
@@ -75,6 +81,9 @@ export interface SubSettings {
   web_page_url?: string;
   update_interval_hours: number;
   shuffle_enabled: boolean;
+  per_app_mode: PerAppMode;
+  /** Android package names; without any, the mode has no effect. */
+  per_app_packages: string[];
   /** Raised by the server on every change of subscription data; read-only. */
   data_version: number;
   /** Files of the certificate issued with apply_to_sub, or empty; read-only. */
@@ -87,8 +96,16 @@ export interface SubSettings {
 /** A preset without its ID, which the server assigns or takes from the path. */
 export type RoutingPresetInput = Omit<RoutingPreset, 'id'>;
 
-/** A PUT replaces all settings, so every field is mandatory here. */
-export type SubSettingsInput = Required<Omit<SubSettings, 'data_version' | 'tls_cert_path' | 'tls_key_path' | 'public_url'>>;
+type PerAppSettings = Pick<SubSettings, 'per_app_mode' | 'per_app_packages'>;
+
+/**
+ * A PUT replaces all settings, so every field is mandatory here. Only the per-app fields may be left
+ * out: the server then keeps their stored value.
+ */
+export type SubSettingsInput = Required<
+  Omit<SubSettings, keyof PerAppSettings | 'data_version' | 'tls_cert_path' | 'tls_key_path' | 'public_url'>
+> &
+  Partial<PerAppSettings>;
 
 export interface Squad {
   id: string;
@@ -135,6 +152,23 @@ export interface Host {
   enabled: boolean;
   /** Inbound that terminates the connection. For a relay it is on the exit node. */
   inbound: InboundInfo;
+}
+
+/** Probe result of one allowlist relay, seen from one vantage. */
+export interface HostHealth {
+  host_id: string;
+  probe_vantage: 'master' | 'regional';
+  is_healthy: boolean;
+  consecutive_failures: number;
+  consecutive_successes: number;
+  last_rtt_ms: number | null;
+  /** Empty after a success. */
+  last_error: string;
+  checked_at: string;
+  /** Whether subscriptions contain the host. */
+  in_service: boolean;
+  /** Unhealthy but in service, because no other relay is proven to work. */
+  kept_by_breaker: boolean;
 }
 
 /** Full inbound document; the other fields follow the driver's settings_schema. */
@@ -587,6 +621,84 @@ export interface CreatedWebhook extends Webhook {
   secret: string;
 }
 
+export interface BillingSettings {
+  auto_downgrade_free: boolean;
+  /** For users without a setting of their own; 0 means no reminders. */
+  remind_days_before: number;
+}
+
+/** Limits of a node. A percentage of 0 turns the alert off. */
+export interface AlertThresholds {
+  cpu_percent: number;
+  ram_percent: number;
+  hold_seconds: number;
+}
+
+/** Sends some alerts to clients, in addition to the admins, who get all of them. */
+export interface AlertRoute {
+  events: string[];
+  squad_ids: string[];
+  user_ids: string[];
+}
+
+export interface AlertConfig {
+  default: AlertThresholds;
+  /** By node ID; replaces the default as a whole. */
+  nodes: Record<string, AlertThresholds>;
+  speed_drop_percent: number;
+  speed_recheck_seconds: number;
+  routes: AlertRoute[];
+}
+
+/** A user to import. The server refuses unknown fields. */
+export interface ImportUser {
+  username: string;
+  vless_uuid: string;
+  sub_token: string;
+  status?: UserStatus;
+  expire_at?: string | null;
+  traffic_limit_bytes?: number;
+  traffic_used_bytes?: number;
+  is_free_plan?: boolean;
+  is_trusted?: boolean;
+  is_friend?: boolean;
+  is_non_paying?: boolean;
+  grace_days?: number;
+  telegram_id?: number;
+}
+
+export interface ImportBundle {
+  version: 1;
+  users: ImportUser[];
+}
+
+export type ImportOutcome = 'create' | 'exists' | 'conflict' | 'invalid';
+
+export interface ImportResult {
+  /** Position in the bundle, from 0. */
+  index: number;
+  username: string;
+  outcome: ImportOutcome;
+  /** For conflicts and invalid users, else empty. */
+  reason: string;
+  parity_ok: boolean;
+  /** Names of the fields that differ from the bundle. */
+  differences: string[];
+}
+
+export interface ImportReport {
+  mode: 'dry_run' | 'apply';
+  total: number;
+  /** In a dry run, the number that would be created. */
+  created: number;
+  existing: number;
+  conflicts: number;
+  invalid: number;
+  /** Whether the subscription of every user in the bundle is the same as before. */
+  parity_ok: boolean;
+  results: ImportResult[];
+}
+
 export type CertificateStatus = 'pending' | 'active' | 'renewing' | 'error';
 
 export interface Certificate {
@@ -948,6 +1060,11 @@ export function listHosts(signal?: AbortSignal): Promise<Host[]> {
   return get<Host[]>('/hosts', signal);
 }
 
+/** Lists relays only, and only those probed since the panel started. */
+export function listHostHealth(signal?: AbortSignal): Promise<HostHealth[]> {
+  return get<HostHealth[]>('/hosts/health', signal);
+}
+
 export function createHost(body: CreateHostRequest): Promise<Host> {
   return post<Host>('/hosts', body);
 }
@@ -1112,6 +1229,27 @@ export function getLedger(signal?: AbortSignal): Promise<LedgerSummary> {
 /** Books an entry. It does not extend the user. */
 export function createLedgerEntry(body: CreateLedgerEntryRequest): Promise<LedgerEntry> {
   return post<LedgerEntry>('/ledger', body);
+}
+
+export function getBillingSettings(signal?: AbortSignal): Promise<BillingSettings> {
+  return get<BillingSettings>('/billing/settings', signal);
+}
+
+export function getAlertConfig(signal?: AbortSignal): Promise<AlertConfig> {
+  return get<AlertConfig>('/alerts/config', signal);
+}
+
+/** Predicts the result of an import without changing anything. Owners only. */
+export function importDryRun(bundle: ImportBundle): Promise<ImportReport> {
+  return post<ImportReport>('/import/dry-run', bundle);
+}
+
+/**
+ * Imports the users that can be created. Existing users are never changed, so the request can be
+ * repeated. Owners only.
+ */
+export function importApply(bundle: ImportBundle): Promise<ImportReport> {
+  return post<ImportReport>('/import/apply', bundle);
 }
 
 /** Owners and operators only, as the URLs may contain tokens. */

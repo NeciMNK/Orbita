@@ -1,17 +1,28 @@
-// Xray config page: what runs on a node, and the Nginx files in front of it.
+// Xray configurations, one section per item of the submenu: what runs on a node, the balancers, the
+// routing presets, and the rendered Nginx files with the settings of each protocol.
+//
+// Data flow: the hash "#xray/<section>" selects the section, and each one loads its own data.
 //
 // Boundary: the API deliberately offers no rendered Xray config, because that contains private
-// keys and the credentials of all users. The page therefore shows an outline built from the hosts
+// keys and the credentials of all users. The first section therefore shows an outline built from the hosts
 // and says so, next to the config versions that the node reports.
 import { Alert, Card, Descriptions, Empty, Flex, Select } from 'antd';
 import { useState } from 'react';
+import type { ComponentType } from 'react';
 import { listHosts, listNodes, listProtocols } from '../api/client';
 import type { Host, InboundInfo } from '../api/client';
 import { CodeBlock } from '../components/CodeBlock';
 import { EdgeProxyPreviewPanel } from '../components/EdgeProxyPreviewPanel';
 import { LoadError } from '../components/LoadError';
+import { NodeStatusDot } from '../components/NodeStatusDot';
+import { RoutingPresetsCard } from '../components/RoutingPresetsCard';
+import { XrayBalancerOverview } from '../components/XrayBalancerOverview';
 import { useApi } from '../hooks/useApi';
+import { useHash } from '../hooks/useHash';
 import { useI18n } from '../i18n';
+import { XRAY_SECTIONS, findSection } from '../navigation';
+import type { XraySection } from '../navigation';
+import { ProtocolsPage } from './ProtocolsPage';
 
 const POLL_MS = 10_000;
 
@@ -26,7 +37,8 @@ function xrayInbounds(hosts: Host[], nodeId: string, xrayProtocols: Set<string>)
   return [...byTag.values()];
 }
 
-export function XrayConfigPage() {
+/** State of the core on one node and an outline of its inbounds. */
+function BasicSection() {
   const { t } = useI18n();
   const nodes = useApi(listNodes, POLL_MS);
   const hosts = useApi(listHosts, POLL_MS);
@@ -70,6 +82,12 @@ export function XrayConfigPage() {
             <Descriptions
               size="small"
               items={[
+                {
+                  key: 'status',
+                  label: t('Status'),
+                  children: <NodeStatusDot status={node.status} enrolled={node.enrolled} />,
+                },
+                { key: 'agent', label: t('Agent'), children: node.agent_version || '—' },
                 { key: 'applied', label: t('Applied version'), children: node.applied_config_version },
                 { key: 'desired', label: t('Desired version'), children: node.desired_config_version },
               ]}
@@ -86,9 +104,41 @@ export function XrayConfigPage() {
           <Empty description={t('No nodes yet. Add the first one on the Nodes page.')} />
         )}
       </Card>
-      <Card title={t('Edge Proxy (Ports 443 / 80)')}>
+    </Flex>
+  );
+}
+
+function DnsSection() {
+  return (
+    <Flex vertical gap="middle">
+      <RoutingPresetsCard />
+    </Flex>
+  );
+}
+
+function AdvancedSection() {
+  const { t } = useI18n();
+  return (
+    <Flex vertical gap="middle">
+      <Card title={t('Preview Nginx Config')}>
         <EdgeProxyPreviewPanel />
+      </Card>
+      <Card title={t('Protocols')}>
+        <ProtocolsPage />
       </Card>
     </Flex>
   );
+}
+
+const CONTENT: Record<XraySection, ComponentType> = {
+  basic: BasicSection,
+  balancer: XrayBalancerOverview,
+  dns: DnsSection,
+  advanced: AdvancedSection,
+};
+
+/** Shows the section named in the URL. */
+export function XrayConfigPage() {
+  const Content = CONTENT[findSection(XRAY_SECTIONS, useHash().section).key];
+  return <Content />;
 }

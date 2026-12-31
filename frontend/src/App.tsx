@@ -1,25 +1,24 @@
 // Application shell: resolves the session, then shows either the login page or the navigation
-// with the selected page. The session state follows the API: any 401 response returns the user to
+// with the selected page. The sidebar has the pages, two collapsible submenus whose items are
+// sections of a page (navigation.tsx), and a footer that stays visible. The session state follows the API: any 401 response returns the user to
 // the login page. The language wraps everything, so that the login page and the components of Ant
 // Design follow it as well.
 import {
   ApartmentOutlined,
-  ApiOutlined,
   AuditOutlined,
   BarChartOutlined,
   CloudServerOutlined,
   ClusterOutlined,
   DashboardOutlined,
   FileTextOutlined,
+  GithubOutlined,
   GlobalOutlined,
   HomeOutlined,
-  LinkOutlined,
   LogoutOutlined,
   MenuFoldOutlined,
   NodeIndexOutlined,
   PushpinOutlined,
   ReadOutlined,
-  SafetyCertificateOutlined,
   SearchOutlined,
   SettingOutlined,
   TeamOutlined,
@@ -28,6 +27,7 @@ import {
 } from '@ant-design/icons';
 import {
   App as AntApp,
+  Badge,
   Button,
   ConfigProvider,
   Flex,
@@ -42,21 +42,31 @@ import {
 } from 'antd';
 import enUS from 'antd/locale/en_US';
 import ruRU from 'antd/locale/ru_RU';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
-import { ApiError, errorMessage, getMe, logout, setUnauthorizedHandler } from './api/client';
+import {
+  ApiError,
+  errorMessage,
+  getMe,
+  getSystemMetrics,
+  getSystemUpdate,
+  logout,
+  setUnauthorizedHandler,
+} from './api/client';
 import type { Session } from './api/client';
 import { CommandPalette } from './components/CommandPalette';
 import type { PaletteItem } from './components/CommandPalette';
 import { LoadError } from './components/LoadError';
 import { OrbitaLogo } from './components/OrbitaLogo';
+import { useApi } from './hooks/useApi';
 import { navigate, useHash } from './hooks/useHash';
 import { SessionContext, canWrite } from './hooks/useSession';
 import { I18nProvider, useI18n } from './i18n';
 import type { Lang, MessageKey } from './i18n';
+import { SETTINGS_SECTIONS, XRAY_SECTIONS, findSection } from './navigation';
+import type { NavSection } from './navigation';
 import { ApiDocsPage } from './pages/ApiDocsPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
-import { CertificatesPage } from './pages/CertificatesPage';
 import { ClusterPage } from './pages/ClusterPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { HomeNetworksPage } from './pages/HomeNetworksPage';
@@ -65,16 +75,21 @@ import { LedgerPage } from './pages/LedgerPage';
 import { LoginPage } from './pages/LoginPage';
 import { NodesPage } from './pages/NodesPage';
 import { PanelSettingsPage } from './pages/PanelSettingsPage';
-import { ProtocolsPage } from './pages/ProtocolsPage';
 import { RoutingPage } from './pages/RoutingPage';
 import { SquadsPage } from './pages/SquadsPage';
-import { SubscriptionsPage } from './pages/SubscriptionsPage';
 import { TopologyPage } from './pages/TopologyPage';
 import { TrafficHistoryPage } from './pages/TrafficHistoryPage';
 import { UsersPage } from './pages/UsersPage';
 import { XrayConfigPage } from './pages/XrayConfigPage';
 
 const COLLAPSED_KEY = 'orbita_sidebar_collapsed';
+/** Menu key of an action, unlike the others, which are pages. */
+const LOGOUT_KEY = 'logout';
+/** A bit longer than the animation with which a submenu opens. */
+const MENU_ANIMATION_MS = 400;
+const RELEASES_URL = 'https://github.com/NeciMNK/Orbita/releases';
+/** The server searches for releases itself every few hours, so this only reads its result. */
+const UPDATE_POLL_MS = 60_000;
 
 interface Page {
   key: string;
@@ -88,6 +103,13 @@ interface Page {
    * to which the shell scrolls, or a tab that the page opens itself.
    */
   settings?: { label: MessageKey; section: string }[];
+  /** Makes the page a collapsible submenu with one item per section. */
+  sections?: readonly NavSection[];
+  /**
+   * Where the page is offered besides the quick search: in the menu by default, in the footer, or
+   * nowhere, if another page links to it.
+   */
+  place?: 'footer' | 'search';
 }
 
 const PAGES: Page[] = [
@@ -95,13 +117,6 @@ const PAGES: Page[] = [
   { key: 'hosts', label: 'Hosts & Inbounds', icon: <GlobalOutlined />, component: HostsPage },
   { key: 'users', label: 'Users', icon: <UserOutlined />, component: UsersPage },
   { key: 'squads', label: 'Squads', icon: <TeamOutlined />, component: SquadsPage },
-  {
-    key: 'subscriptions',
-    label: 'Subscriptions',
-    icon: <LinkOutlined />,
-    component: SubscriptionsPage,
-    settings: [{ label: 'Routing presets', section: 'presets' }],
-  },
   {
     key: 'ledger',
     label: 'Ledger',
@@ -129,44 +144,29 @@ const PAGES: Page[] = [
   },
   { key: 'home-networks', label: 'Home networks', icon: <HomeOutlined />, component: HomeNetworksPage },
   {
-    key: 'certificates',
-    label: 'Certificates & Edge Proxy',
-    icon: <SafetyCertificateOutlined />,
-    component: CertificatesPage,
-    settings: [
-      { label: 'Edge Proxy (Ports 443 / 80)', section: 'edge-proxy' },
-      { label: 'Panel outbound proxy', section: 'outbound-proxy' },
-    ],
-  },
-  { key: 'xray-config', label: 'Xray Config', icon: <FileTextOutlined />, component: XrayConfigPage },
-  { key: 'protocols', label: 'Protocols', icon: <ApiOutlined />, component: ProtocolsPage },
-  {
-    key: 'cluster',
-    label: 'Cluster & Backups',
-    icon: <ClusterOutlined />,
-    component: ClusterPage,
-    settings: [{ label: 'Backups & Recovery', section: 'backups' }],
-  },
-  {
     key: 'settings',
     label: 'Panel settings',
     icon: <SettingOutlined />,
     component: PanelSettingsPage,
-    settings: [
-      { label: 'GitHub updates', section: 'updates' },
-      { label: 'Panel outbound proxy', section: 'proxy' },
-      { label: 'Edge Proxy (Ports 443 / 80)', section: 'edge-proxy' },
-      { label: 'Subscription settings', section: 'subscriptions' },
-    ],
+    sections: SETTINGS_SECTIONS,
   },
+  {
+    key: 'xray',
+    label: 'Xray Config',
+    icon: <FileTextOutlined />,
+    component: XrayConfigPage,
+    sections: XRAY_SECTIONS,
+  },
+  { key: 'cluster', label: 'Cluster & Backups', icon: <ClusterOutlined />, component: ClusterPage, place: 'search' },
   {
     key: 'audit-logs',
     label: 'Audit Logs',
     icon: <AuditOutlined />,
     component: AuditLogsPage,
     privileged: true,
+    place: 'search',
   },
-  { key: 'api-docs', label: 'API Docs', icon: <ReadOutlined />, component: ApiDocsPage },
+  { key: 'api-docs', label: 'API Docs', icon: <ReadOutlined />, component: ApiDocsPage, place: 'footer' },
 ];
 
 // Browsers may block storage. The sidebar then simply starts expanded.
@@ -186,10 +186,11 @@ function storeCollapsed(collapsed: boolean): void {
   }
 }
 
-function LanguageSwitcher() {
+function LanguageSwitcher({ size }: { size?: 'small' }) {
   const { t, lang, setLang } = useI18n();
   return (
     <Segmented<Lang>
+      size={size}
       aria-label={t('Language')}
       value={lang}
       onChange={setLang}
@@ -198,6 +199,43 @@ function LanguageSwitcher() {
         { value: 'en', label: 'EN' },
       ]}
     />
+  );
+}
+
+/** Version of the panel as a link to its releases, with a dot if there is a newer one. */
+function VersionLink({ collapsed }: { collapsed: boolean }) {
+  const { t } = useI18n();
+  // Loaded once: another version can only run after a restart, which reloads the page. Without an
+  // answer the link simply has no version; the dashboard reports such errors.
+  const version = useApi(getSystemMetrics).data?.version;
+  const update = useApi(getSystemUpdate, UPDATE_POLL_MS).data;
+  const available = update?.update_available === true;
+  const hint = available
+    ? t('Update {version} is available', { version: update.latest_version })
+    : t('Releases on GitHub');
+  return (
+    <Tooltip title={hint} placement="right">
+      <Typography.Link
+        href={RELEASES_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        // Contains the hint, because the dot alone says nothing to screen readers.
+        aria-label={[version, hint].filter(Boolean).join(', ')}
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 10,
+          padding: '8px 12px 12px',
+          color: 'rgba(255, 255, 255, 0.65)', // like the menu; the link blue is hard to read here
+        }}
+      >
+        <Badge dot={available} status="warning">
+          <GithubOutlined style={{ fontSize: 18 }} />
+        </Badge>
+        {!collapsed && <span>{version ?? 'GitHub'}</span>}
+      </Typography.Link>
+    </Tooltip>
   );
 }
 
@@ -216,6 +254,11 @@ function Shell({ session, onLoggedOut }: ShellProps) {
   const pages = PAGES.filter((item) => !item.privileged || canWrite(session));
   const page = pages.find(({ key }) => hash.page === key) ?? pages[0];
   const PageComponent = page.component;
+  const section = page.sections && findSection(page.sections, hash.section);
+  // The keys of the menu are the targets of navigate(), so that a click needs no lookup.
+  const selected = section ? `${page.key}/${section.key}` : page.key;
+  const [openMenus, setOpenMenus] = useState<string[]>([]);
+  const menuRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
@@ -230,16 +273,43 @@ function Shell({ session, onLoggedOut }: ShellProps) {
   }, []);
 
   useEffect(() => {
-    if (hash.section) document.getElementById(hash.section)?.scrollIntoView();
-  }, [hash.page, hash.section]);
+    if (page.sections) {
+      // A section replaces the whole content, which would otherwise keep the scroll position.
+      window.scrollTo(0, 0);
+    } else if (hash.section) {
+      document.getElementById(hash.section)?.scrollIntoView();
+    }
+  }, [page.sections, hash.page, hash.section]);
+
+  useEffect(() => {
+    // Also after a jump from the quick search. The admin may still close the submenu afterwards.
+    if (page.sections) setOpenMenus((open) => (open.includes(page.key) ? open : [...open, page.key]));
+  }, [page]);
+
+  useEffect(() => {
+    // After a deep link or a quick search, the item may be below the visible part of the menu. Its
+    // final position is only known once the submenu has opened.
+    const timer = window.setTimeout(() => {
+      menuRef.current?.querySelector('.ant-menu-item-selected')?.scrollIntoView({ block: 'nearest' });
+    }, MENU_ANIMATION_MS);
+    return () => window.clearTimeout(timer);
+  }, [selected]);
 
   const toggleSidebar = () => {
     storeCollapsed(!collapsed);
     setCollapsed(!collapsed);
   };
 
-  const paletteItems: PaletteItem[] = pages.flatMap(({ key, label, icon, settings = [] }) => [
-    { target: key, label, icon },
+  const paletteItems: PaletteItem[] = pages.flatMap(({ key, label, icon, settings = [], sections }) => [
+    // A submenu is no page of its own; its name still finds all of its items.
+    ...(sections ?? []).map((item) => ({
+      target: `${key}/${item.key}`,
+      label: item.label,
+      parent: label,
+      icon: item.icon,
+      keywords: item.keywords,
+    })),
+    ...(sections ? [] : [{ target: key, label, icon }]),
     ...settings.map((setting) => ({
       target: `${key}/${setting.section}`,
       label: setting.label,
@@ -271,62 +341,105 @@ function Shell({ session, onLoggedOut }: ShellProps) {
         breakpoint="lg"
         // Not stored: a narrow window must not change the choice for wide ones.
         onBreakpoint={(narrow) => setCollapsed(narrow || storedCollapsed())}
-        style={{ position: 'sticky', top: 0, height: '100vh', overflowY: 'auto' }}
+        style={{ position: 'sticky', top: 0, height: '100vh' }}
       >
-        <Flex
-          vertical={collapsed}
-          align="center"
-          justify={collapsed ? 'center' : 'space-between'}
-          gap="small"
-          style={{ padding: 16 }}
-        >
-          <OrbitaLogo size={32} wordmark={!collapsed} />
-          <Tooltip title={toggleLabel} placement="right">
-            <Button
-              type="text"
-              icon={collapsed ? <PushpinOutlined /> : <MenuFoldOutlined />}
-              aria-label={toggleLabel}
-              aria-expanded={!collapsed}
-              onClick={toggleSidebar}
-            />
-          </Tooltip>
-        </Flex>
-        <div style={{ padding: '0 12px 12px' }}>
-          <Button
-            block
-            icon={<SearchOutlined />}
-            aria-label={t('Quick search')}
-            aria-keyshortcuts="Control+K Meta+K"
-            onClick={() => setSearching(true)}
+        {/* Only the menu scrolls, so that search and footer stay in reach on low screens. */}
+        <Flex vertical style={{ height: '100%' }}>
+          <Flex
+            vertical={collapsed}
+            align="center"
+            justify={collapsed ? 'center' : 'space-between'}
+            gap="small"
+            style={{ padding: collapsed ? '16px 8px' : 16 }}
           >
-            {!collapsed && (
-              <Flex justify="space-between" style={{ flex: 1 }}>
-                <span>{t('Search...')}</span>
-                <Typography.Text type="secondary">Ctrl+K</Typography.Text>
-              </Flex>
-            )}
-          </Button>
-        </div>
-        <Menu
-          theme="dark"
-          mode="inline"
-          selectedKeys={[page.key]}
-          items={pages.map(({ key, label, icon }) => ({ key, label: t(label), icon }))}
-          onClick={({ key }) => navigate(key)}
-        />
+            <OrbitaLogo size={32} wordmark={!collapsed} />
+            <LanguageSwitcher size="small" />
+            <Tooltip title={toggleLabel} placement="right">
+              <Button
+                type="text"
+                icon={collapsed ? <PushpinOutlined /> : <MenuFoldOutlined />}
+                aria-label={toggleLabel}
+                aria-expanded={!collapsed}
+                onClick={toggleSidebar}
+              />
+            </Tooltip>
+          </Flex>
+          <div style={{ padding: '0 12px 12px' }}>
+            <Button
+              block
+              icon={<SearchOutlined />}
+              aria-label={t('Quick search')}
+              aria-keyshortcuts="Control+K Meta+K"
+              onClick={() => setSearching(true)}
+            >
+              {!collapsed && (
+                <Flex justify="space-between" style={{ flex: 1 }}>
+                  <span>{t('Search...')}</span>
+                  <Typography.Text type="secondary">Ctrl+K</Typography.Text>
+                </Flex>
+              )}
+            </Button>
+          </div>
+          <nav
+            ref={menuRef}
+            aria-label={t('Main menu')}
+            style={{
+              flex: 1,
+              minHeight: 0,
+              overflowY: 'auto',
+              scrollbarWidth: 'thin',
+              scrollbarColor: 'rgba(255, 255, 255, 0.25) transparent',
+            }}
+          >
+            <Menu
+              theme="dark"
+              mode="inline"
+              selectedKeys={[selected]}
+              // The collapsed menu shows submenus as popups and must control them itself.
+              {...(collapsed ? {} : { openKeys: openMenus, onOpenChange: setOpenMenus })}
+              items={pages
+                .filter(({ place }) => place === undefined)
+                .map(({ key, label, icon, sections }) => ({
+                  key,
+                  label: t(label),
+                  icon,
+                  children: sections?.map((item) => ({
+                    key: `${key}/${item.key}`,
+                    label: t(item.label),
+                    icon: item.icon,
+                  })),
+                }))}
+              onClick={({ key }) => navigate(key)}
+            />
+          </nav>
+          <div style={{ borderTop: '1px solid rgba(255, 255, 255, 0.12)' }}>
+            <Menu
+              theme="dark"
+              mode="inline"
+              selectedKeys={[selected]}
+              items={[
+                ...pages
+                  .filter(({ place }) => place === 'footer')
+                  .map(({ key, label, icon }) => ({ key, label: t(label), icon })),
+                { key: LOGOUT_KEY, label: t('Log out'), icon: <LogoutOutlined />, disabled: loggingOut },
+              ]}
+              onClick={({ key }) => {
+                if (key === LOGOUT_KEY) void handleLogout();
+                else navigate(key);
+              }}
+            />
+            <VersionLink collapsed={collapsed} />
+          </div>
+        </Flex>
       </Layout.Sider>
       <Layout.Content style={{ padding: 24, minWidth: 0 }}>
         <Flex wrap align="center" justify="space-between" gap="small" style={{ marginBottom: 16 }}>
           <Typography.Title level={3} style={{ margin: 0 }}>
-            {t(page.label)}
+            {section ? `${t(page.label)}: ${t(section.label)}` : t(page.label)}
           </Typography.Title>
           <Flex align="center" gap="small">
-            <LanguageSwitcher />
             <Typography.Text>{session.username}</Typography.Text>
             <Tag>{tx(session.role)}</Tag>
-            <Button icon={<LogoutOutlined />} loading={loggingOut} onClick={() => void handleLogout()}>
-              {t('Log out')}
-            </Button>
           </Flex>
         </Flex>
         <PageComponent />

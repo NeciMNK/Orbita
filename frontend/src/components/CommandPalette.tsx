@@ -2,7 +2,8 @@
 //
 // Data flow: the shell passes the targets that the admin may open; the palette only filters them
 // and reports the choice. It matches the English and the translated name, because admins often
-// remember one while the UI shows the other.
+// remember one while the UI shows the other. Items of the submenus are listed like settings, with the
+// submenu as their parent.
 import { SearchOutlined } from '@ant-design/icons';
 import { Empty, Input, Modal, Typography } from 'antd';
 import { useId, useState } from 'react';
@@ -17,6 +18,8 @@ export interface PaletteItem {
   /** Page that contains the setting, if the item is not a page itself. */
   parent?: MessageKey;
   icon: ReactNode;
+  /** Further names by which the item is found, such as settings inside of a section. */
+  keywords?: readonly MessageKey[];
 }
 
 interface CommandPaletteProps {
@@ -34,7 +37,8 @@ export function CommandPalette({ items, onSelect, onClose }: CommandPaletteProps
 
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const matches = (text: string) => words.every((word) => text.toLowerCase().includes(word));
-  const ownText = ({ target, label }: PaletteItem) => `${target} ${label} ${t(label)}`;
+  const ownText = ({ target, label, keywords = [] }: PaletteItem) =>
+    [target, ...[label, ...keywords].flatMap((name) => [name, t(name)])].join(' ');
   // Settings that only match through the name of their page come last.
   const found = [
     ...items.filter((item) => matches(ownText(item))),
