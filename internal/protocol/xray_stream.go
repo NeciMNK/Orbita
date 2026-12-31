@@ -438,31 +438,16 @@ type clientEndpoint struct {
 // newClientEndpoint resolves a host. The seed selects the SNI and short ID, so
 // a given user always receives the same configuration.
 func newClientEndpoint(x *xrayInbound, host Host, seed string) (*clientEndpoint, error) {
-	if !validPort(host.Port) {
-		return nil, fmt.Errorf("host port: %d is not in 1-65535", host.Port)
+	isFQDN, err := checkClientHost(host)
+	if err != nil {
+		return nil, err
 	}
-	isFQDN := IsFQDN(host.Domain)
-	if !isFQDN {
-		if host.IsWhitelistRelay {
-			return nil, fmt.Errorf("host domain: allowlist relay requires an FQDN, got %q", host.Domain)
-		}
-		if _, err := netip.ParseAddr(host.Domain); err != nil {
-			return nil, fmt.Errorf("host domain: %q is neither an FQDN nor an IP address", host.Domain)
-		}
-	}
-
-	slug := SanitizeSlug(host.Name)
 	c := &clientEndpoint{
 		inbound: x,
-		// The "proxy-wl-" prefix is matched by the balancer cost rule, so other
-		// hosts get a prefix that can never collide with it.
-		tag:     "proxy-direct-" + slug,
+		tag:     clientTag(host),
 		remark:  DisplayName(host.Name),
 		address: host.Domain,
 		port:    host.Port,
-	}
-	if host.IsWhitelistRelay {
-		c.tag = "proxy-wl-" + slug
 	}
 
 	seed += "|" + host.Domain

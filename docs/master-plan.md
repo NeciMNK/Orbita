@@ -41,7 +41,7 @@ type ProtocolDriver interface {
 
 - **Tier 1 (Xray-native):** `vless` (Reality / XHTTP stream-one / WS+TLS / gRPC), `vmess`, `trojan`, `shadowsocks-2022`, `wireguard`, `http`, `socks`, `tunnel`.
 - **Tier 2 (Managed agent sidecars):** `hysteria2`, `tuic`, `amneziawg`, `mtproto`.
-- **Tier 3 (External plugins without rebuilding Orbita):** external driver binary configured via `plugins.d/<proto>.yaml` over local gRPC/HTTP, exporting its own `SettingsJSONSchema` for automatic UI rendering.
+- **Tier 3 (External plugins without rebuilding Orbita):** external driver process configured via `plugins.d/<proto>.json` over loopback HTTP or a Unix socket, exporting its own `SettingsJSONSchema` for automatic UI rendering.
 
 ---
 

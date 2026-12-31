@@ -1,0 +1,6 @@
+{
+  "id": "demo-protocol",
+  "display_name": "Demo protocol (example plugin)",
+  "endpoint": "http://127.0.0.1:9701",
+  "auth_token_env": "ORBITA_PLUGIN_DEMO_TOKEN"
+}

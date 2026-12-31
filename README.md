@@ -74,6 +74,10 @@ Install relays with [`deploy/wl-relay`](deploy/wl-relay/README.md). Publish the 
 | --- | --- |
 | `ORBITA_CLOUDFLARE_API_TOKEN` | API token that may edit DNS records in the relay zones. Without it, `swap-relay-ip` answers 503 |
 
+## Protocol Plugins
+
+At startup, the panel loads external protocol drivers from the manifests in `ORBITA_PLUGINS_DIR` (default `plugins.d`). See [`docs/plugin-sdk.md`](docs/plugin-sdk.md).
+
 ## License
 
 Licensed under the [Apache License, Version 2.0](LICENSE).

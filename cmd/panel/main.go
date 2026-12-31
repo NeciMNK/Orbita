@@ -90,6 +90,13 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// A broken plugin is reported but does not stop the panel: all other protocols and
+	// the admin UI must stay available.
+	plugins, err := protocol.ExternalPluginLoader{Dir: cfg.PluginsDir}.Load(ctx, registry)
+	if err != nil {
+		logger.Error("some protocol plugins were not loaded", "dir", cfg.PluginsDir, "error", err)
+	}
+	logger.Info("protocol drivers registered", "count", len(registry.List()), "plugins", plugins)
 
 	var profiles routingpreset.Profiles
 	if cfg.RegionalProfiles != "" {

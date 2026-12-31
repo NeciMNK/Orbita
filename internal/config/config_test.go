@@ -21,7 +21,7 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	want := Config{
 		PanelListenAddr: "127.0.0.1:8080", SubListenAddr: "127.0.0.1:8081", NodeListenAddr: ":8443",
-		NodeName: "os-host", DataDir: "data", XrayBin: "xray",
+		NodeName: "os-host", DataDir: "data", XrayBin: "xray", PluginsDir: "plugins.d",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
@@ -42,6 +42,7 @@ func TestLoadValues(t *testing.T) {
 
 		"ORBITA_SUB_PUBLIC_URL":    "https://sub.example.com/",
 		"ORBITA_REGIONAL_PROFILES": "/etc/orbita/regions.json",
+		"ORBITA_PLUGINS_DIR":       "/etc/orbita/plugins.d",
 
 		"ORBITA_CLOUDFLARE_API_TOKEN": "cf-token",
 
@@ -67,6 +68,7 @@ func TestLoadValues(t *testing.T) {
 		SubPublicURL:    "https://sub.example.com",
 
 		RegionalProfiles: "/etc/orbita/regions.json",
+		PluginsDir:       "/etc/orbita/plugins.d",
 
 		CloudflareAPIToken: "cf-token",
 

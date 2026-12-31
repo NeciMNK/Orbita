@@ -43,6 +43,8 @@ const (
 	SubFormatSingBox SubFormat = "singbox"
 	SubFormatClash   SubFormat = "clash"
 	SubFormatURI     SubFormat = "uri"
+	// SubFormatWGConf is a wg-quick file, imported by WireGuard and AmneziaWG apps.
+	SubFormatWGConf SubFormat = "wgconf"
 )
 
 // Inbound is a server-side listener. Its JSON form is the document accepted by
@@ -94,13 +96,14 @@ type UserCredential struct {
 }
 
 // ClientOutbound is a rendered client configuration for one host. Exactly one
-// of JSON and URI is set, depending on Format.
+// of JSON, URI and Config is set, depending on Format.
 type ClientOutbound struct {
 	Format   SubFormat
 	Protocol string
 	Tag      string
 	JSON     json.RawMessage
 	URI      string
+	Config   string // text file, for SubFormatWGConf
 }
 
 // UserDiff lists credential changes for one inbound.
@@ -149,7 +152,13 @@ func NewRegistry() *Registry {
 // NewBuiltinRegistry returns a registry holding all built-in drivers.
 func NewBuiltinRegistry() (*Registry, error) {
 	r := NewRegistry()
-	for _, d := range []ProtocolDriver{NewVLESS(), NewTrojan()} {
+	for _, d := range []ProtocolDriver{
+		// Tier 1: inbounds of the Xray process on the node.
+		NewVLESS(), NewVMess(), NewTrojan(), NewShadowsocks2022(), NewWireGuard(),
+		NewHTTPProxy(), NewSOCKSProxy(), NewTunnel(),
+		// Tier 2: separate processes next to Xray.
+		NewHysteria2(), NewTUIC(), NewAmneziaWG(), NewMTProto(),
+	} {
 		if err := r.Register(d); err != nil {
 			return nil, err
 		}

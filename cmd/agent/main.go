@@ -20,6 +20,7 @@ import (
 
 	"github.com/NeciMNK/orbita/internal/config"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
+	"github.com/NeciMNK/orbita/internal/protocol"
 	"github.com/NeciMNK/orbita/internal/xrayproc"
 )
 
@@ -82,6 +83,13 @@ func run(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 	if err != nil {
 		return fmt.Errorf("load identity: %w", err)
 	}
+	// The master renders all configs, so for now the agent only reports which drivers
+	// this build knows; it does not start sidecar processes yet.
+	registry, err := protocol.NewBuiltinRegistry()
+	if err != nil {
+		return err
+	}
+	logger.Info("protocol drivers registered", "count", len(registry.List()))
 	manager, err := xrayproc.New(xrayproc.Options{
 		Binary:     cfg.XrayBin,
 		ConfigPath: filepath.Join(cfg.DataDir, "xray.json"),

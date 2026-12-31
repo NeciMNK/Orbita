@@ -24,6 +24,8 @@ const (
 
 	defaultDataDir = "data"
 	defaultXrayBin = "xray"
+
+	defaultPluginsDir = "plugins.d"
 )
 
 // Config is the configuration shared by the panel and agent binaries.
@@ -56,6 +58,8 @@ type Config struct {
 	// RegionalProfiles (ORBITA_REGIONAL_PROFILES) is the path of a JSON file with
 	// regional direct-routing domain lists. If empty, there are none.
 	RegionalProfiles string
+	// PluginsDir (ORBITA_PLUGINS_DIR) holds the manifests of external protocol plugins.
+	PluginsDir string
 	// CloudflareAPIToken (ORBITA_CLOUDFLARE_API_TOKEN) enables relay IP swaps through
 	// Cloudflare DNS. It is a credential, never log it.
 	CloudflareAPIToken string
@@ -98,6 +102,7 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 		AdminPass:       getenv("ORBITA_ADMIN_PASS"), // spaces may be part of a password
 		AdminTOTPSecret: get("ORBITA_ADMIN_TOTP_SECRET", ""),
 
+		PluginsDir:         get("ORBITA_PLUGINS_DIR", defaultPluginsDir),
 		CloudflareAPIToken: get("ORBITA_CLOUDFLARE_API_TOKEN", ""),
 	}
 

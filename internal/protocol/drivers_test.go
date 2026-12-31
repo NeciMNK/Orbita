@@ -590,9 +590,14 @@ func TestRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 	list := r.List()
-	if len(list) != 2 || list[0].ID() != "trojan" || list[1].ID() != "vless" {
-		t.Errorf("unexpected driver list: %v", list)
+	var ids []string
+	for _, d := range list {
+		ids = append(ids, d.ID())
 	}
+	wantEqual(t, "driver IDs", ids, []string{
+		"amneziawg", "http", "hysteria2", "mtproto", "shadowsocks-2022", "socks",
+		"trojan", "tuic", "tunnel", "vless", "vmess", "wireguard",
+	})
 	for name, d := range map[string]ProtocolDriver{
 		"nil":          nil,
 		"duplicate":    NewVLESS(),
