@@ -851,3 +851,16 @@ func TestEdgePort(t *testing.T) {
 		t.Errorf("clash still uses TLS on port 80:\n%s", text)
 	}
 }
+
+// TestWebPageLogo checks that the emblem works under the policy of the page, which allows neither
+// external images nor style attributes.
+func TestWebPageLogo(t *testing.T) {
+	body := newTestServer(t).get("/sub/"+testToken, "Accept: text/html", "User-Agent: Mozilla/5.0").Body.String()
+	start, end := strings.Index(body, "<svg"), strings.Index(body, "</svg>")
+	if start < 0 || end < start || start > strings.Index(body, "<h1>") {
+		t.Fatal("the header of the page has no logo")
+	}
+	if logo := body[start:end]; strings.Contains(logo, "style=") || strings.Contains(logo, "href") {
+		t.Errorf("the policy blocks this logo: %s", logo)
+	}
+}

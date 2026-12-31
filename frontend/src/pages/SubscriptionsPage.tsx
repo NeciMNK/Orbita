@@ -10,14 +10,11 @@ import {
   App,
   Button,
   Card,
-  Col,
   Flex,
   Form,
   Input,
-  InputNumber,
   Modal,
   Popconfirm,
-  Row,
   Select,
   Space,
   Switch,
@@ -33,18 +30,16 @@ import {
   getSubSettings,
   listRoutingPresets,
   updateRoutingPreset,
-  updateSubSettings,
 } from '../api/client';
-import type { RoutingPreset, RoutingPresetInput, SubSettings } from '../api/client';
+import type { RoutingPreset, RoutingPresetInput } from '../api/client';
 import { LoadError } from '../components/LoadError';
+import { SubSettingsCard } from '../components/SubSettingsCard';
 import { useApi } from '../hooks/useApi';
 import { canWrite, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
-import { MAX_NAME_LENGTH, httpsLinkRule, isDomainSuffix, nameRules } from '../validation';
+import { isDomainSuffix, nameRules } from '../validation';
 
 // Limits enforced by the API.
-const MAX_ANNOUNCE_LENGTH = 200;
-const MAX_UPDATE_INTERVAL_HOURS = 168;
 const MAX_CUSTOM_DOMAINS = 1000;
 
 const NO_PROFILE = 'none';
@@ -61,113 +56,6 @@ const NEW_PRESET: Partial<RoutingPresetInput> = {
 function OnOff({ value }: { value: boolean }) {
   const { t } = useI18n();
   return <Tag color={value ? 'success' : 'default'}>{value ? t('On') : t('Off')}</Tag>;
-}
-
-interface SettingsFormProps {
-  settings: SubSettings;
-  writable: boolean;
-  onSaved: (settings: SubSettings) => void;
-}
-
-/**
- * Edits the settings. A later change of the settings prop does not touch the fields,
- * so a reload in the background cannot overwrite unsaved input.
- */
-function SettingsForm({ settings, writable, onSaved }: SettingsFormProps) {
-  const { t } = useI18n();
-  const { message } = App.useApp();
-  const [form] = Form.useForm<SubSettings>();
-  const [saving, setSaving] = useState(false);
-
-  const submit = async (values: SubSettings) => {
-    setSaving(true);
-    try {
-      const saved = await updateSubSettings({
-        profile_title: values.profile_title,
-        announce_text: values.announce_text ?? '',
-        support_url: values.support_url ?? '',
-        web_page_url: values.web_page_url ?? '',
-        update_interval_hours: values.update_interval_hours,
-        shuffle_enabled: values.shuffle_enabled,
-      });
-      form.setFieldsValue(saved);
-      onSaved(saved);
-      message.success(t('Settings saved'));
-    } catch (error) {
-      message.error(errorMessage(error));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Form<SubSettings>
-      form={form}
-      layout="vertical"
-      initialValues={settings}
-      // Also locked while saving: the response replaces the fields and would
-      // discard anything typed in the meantime.
-      disabled={!writable || saving}
-      onFinish={(values) => void submit(values)}
-    >
-      <Row gutter={16}>
-        <Col xs={24} lg={12}>
-          <Form.Item name="profile_title" label={t('Profile title')} rules={nameRules(t, t('Profile title'))}>
-            <Input autoComplete="off" maxLength={MAX_NAME_LENGTH} />
-          </Form.Item>
-        </Col>
-        <Col xs={24} lg={12}>
-          <Form.Item
-            name="update_interval_hours"
-            label={t('Update interval (hours)')}
-            extra={t('How often clients fetch the subscription again')}
-            rules={[{ required: true, message: t('Update interval is required') }]}
-          >
-            <InputNumber
-              min={1}
-              max={MAX_UPDATE_INTERVAL_HOURS}
-              precision={0}
-              style={{ width: '100%' }}
-            />
-          </Form.Item>
-        </Col>
-        <Col xs={24} lg={12}>
-          <Form.Item name="support_url" label={t('Support URL')} rules={[httpsLinkRule(t)]}>
-            <Input autoComplete="off" placeholder="https://" />
-          </Form.Item>
-        </Col>
-        <Col xs={24} lg={12}>
-          <Form.Item name="web_page_url" label={t('Web page URL')} rules={[httpsLinkRule(t)]}>
-            <Input autoComplete="off" placeholder="https://" />
-          </Form.Item>
-        </Col>
-      </Row>
-      <Form.Item
-        name="announce_text"
-        label={t('Announcement')}
-        rules={[
-          { max: MAX_ANNOUNCE_LENGTH, message: t('Use at most {max} characters', { max: MAX_ANNOUNCE_LENGTH }) },
-        ]}
-      >
-        <Input.TextArea autoSize={{ minRows: 2, maxRows: 6 }} showCount />
-      </Form.Item>
-      <Form.Item
-        name="shuffle_enabled"
-        label={t('Shuffle hosts')}
-        extra={t('Varies the order of hosts between users to spread the load')}
-        valuePropName="checked"
-      >
-        <Switch />
-      </Form.Item>
-      <Space>
-        <Button type="primary" htmlType="submit" loading={saving}>
-          {t('Save')}
-        </Button>
-        {/* Not resetFields: that would restore the values from when the page opened. */}
-        <Button onClick={() => form.setFieldsValue(settings)}>{t('Discard changes')}</Button>
-      </Space>
-    </Form>
-  );
 }
 
 interface PresetModalProps {
@@ -366,24 +254,9 @@ export function SubscriptionsPage() {
 
   return (
     <Flex vertical gap="middle">
-      <LoadError what={t('subscription settings')} error={settings.error} onRetry={settings.reload} />
       <LoadError what={t('routing presets')} error={presets.error} onRetry={presets.reload} />
 
-      <Card
-        title={t('Subscription settings')}
-        extra={settings.data && <Tag>{t('Data version {version}', { version: settings.data.data_version })}</Tag>}
-        // Only for the first load: the placeholder replaces the form, and with it any
-        // unsaved input.
-        loading={settings.loading && !settings.data}
-      >
-        {settings.data && (
-          <SettingsForm
-            settings={settings.data}
-            writable={writable}
-            onSaved={(saved) => settings.setData(saved)}
-          />
-        )}
-      </Card>
+      <SubSettingsCard settings={settings} />
 
       <Card
         id="presets"

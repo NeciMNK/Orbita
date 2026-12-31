@@ -21,6 +21,7 @@ import {
   ReadOutlined,
   SafetyCertificateOutlined,
   SearchOutlined,
+  SettingOutlined,
   TeamOutlined,
   UserOutlined,
   WalletOutlined,
@@ -48,6 +49,7 @@ import type { Session } from './api/client';
 import { CommandPalette } from './components/CommandPalette';
 import type { PaletteItem } from './components/CommandPalette';
 import { LoadError } from './components/LoadError';
+import { OrbitaLogo } from './components/OrbitaLogo';
 import { navigate, useHash } from './hooks/useHash';
 import { SessionContext, canWrite } from './hooks/useSession';
 import { I18nProvider, useI18n } from './i18n';
@@ -62,6 +64,7 @@ import { HostsPage } from './pages/HostsPage';
 import { LedgerPage } from './pages/LedgerPage';
 import { LoginPage } from './pages/LoginPage';
 import { NodesPage } from './pages/NodesPage';
+import { PanelSettingsPage } from './pages/PanelSettingsPage';
 import { ProtocolsPage } from './pages/ProtocolsPage';
 import { RoutingPage } from './pages/RoutingPage';
 import { SquadsPage } from './pages/SquadsPage';
@@ -143,6 +146,18 @@ const PAGES: Page[] = [
     icon: <ClusterOutlined />,
     component: ClusterPage,
     settings: [{ label: 'Backups & Recovery', section: 'backups' }],
+  },
+  {
+    key: 'settings',
+    label: 'Panel settings',
+    icon: <SettingOutlined />,
+    component: PanelSettingsPage,
+    settings: [
+      { label: 'GitHub updates', section: 'updates' },
+      { label: 'Panel outbound proxy', section: 'proxy' },
+      { label: 'Edge Proxy (Ports 443 / 80)', section: 'edge-proxy' },
+      { label: 'Subscription settings', section: 'subscriptions' },
+    ],
   },
   {
     key: 'audit-logs',
@@ -258,12 +273,14 @@ function Shell({ session, onLoggedOut }: ShellProps) {
         onBreakpoint={(narrow) => setCollapsed(narrow || storedCollapsed())}
         style={{ position: 'sticky', top: 0, height: '100vh', overflowY: 'auto' }}
       >
-        <Flex align="center" justify={collapsed ? 'center' : 'space-between'} style={{ padding: 16 }}>
-          {!collapsed && (
-            <Typography.Title level={4} style={{ margin: 0 }}>
-              {t('Orbita')}
-            </Typography.Title>
-          )}
+        <Flex
+          vertical={collapsed}
+          align="center"
+          justify={collapsed ? 'center' : 'space-between'}
+          gap="small"
+          style={{ padding: 16 }}
+        >
+          <OrbitaLogo size={32} wordmark={!collapsed} />
           <Tooltip title={toggleLabel} placement="right">
             <Button
               type="text"

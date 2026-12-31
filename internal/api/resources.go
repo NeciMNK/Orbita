@@ -41,8 +41,28 @@ const (
 	placeholderUUID = "00000000-0000-4000-8000-000000000000"
 )
 
+// subSettingsInfo is the SubSettings schema of api/openapi.yaml: the stored settings and where
+// users reach the subscription server.
+type subSettingsInfo struct {
+	SubSettings
+	PublicURL string `json:"public_url"`
+}
+
+// subPublicURL returns the external base URL of the subscription server, or an empty string if
+// the panel does not know it. The address of the admin is no substitute: subscriptions have a port
+// of their own, and links to the admin panel must not be handed to users.
+func (s *server) subPublicURL() string {
+	if s.SubPublicURL != "" {
+		return s.SubPublicURL
+	}
+	if edge := s.Store.EdgeProxy(); edge.SubDomain != "" && edge.EnabledFor(edge.PanelNodeID) {
+		return "https://" + edge.SubDomain
+	}
+	return ""
+}
+
 func (s *server) getSubSettings(w http.ResponseWriter, _ *http.Request) {
-	s.writeJSON(w, http.StatusOK, s.Store.SubSettings())
+	s.writeJSON(w, http.StatusOK, subSettingsInfo{s.Store.SubSettings(), s.subPublicURL()})
 }
 
 // validLink accepts an empty value or an https:// URL. Other schemes are refused
@@ -115,7 +135,7 @@ func (s *server) updateSubSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	settings.ShuffleEnabled = *req.ShuffleEnabled
-	s.writeJSON(w, http.StatusOK, s.Store.UpdateSubSettings(settings, s.actor(r)))
+	s.writeJSON(w, http.StatusOK, subSettingsInfo{s.Store.UpdateSubSettings(settings, s.actor(r)), s.subPublicURL()})
 }
 
 // packagePattern describes Android package names. The list is sent in a header, separated by

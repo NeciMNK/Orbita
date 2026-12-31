@@ -26,6 +26,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -44,6 +45,7 @@ import (
 	"github.com/NeciMNK/orbita/internal/routingpreset"
 	"github.com/NeciMNK/orbita/internal/subserver"
 	"github.com/NeciMNK/orbita/internal/tgbot"
+	"github.com/NeciMNK/orbita/internal/updater"
 	"github.com/NeciMNK/orbita/internal/webhooks"
 	"github.com/NeciMNK/orbita/internal/wlrelay"
 )
@@ -106,6 +108,9 @@ func bootstrapOwner(store *api.MemoryStore, cfg config.Config, logger *slog.Logg
 }
 
 func run(ctx context.Context, logger *slog.Logger) error {
+	// An installed update ends the panel in the same graceful way as a signal.
+	ctx, shutdown := context.WithCancel(ctx)
+	defer shutdown()
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
@@ -238,6 +243,15 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		}
 	}
 
+	updates, err := newUpdater(cfg, outbound, logger)
+	if err != nil {
+		return err
+	}
+	var restart func()
+	if supervised() {
+		restart = shutdown
+	}
+
 	uploader, err := backup.NewUploader(backup.UploaderConfig{
 		Command: cfg.BackupCommand, SFTPURL: cfg.BackupSFTPURL, SFTPKeyFile: cfg.BackupSFTPKey, SFTPKnownHosts: cfg.BackupSFTPKnownHosts,
 	})
@@ -306,6 +320,9 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			Certificates:    certificates,
 			Proxy:           outbound,
 			Backups:         backups,
+			Updates:         updates,
+			Restart:         restart,
+			SubPublicURL:    cfg.SubPublicURL,
 		})),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -369,6 +386,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		}, edgeInterval, logger)
 	}
 	go backups.Run(ctx)
+	go updates.Run(ctx) // only looks for releases; installing one takes an owner
 	go func() { serveErr <- subServer.Serve(subListener) }()
 	go func() { serveErr <- server.Serve(listener) }()
 	logger.Info("panel started", "version", version, "addr", listener.Addr().String(),
@@ -394,6 +412,26 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		}
 	}
 	return nil
+}
+
+// newUpdater returns the manager for updates from GitHub, which are fetched through the outbound
+// proxy of the panel.
+func newUpdater(cfg config.Config, outbound *netproxy.Manager, logger *slog.Logger) (*updater.Manager, error) {
+	binary, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("find the panel binary: %w", err)
+	}
+	return updater.New(updater.Options{
+		CurrentVersion: version, BinaryPath: binary, StaticDir: cfg.StaticDir, DataDir: cfg.DataDir,
+		HTTPClient: outbound.Client(0), Logger: logger, // the updater sets its own timeouts
+	})
+}
+
+// supervised reports whether systemd started this very process and so starts it again after an
+// update (Restart=always in deploy/panel/orbita-panel.service). The variable is inherited by child
+// processes, hence the comparison: a panel started from a shell would otherwise just stop.
+func supervised() bool {
+	return os.Getenv("SYSTEMD_EXEC_PID") == strconv.Itoa(os.Getpid())
 }
 
 // newSubTLSServer returns the HTTPS variant of the subscription server with the same handler

@@ -6,21 +6,20 @@
 // tokens, and masks the password of the proxy. The API enforces the permissions, the page
 // merely disables the controls.
 import { DeleteOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import { App, Button, Card, Flex, Form, Input, Modal, Popconfirm, Select, Switch, Table, Tag, Tooltip, Typography } from 'antd';
+import { App, Button, Card, Flex, Form, Input, Modal, Popconfirm, Switch, Table, Tag, Tooltip, Typography } from 'antd';
 import type { TableProps } from 'antd';
 import { useState } from 'react';
 import {
   createCertificate,
   deleteCertificate,
   errorMessage,
-  getProxyConfig,
   listCertificates,
   renewCertificate,
-  updateProxyConfig,
 } from '../api/client';
-import type { Certificate, CertificateStatus, CreateCertificateRequest, ProxyConfig } from '../api/client';
+import type { Certificate, CertificateStatus, CreateCertificateRequest } from '../api/client';
 import { EdgeProxyCard } from '../components/EdgeProxyCard';
 import { LoadError } from '../components/LoadError';
+import { PanelProxyCard } from '../components/PanelProxyCard';
 import { useApi } from '../hooks/useApi';
 import { canWrite, isOwner, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
@@ -33,7 +32,6 @@ const RENEW_DAYS = 30;
 
 // Limits enforced by the API.
 const MAX_DOMAINS = 20;
-const MAX_NO_PROXY = 100;
 
 const STATUS_COLORS: Record<CertificateStatus, string> = {
   pending: 'processing',
@@ -171,65 +169,6 @@ function IssueModal({ onClose, onIssued }: IssueModalProps) {
   );
 }
 
-function ProxyForm({ config, onSaved }: { config: ProxyConfig; onSaved: (config: ProxyConfig) => void }) {
-  const { t } = useI18n();
-  const { message } = App.useApp();
-  const owner = isOwner(useSession());
-  const [form] = Form.useForm<ProxyConfig>();
-  const [saving, setSaving] = useState(false);
-  const enabled = Form.useWatch('enabled', form) ?? config.enabled;
-
-  const submit = async (values: ProxyConfig) => {
-    setSaving(true);
-    try {
-      const saved = await updateProxyConfig(values);
-      // Shows the normalized values and replaces a typed password by its mask.
-      form.setFieldsValue(saved);
-      onSaved(saved);
-      message.success(t('Outbound proxy saved'));
-    } catch (error) {
-      message.error(errorMessage(error));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Form<ProxyConfig>
-      form={form}
-      layout="vertical"
-      disabled={!owner || saving}
-      initialValues={config}
-      onFinish={(values) => void submit(values)}
-    >
-      <Form.Item name="enabled" label={t('Use a proxy')} valuePropName="checked">
-        <Switch />
-      </Form.Item>
-      <Form.Item
-        name="url"
-        label={t('Proxy URL')}
-        extra={t('http, https, socks5 or socks5h. A saved password is shown as ***; type it again if you change the URL.')}
-        rules={[
-          { required: enabled, message: t('Proxy URL is required') },
-          textRule((text) => /^(https?|socks5h?):\/\/\S+$/i.test(text), t('Enter a URL such as socks5h://127.0.0.1:1080')),
-        ]}
-      >
-        <Input autoComplete="off" placeholder="socks5h://user:password@127.0.0.1:1080" />
-      </Form.Item>
-      <Form.Item
-        name="no_proxy"
-        label={t('Reached directly')}
-        extra={t('Host names including their subdomains, IP addresses and CIDRs. Loopback and private networks never use the proxy.')}
-      >
-        <Select mode="tags" open={false} tokenSeparators={[',', ' ']} maxCount={MAX_NO_PROXY} />
-      </Form.Item>
-      <Button type="primary" htmlType="submit" loading={saving}>
-        {t('Save')}
-      </Button>
-    </Form>
-  );
-}
-
 export function CertificatesPage() {
   const { t } = useI18n();
   const { message } = App.useApp();
@@ -237,8 +176,6 @@ export function CertificatesPage() {
   const writable = canWrite(session);
   const owner = isOwner(session);
   const certificates = useApi(listCertificates, POLL_MS);
-  // Not polled: an update would overwrite what the owner is typing.
-  const proxy = useApi(getProxyConfig);
   const [issuing, setIssuing] = useState(false);
 
   const run = async (action: () => Promise<unknown>, success: string) => {
@@ -340,7 +277,6 @@ export function CertificatesPage() {
   return (
     <Flex vertical gap="middle">
       <LoadError what={t('certificates')} error={certificates.error} onRetry={certificates.reload} />
-      <LoadError what={t('the outbound proxy')} error={proxy.error} onRetry={proxy.reload} />
       <Card
         title={t('TLS certificates')}
         extra={
@@ -362,12 +298,9 @@ export function CertificatesPage() {
       <div id="edge-proxy">
         <EdgeProxyCard />
       </div>
-      <Card id="outbound-proxy" title={t('Panel outbound proxy')} loading={!proxy.data && proxy.loading}>
-        <Typography.Paragraph type="secondary">
-          {t('Carries the requests of the panel itself to Let’s Encrypt, Cloudflare and Telegram. Traffic of VPN users is not affected.')}
-        </Typography.Paragraph>
-        {proxy.data && <ProxyForm config={proxy.data} onSaved={proxy.setData} />}
-      </Card>
+      <div id="outbound-proxy">
+        <PanelProxyCard />
+      </div>
       {issuing && (
         <IssueModal
           onClose={() => setIssuing(false)}

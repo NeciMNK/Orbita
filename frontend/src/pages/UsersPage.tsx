@@ -1,4 +1,9 @@
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+// Users page: the VPN users with their traffic, expiry and subscription link.
+//
+// Data flow: the link consists of the public URL of the subscription server and the token of the
+// user. Only the panel knows that URL, as subscriptions have a port or domain of their own. A link
+// is a credential: it is shown on request, not in the table.
+import { PlusOutlined, QrcodeOutlined, ReloadOutlined } from '@ant-design/icons';
 import {
   App,
   Button,
@@ -8,6 +13,8 @@ import {
   Input,
   InputNumber,
   Modal,
+  Progress,
+  QRCode,
   Space,
   Switch,
   Table,
@@ -17,7 +24,7 @@ import {
 } from 'antd';
 import type { TableProps } from 'antd';
 import { useState } from 'react';
-import { createUser, errorMessage, extendUser, listUsers } from '../api/client';
+import { createUser, errorMessage, extendUser, getSubSettings, listUsers } from '../api/client';
 import type { User, UserStatus } from '../api/client';
 import { LoadError } from '../components/LoadError';
 import { formatBytes } from '../format';
@@ -54,6 +61,69 @@ function FlagTags({ user }: { user: User }) {
       {user.is_non_paying && <Tag color="orange">{t('Non-Paying')}</Tag>}
       {graceDays > 0 && <Tag color="gold">{t('Grace {days}d', { days: graceDays })}</Tag>}
     </Flex>
+  );
+}
+
+const HIGH_TRAFFIC_PERCENT = 80;
+
+/** Used and allowed traffic, with a bar for users that have a limit. */
+function TrafficCell({ user }: { user: User }) {
+  const { t } = useI18n();
+  const { traffic_used_bytes: used, traffic_limit_bytes: limit } = user;
+  if (limit <= 0) return `${formatBytes(used)} / ${t('unlimited')}`;
+  const percent = Math.min(100, Math.round((used / limit) * 100));
+  return (
+    <div style={{ minWidth: 160 }}>
+      {formatBytes(used)} / {formatBytes(limit)}
+      <Progress
+        aria-label={`${t('Traffic')}: ${user.username}`}
+        percent={percent}
+        size="small"
+        status={used >= limit ? 'exception' : 'normal'}
+        strokeColor={used < limit && percent >= HIGH_TRAFFIC_PERCENT ? '#faad14' : undefined}
+      />
+    </div>
+  );
+}
+
+interface SubscriptionLinkProps {
+  user: User;
+  /** Empty if the panel does not know the public URL. */
+  link: string;
+  onShowQR: () => void;
+}
+
+/** Buttons that show the subscription link as a QR code and copy it. */
+function SubscriptionLink({ user, link, onShowQR }: SubscriptionLinkProps) {
+  const { t } = useI18n();
+  const qrLabel = t('QR code of {name}', { name: user.username });
+  return (
+    <Space>
+      <Tooltip title={link ? qrLabel : t('Set ORBITA_SUB_PUBLIC_URL or the subscription domain of the Edge Proxy first')}>
+        <Button size="small" icon={<QrcodeOutlined />} aria-label={qrLabel} disabled={!link} onClick={onShowQR} />
+      </Tooltip>
+      {link && (
+        <Typography.Text copyable={{ text: link, tooltips: [t('Copy subscription link'), t('Copied')] }} />
+      )}
+    </Space>
+  );
+}
+
+function QRCodeModal({ user, link, onClose }: { user: User; link: string; onClose: () => void }) {
+  const { t } = useI18n();
+  return (
+    <Modal open title={t('Subscription of {name}', { name: user.username })} footer={null} onCancel={onClose}>
+      <Flex vertical align="center" gap="middle">
+        {/* Dark on white whatever the theme is: many scanners cannot read inverted codes. */}
+        <QRCode value={link} size={260} color="#000" bgColor="#fff" />
+        <Typography.Text code copyable style={{ overflowWrap: 'anywhere' }}>
+          {link}
+        </Typography.Text>
+        <Typography.Text type="secondary">
+          {t('The link is personal. Anyone who has it can use the subscription.')}
+        </Typography.Text>
+      </Flex>
+    </Modal>
   );
 }
 
@@ -183,10 +253,15 @@ export function UsersPage() {
   const { t, locale } = useI18n();
   const { message } = App.useApp();
   const users = useApi(listUsers);
+  const subSettings = useApi(getSubSettings);
   const writable = canWrite(useSession());
   const [creating, setCreating] = useState(false);
+  const [qrUser, setQRUser] = useState<User | null>(null);
   const [customUser, setCustomUser] = useState<User | null>(null);
   const [extendingId, setExtendingId] = useState<string | null>(null);
+
+  const publicURL = subSettings.data?.public_url ?? '';
+  const linkOf = (user: User) => (publicURL ? `${publicURL}/sub/${user.sub_token}` : '');
 
   const extend = async (user: User, days: number) => {
     setExtendingId(user.id);
@@ -226,10 +301,12 @@ export function UsersPage() {
     {
       title: t('Traffic'),
       key: 'traffic',
-      render: (_, user) =>
-        `${formatBytes(user.traffic_used_bytes)} / ${
-          user.traffic_limit_bytes > 0 ? formatBytes(user.traffic_limit_bytes) : t('unlimited')
-        }`,
+      render: (_, user) => <TrafficCell user={user} />,
+    },
+    {
+      title: t('Subscription'),
+      key: 'subscription',
+      render: (_, user) => <SubscriptionLink user={user} link={linkOf(user)} onShowQR={() => setQRUser(user)} />,
     },
     {
       title: t('Extend'),
@@ -261,6 +338,7 @@ export function UsersPage() {
   return (
     <Flex vertical gap="middle">
       <LoadError what={t('users')} error={users.error} onRetry={users.reload} />
+      <LoadError what={t('subscription settings')} error={subSettings.error} onRetry={subSettings.reload} />
       <Card
         title={t('Users')}
         extra={
@@ -296,6 +374,7 @@ export function UsersPage() {
           }}
         />
       )}
+      {qrUser && <QRCodeModal user={qrUser} link={linkOf(qrUser)} onClose={() => setQRUser(null)} />}
       {customUser && (
         <CustomDaysModal
           user={customUser}

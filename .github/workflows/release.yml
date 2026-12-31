@@ -38,12 +38,11 @@ jobs:
           # Static, so that the binaries run on every distribution whatever its libc is.
           CGO_ENABLED: "0"
           GOOS: linux
-          VERSION: ${{ github.ref_name }}
         run: |
           mkdir -p dist
           for arch in amd64 arm64; do
             for name in panel agent; do
-              GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$VERSION" \
+              GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" \
                 -o "dist/orbita-$name-linux-$arch" "./cmd/$name"
             done
           done

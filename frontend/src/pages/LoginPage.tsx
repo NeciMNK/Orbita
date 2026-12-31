@@ -1,9 +1,10 @@
 // Login form, shown by App while there is no session. The session itself lives in
 // an HttpOnly cookie set by the API; this page never sees or stores it.
-import { Alert, Button, Card, Flex, Form, Input, Typography } from 'antd';
+import { Alert, Button, Card, Flex, Form, Input } from 'antd';
 import { useState } from 'react';
 import { errorMessage, login } from '../api/client';
 import type { LoginRequest, Session } from '../api/client';
+import { OrbitaLogo } from '../components/OrbitaLogo';
 import { useI18n } from '../i18n';
 
 interface LoginPageProps {
@@ -32,9 +33,9 @@ export function LoginPage({ onLogin }: LoginPageProps) {
   return (
     <Flex align="center" justify="center" style={{ minHeight: '100vh', padding: 16 }}>
       <Card style={{ width: '100%', maxWidth: 380 }}>
-        <Typography.Title level={3} style={{ marginTop: 0 }}>
-          {t('Orbita')}
-        </Typography.Title>
+        <Flex justify="center" style={{ marginBottom: 24 }}>
+          <OrbitaLogo size={48} wordmark />
+        </Flex>
         <Form<LoginRequest>
           form={form}
           layout="vertical"

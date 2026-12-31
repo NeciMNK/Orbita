@@ -76,6 +76,11 @@ type Options struct {
 	// Backups may be nil; the backup routes then do not exist. The caller runs its schedule
 	// and closes it.
 	Backups *backup.Manager
+	// Updates may be nil; the update routes then do not exist. The caller runs its checks.
+	Updates SystemUpdater
+	// Restart is called after an update was installed and shuts the panel down gracefully. It must
+	// be nil unless something starts the panel again.
+	Restart func()
 	// Profiles are the regional domain lists that routing presets may refer to.
 	Profiles routingpreset.Profiles
 	Logger   *slog.Logger // defaults to slog.Default()
@@ -83,6 +88,9 @@ type Options struct {
 	// PublicURL is the panel URL for install commands. If empty, the Host header of
 	// the admin's request is used.
 	PublicURL string
+	// SubPublicURL is the external base URL of the subscription server. It may be empty; see
+	// subPublicURL.
+	SubPublicURL string
 	// Shutdown ends open event streams when closed. http.Server.Shutdown waits for
 	// active requests and would otherwise hang on them. It may be nil.
 	Shutdown <-chan struct{}
@@ -106,6 +114,8 @@ type server struct {
 	logins   *auth.RateLimiter
 	scanner  *sniscan.Scanner
 	swapMu   sync.Mutex // keeps DNS updates and their audit entries in order
+	started  time.Time  // for the uptime
+	host     *hostStats
 }
 
 // NewHandler returns the HTTP handler for all /api/v1 routes.
@@ -122,6 +132,8 @@ func NewHandler(opts Options) http.Handler {
 		cookies:  auth.Cookies{Insecure: opts.InsecureCookies},
 		logins:   auth.NewRateLimiter(loginBurst, loginRefill),
 		scanner:  opts.scanner,
+		started:  time.Now(),
+		host:     &hostStats{dir: "/proc"},
 	}
 	if s.scanner == nil {
 		s.scanner = &sniscan.Scanner{}
@@ -142,6 +154,7 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("POST /api/v1/auth/logout", require(auth.PermRead, s.logout))
 	mux.Handle("GET /api/v1/auth/me", require(auth.PermRead, s.getMe))
 	mux.Handle("GET /api/v1/audit-logs", require(auth.PermAudit, s.listAuditLogs))
+	mux.Handle("GET /api/v1/system/metrics", require(auth.PermRead, s.getSystemMetrics))
 	mux.Handle("GET /api/v1/protocols", require(auth.PermRead, s.listProtocols))
 	mux.Handle("GET /api/v1/users", require(auth.PermRead, s.listUsers))
 	mux.Handle("POST /api/v1/users", require(auth.PermWrite, s.createUser))
@@ -240,6 +253,11 @@ func NewHandler(opts Options) http.Handler {
 		mux.Handle("GET /api/v1/backups", require(auth.PermRead, s.listBackups))
 		mux.Handle("POST /api/v1/backups", require(auth.PermWrite, s.createBackup))
 		mux.Handle("POST /api/v1/backups/{id}/verify", require(auth.PermRead, s.verifyBackup))
+	}
+	if opts.Updates != nil {
+		mux.Handle("GET /api/v1/system/update", require(auth.PermRead, s.getUpdate))
+		mux.Handle("POST /api/v1/system/update/check", require(auth.PermWrite, s.checkUpdate))
+		mux.Handle("POST /api/v1/system/update/apply", require(auth.PermUpdatePanel, s.applyUpdate))
 	}
 	return mux
 }

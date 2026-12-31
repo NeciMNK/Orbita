@@ -80,13 +80,15 @@ export interface SubSettings {
   /** Files of the certificate issued with apply_to_sub, or empty; read-only. */
   tls_cert_path: string;
   tls_key_path: string;
+  /** External base URL of the subscription server, or empty if the panel does not know it; read-only. */
+  public_url: string;
 }
 
 /** A preset without its ID, which the server assigns or takes from the path. */
 export type RoutingPresetInput = Omit<RoutingPreset, 'id'>;
 
 /** A PUT replaces all settings, so every field is mandatory here. */
-export type SubSettingsInput = Required<Omit<SubSettings, 'data_version' | 'tls_cert_path' | 'tls_key_path'>>;
+export type SubSettingsInput = Required<Omit<SubSettings, 'data_version' | 'tls_cert_path' | 'tls_key_path' | 'public_url'>>;
 
 export interface Squad {
   id: string;
@@ -742,6 +744,45 @@ export interface EdgeProxyPreview {
   problems: EdgeProxyProblem[];
 }
 
+/** Telemetry of the panel. Host values are null where the server cannot read them. */
+export interface SystemMetrics {
+  version: string;
+  go_version: string;
+  uptime_seconds: number;
+  goroutines: number;
+  mem_alloc_mb: number;
+  host_mem_used_pct: number | null;
+  /** Also null for the first request after a start, as the load is measured between two. */
+  host_cpu_pct: number | null;
+  host_load1: number | null;
+}
+
+/** Result of the latest search for a new release. */
+export interface SystemUpdate {
+  current_version: string;
+  /** Empty before the first successful check. */
+  latest_version: string;
+  update_available: boolean;
+  release_url: string;
+  published_at: string | null;
+  /** Markdown, possibly cut. */
+  release_notes: string;
+  /** Null before the first check. */
+  checked_at: string | null;
+  /** Why the latest check failed, else empty. */
+  last_error: string;
+  /** An update is installed, but the old version still runs. */
+  restart_required: boolean;
+}
+
+export interface SystemUpdateResult {
+  status: 'applied_restart_required';
+  previous_version: string;
+  version: string;
+  /** Whether the panel restarts by itself. Otherwise an admin has to do it. */
+  restarting: boolean;
+}
+
 export class ApiError extends Error {
   readonly status: number;
 
@@ -853,6 +894,25 @@ export function listAuditLogs(signal?: AbortSignal): Promise<AuditEntry[]> {
 
 export function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
   return get<HealthResponse>('/health', signal);
+}
+
+export function getSystemMetrics(signal?: AbortSignal): Promise<SystemMetrics> {
+  return get<SystemMetrics>('/system/metrics', signal);
+}
+
+/** Returns the cached result and causes no request to GitHub. */
+export function getSystemUpdate(signal?: AbortSignal): Promise<SystemUpdate> {
+  return get<SystemUpdate>('/system/update', signal);
+}
+
+/** Asks GitHub now. Owners and operators only. */
+export function checkSystemUpdate(): Promise<SystemUpdate> {
+  return post<SystemUpdate>('/system/update/check', {});
+}
+
+/** Installs the latest release, which can take minutes. Owners only. */
+export function applySystemUpdate(): Promise<SystemUpdateResult> {
+  return post<SystemUpdateResult>('/system/update/apply', {});
 }
 
 export function listProtocols(signal?: AbortSignal): Promise<ProtocolDriverInfo[]> {

@@ -88,6 +88,9 @@ type pageData struct {
 	Links                          []importLink
 }
 
+// pageTemplate draws the logo inline, because the page loads nothing from elsewhere. It is the same
+// emblem as in frontend/src/components/OrbitaLogo.tsx and must not use style attributes, which the
+// Content-Security-Policy blocks.
 var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 <html lang="en">
 <head>
@@ -98,7 +101,9 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 <style nonce="{{.Nonce}}">
 :root { color-scheme: light dark; --line: #8884; --accent: #2563eb; }
 body { font: 16px/1.5 system-ui, sans-serif; max-width: 34rem; margin: 0 auto; padding: 1.5rem 1rem; }
-h1 { font-size: 1.5rem; margin: 0 0 1rem; overflow-wrap: anywhere; }
+header { display: flex; align-items: center; gap: .75rem; margin: 0 0 1rem; }
+header svg { flex: none; }
+h1 { font-size: 1.5rem; margin: 0; overflow-wrap: anywhere; }
 h2 { font-size: 1.1rem; margin: 1.5rem 0 .5rem; }
 dl { display: grid; grid-template-columns: auto 1fr; gap: .5rem 1rem; margin: 0; padding: 1rem; border: 1px solid var(--line); border-radius: .5rem; }
 dt { opacity: .7; } dd { margin: 0; text-align: right; }
@@ -113,7 +118,21 @@ summary { cursor: pointer; font-weight: 600; }
 </style>
 </head>
 <body>
+<header>
+<svg width="40" height="40" viewBox="0 0 64 64" aria-hidden="true">
+<defs>
+<radialGradient id="core" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#7dd3fc"/><stop offset=".45" stop-color="#2563eb"/><stop offset="1" stop-color="#0b1437"/></radialGradient>
+<linearGradient id="ring" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2563eb"/><stop offset="1" stop-color="#22d3ee"/></linearGradient>
+</defs>
+<g transform="rotate(-28 32 32)" fill="none" stroke="url(#ring)" stroke-linecap="round">
+<path d="M4 32a28 10 0 0 1 56 0" stroke-width="2.5" opacity=".45"/>
+<circle cx="32" cy="32" r="14" fill="url(#core)" stroke="none"/>
+<path d="M4 32a28 10 0 0 0 56 0" stroke-width="3.5"/>
+<circle cx="52" cy="39" r="4" fill="#e0f7ff" stroke="none"/>
+</g>
+</svg>
 <h1>{{.Title}}</h1>
+</header>
 {{if .Announce}}<p class="notice">{{.Announce}}</p>{{end}}
 <dl>
 <dt>Status</dt><dd>{{.Status}}</dd>

@@ -128,6 +128,79 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthResponse"
+  /system/metrics:
+    get:
+      summary: Get telemetry of the panel process and its machine
+      operationId: getSystemMetrics
+      responses:
+        "200":
+          description: Current values
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemMetrics"
+  /system/update:
+    get:
+      summary: Get the result of the latest search for a new release
+      description: Answers from a cache. The panel searches every 6 hours by itself.
+      operationId: getSystemUpdate
+      responses:
+        "200":
+          description: Update status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemUpdate"
+  /system/update/check:
+    post:
+      summary: Search for a new release now (owner and operator)
+      operationId: checkSystemUpdate
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      responses:
+        "200":
+          description: Update status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemUpdate"
+        "502":
+          description: GitHub could not be reached or sent no usable answer; the message says why
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /system/update/apply:
+    post:
+      summary: Install the latest release (owner)
+      description: |
+        Downloads the binary and the web UI, compares both with `SHA256SUMS` and replaces the
+        installed files, whose previous version is kept with the suffix `.prev`. This can take
+        minutes and continues if the client disconnects. The new version runs after a restart.
+      operationId: applySystemUpdate
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      responses:
+        "200":
+          description: The update is installed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemUpdateResult"
+        "409":
+          description: |
+            There is no newer release, an update is running or waits for a restart, or the panel
+            may not replace its own files
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: A download or its verification failed; nothing was changed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /protocols:
     get:
       summary: List registered protocol drivers and their JSON Schemas
@@ -1663,6 +1736,73 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
   schemas:
+    SystemMetrics:
+      type: object
+      required: [version, go_version, uptime_seconds, goroutines, mem_alloc_mb, host_mem_used_pct, host_cpu_pct, host_load1]
+      properties:
+        version:
+          type: string
+        go_version:
+          type: string
+        uptime_seconds:
+          type: integer
+          format: int64
+        goroutines:
+          type: integer
+        mem_alloc_mb:
+          type: number
+          description: Heap of the panel process in MiB
+        host_mem_used_pct:
+          type: [number, "null"]
+          description: Null if the system does not provide it, like the other host values
+        host_cpu_pct:
+          type: [number, "null"]
+          description: Average since the previous measurement; null until there are two
+        host_load1:
+          type: [number, "null"]
+    SystemUpdate:
+      type: object
+      required: [current_version, latest_version, update_available, release_url, published_at, release_notes, checked_at, last_error, restart_required]
+      properties:
+        current_version:
+          type: string
+        latest_version:
+          type: string
+          description: Empty before the first successful check
+        update_available:
+          type: boolean
+        release_url:
+          type: string
+        published_at:
+          type: [string, "null"]
+          format: date-time
+        release_notes:
+          type: string
+          description: Markdown, cut after 16 KiB
+        checked_at:
+          type: [string, "null"]
+          format: date-time
+          description: Time of the latest check, successful or not
+        last_error:
+          type: string
+          description: Why the latest check failed, else empty
+        restart_required:
+          type: boolean
+          description: Whether an update is installed that does not run yet
+    SystemUpdateResult:
+      type: object
+      required: [status, previous_version, version, restarting]
+      properties:
+        status:
+          type: string
+          enum: [applied_restart_required]
+        previous_version:
+          type: string
+        version:
+          type: string
+        restarting:
+          type: boolean
+          description: Whether the panel restarts by itself; otherwise an admin has to do it
     Backup:
       type: object
       required: [id, created_at, size_bytes, sha256, verified, offsite]
@@ -3373,7 +3513,7 @@ components:
           type: boolean
     SubSettings:
       type: object
-      required: [profile_title, update_interval_hours, shuffle_enabled, data_version, tls_cert_path, tls_key_path]
+      required: [profile_title, update_interval_hours, shuffle_enabled, data_version, tls_cert_path, tls_key_path, public_url]
       properties:
         profile_title:
           type: string
@@ -3397,3 +3537,7 @@ components:
         tls_key_path:
           type: string
           readOnly: true
+        public_url:
+          type: string
+          readOnly: true
+          description: External base URL of the subscription server, or empty if the panel does not know it
