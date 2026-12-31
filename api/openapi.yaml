@@ -630,6 +630,226 @@ paths:
             text/event-stream:
               schema:
                 type: string
+  /cascades:
+    get:
+      summary: List cascades, sorted by name
+      operationId: listCascades
+      responses:
+        "200":
+          description: Cascade list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Cascade"
+    post:
+      summary: Create a cascade (owner and operator)
+      description: Generates the service links of the exits and configures all nodes involved.
+      operationId: createCascade
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCascadeRequest"
+      responses:
+        "201":
+          description: Created cascade
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Cascade"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          description: The name is taken or the entry node already has a cascade
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /cascades/{id}:
+    delete:
+      summary: Delete a cascade (owner and operator)
+      operationId: deleteCascade
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          $ref: "#/components/responses/Status"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /fixed-exits:
+    get:
+      summary: List fixed exits in creation order
+      operationId: listFixedExits
+      responses:
+        "200":
+          description: Fixed exit list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/FixedExit"
+    post:
+      summary: Pin a user or a squad to an exit node (owner and operator)
+      operationId: createFixedExit
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateFixedExitRequest"
+      responses:
+        "201":
+          description: Created fixed exit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FixedExit"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          description: The user or squad is already pinned
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /fixed-exits/{id}:
+    delete:
+      summary: Delete a fixed exit (owner and operator)
+      operationId: deleteFixedExit
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          $ref: "#/components/responses/Status"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /ai-domains:
+    get:
+      summary: Get the exit configuration for AI domains
+      operationId: getAIDomains
+      responses:
+        "200":
+          description: Configuration and active exit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AIDomainConfig"
+    put:
+      summary: Replace the exit configuration for AI domains (owner and operator)
+      operationId: updateAIDomains
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAIDomainsRequest"
+      responses:
+        "200":
+          description: Updated configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AIDomainConfig"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /speed-tiers:
+    get:
+      summary: List speed tiers, sorted by name
+      operationId: listSpeedTiers
+      responses:
+        "200":
+          description: Speed tier list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SpeedTier"
+    post:
+      summary: Create a speed tier (owner and operator)
+      operationId: createSpeedTier
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSpeedTierRequest"
+      responses:
+        "201":
+          description: Created speed tier
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpeedTier"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /speed-tiers/{id}:
+    delete:
+      summary: Delete a speed tier (owner and operator)
+      operationId: deleteSpeedTier
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          $ref: "#/components/responses/Status"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /nodes/{id}/warp:
+    get:
+      summary: Get the WARP setting of a node
+      description: Returns the defaults for a node that was never configured.
+      operationId: getWarp
+      parameters:
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          description: WARP setting without the private key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WarpConfig"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      summary: Replace the WARP setting of a node (owner and operator)
+      operationId: updateWarp
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateWarpRequest"
+      responses:
+        "200":
+          description: Updated setting without the private key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WarpConfig"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
 components:
   securitySchemes:
     sessionCookie:
@@ -966,7 +1186,7 @@ components:
           description: host:port of the mTLS node listeners, in failover order
     TopologySnapshot:
       type: object
-      required: [generated_at, masters, nodes, links]
+      required: [generated_at, masters, nodes, links, cascade_links, relay_links, ai_exits, warp_nodes]
       properties:
         generated_at:
           type: string
@@ -1007,6 +1227,276 @@ components:
                 description: ID of a node
               status:
                 $ref: "#/components/schemas/NodeStatus"
+        cascade_links:
+          type: array
+          description: One entry per exit of each cascade
+          items:
+            $ref: "#/components/schemas/TopologyRoute"
+        relay_links:
+          type: array
+          description: One entry per enabled allowlist relay host whose nodes are both known
+          items:
+            $ref: "#/components/schemas/TopologyRoute"
+        ai_exits:
+          type: array
+          description: Possible exits for AI domains in order of preference; empty while the feature is off
+          items:
+            type: object
+            required: [node_id, active]
+            properties:
+              node_id:
+                type: string
+                format: uuid
+              active:
+                type: boolean
+        warp_nodes:
+          type: array
+          description: Nodes with WARP enabled
+          items:
+            type: object
+            required: [node_id, mode]
+            properties:
+              node_id:
+                type: string
+                format: uuid
+              mode:
+                $ref: "#/components/schemas/WarpMode"
+    TopologyRoute:
+      type: object
+      required: [id, name, source, target, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: ID of the cascade or relay host
+        name:
+          type: string
+        source:
+          type: string
+          format: uuid
+          description: ID of the entry or relay node
+        target:
+          type: string
+          format: uuid
+          description: ID of the exit node
+        status:
+          $ref: "#/components/schemas/NodeStatus"
+    ServiceLink:
+      type: object
+      description: Public part of the internal VLESS+Reality inbound of an exit node
+      required: [exit_node_id, port, server_name, public_key, short_id]
+      properties:
+        exit_node_id:
+          type: string
+          format: uuid
+        port:
+          type: integer
+        server_name:
+          type: string
+        public_key:
+          type: string
+        short_id:
+          type: string
+    Cascade:
+      type: object
+      required: [id, name, entry_node_id, exit_node_ids, links]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        entry_node_id:
+          type: string
+          format: uuid
+        exit_node_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        links:
+          type: array
+          items:
+            $ref: "#/components/schemas/ServiceLink"
+    CreateCascadeRequest:
+      type: object
+      required: [name, entry_node_id, exit_node_ids]
+      properties:
+        name:
+          type: string
+          maxLength: 64
+        entry_node_id:
+          type: string
+          format: uuid
+        exit_node_ids:
+          type: array
+          minItems: 1
+          maxItems: 16
+          uniqueItems: true
+          description: Nodes with an address, without the entry node
+          items:
+            type: string
+            format: uuid
+    FixedExit:
+      type: object
+      description: Exactly one of `user_id` and `squad_id` is present.
+      required: [id, exit_node_id]
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        squad_id:
+          type: string
+          format: uuid
+        exit_node_id:
+          type: string
+          format: uuid
+    CreateFixedExitRequest:
+      type: object
+      description: Exactly one of `user_id` and `squad_id` is required.
+      required: [exit_node_id]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        squad_id:
+          type: string
+          format: uuid
+        exit_node_id:
+          type: string
+          format: uuid
+    UpdateAIDomainsRequest:
+      type: object
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+        domains:
+          type: array
+          maxItems: 500
+          description: Plain domain names; each includes its subdomains
+          items:
+            type: string
+        primary_node_id:
+          type: string
+          description: Exclusive with `primary_country`; one of them is required to enable the feature
+        primary_country:
+          type: string
+          description: ISO 3166-1 alpha-2; any node of the country can be the primary exit
+        fallback_node_ids:
+          type: array
+          maxItems: 16
+          description: In order of preference
+          items:
+            type: string
+            format: uuid
+    AIDomainConfig:
+      allOf:
+        - $ref: "#/components/schemas/UpdateAIDomainsRequest"
+        - type: object
+          required: [domains, primary_node_id, primary_country, fallback_node_ids, active_node_id]
+          properties:
+            active_node_id:
+              type: [string, "null"]
+              format: uuid
+              description: Exit in use; null while the feature is off
+    SpeedTier:
+      type: object
+      required: [id, name, min_mbps, max_mbps]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        min_mbps:
+          type: integer
+        max_mbps:
+          type: integer
+    CreateSpeedTierRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 64
+        min_mbps:
+          type: integer
+          minimum: 0
+          maximum: 100000
+          default: 0
+          description: Guaranteed rate; at most `max_mbps` unless that is 0
+        max_mbps:
+          type: integer
+          minimum: 0
+          maximum: 100000
+          default: 0
+          description: Ceiling; 0 means unlimited
+    WarpMode:
+      type: string
+      enum: [all, domains]
+    WarpSettings:
+      type: object
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+        mode:
+          $ref: "#/components/schemas/WarpMode"
+        domains:
+          type: array
+          maxItems: 500
+          description: Required in mode `domains`
+          items:
+            type: string
+        endpoint:
+          type: string
+          description: host:port of the WireGuard server; empty means the default
+        peer_public_key:
+          type: string
+          description: Empty means the default
+        addresses:
+          type: array
+          maxItems: 2
+          description: Tunnel addresses in CIDR notation
+          items:
+            type: string
+        reserved:
+          type: array
+          description: Client ID, empty or three bytes
+          maxItems: 3
+          items:
+            type: integer
+            minimum: 0
+            maximum: 255
+        mtu:
+          type: integer
+          minimum: 1280
+          maximum: 1500
+          default: 1280
+    UpdateWarpRequest:
+      allOf:
+        - $ref: "#/components/schemas/WarpSettings"
+        - type: object
+          properties:
+            private_key:
+              type: string
+              writeOnly: true
+              description: Required once to enable WARP; if omitted, the stored key is kept
+    WarpConfig:
+      allOf:
+        - $ref: "#/components/schemas/WarpSettings"
+        - type: object
+          required: [node_id, mode, domains, endpoint, peer_public_key, addresses, reserved, mtu, has_private_key]
+          properties:
+            node_id:
+              type: string
+              format: uuid
+            has_private_key:
+              type: boolean
     RoutingPreset:
       type: object
       required: [id, name, block_quic_udp443, direct_local_default, regional_profile, bittorrent_direct]

@@ -51,10 +51,14 @@ type Options struct {
 	Health HostHealthSource
 	// Nodes may be nil; the node and topology routes then do not exist.
 	Nodes *nodecontrol.Hub
+	// Routing applies server-side routing to the nodes. The caller runs its loop. If it
+	// is nil, one without a loop is created, which reacts to API changes but not to
+	// changes of the node health.
+	Routing *RoutingService
 	// Profiles are the regional domain lists that routing presets may refer to.
 	Profiles routingpreset.Profiles
 	Logger   *slog.Logger // defaults to slog.Default()
-	Version string
+	Version  string
 	// PublicURL is the panel URL for install commands. If empty, the Host header of
 	// the admin's request is used.
 	PublicURL string
@@ -84,6 +88,9 @@ type server struct {
 func NewHandler(opts Options) http.Handler {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
+	}
+	if opts.Nodes != nil && opts.Routing == nil {
+		opts.Routing = NewRoutingService(opts.Store, opts.Nodes, nil, opts.Logger)
 	}
 	s := &server{
 		Options:  opts,
@@ -122,10 +129,23 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("POST /api/v1/squads", require(auth.PermWrite, s.createSquad))
 	mux.Handle("GET /api/v1/hosts", require(auth.PermRead, s.listHosts))
 	mux.Handle("GET /api/v1/hosts/health", require(auth.PermRead, s.listHostHealth))
-	mux.Handle("POST /api/v1/hosts",require(auth.PermWrite, s.createHost))
+	mux.Handle("POST /api/v1/hosts", require(auth.PermWrite, s.createHost))
 	mux.Handle("DELETE /api/v1/hosts/{id}", require(auth.PermWrite, s.deleteHost))
 	mux.Handle("POST /api/v1/hosts/{id}/swap-relay-ip", require(auth.PermWrite, s.swapRelayIP))
+	mux.Handle("GET /api/v1/speed-tiers", require(auth.PermRead, s.listSpeedTiers))
+	mux.Handle("POST /api/v1/speed-tiers", require(auth.PermWrite, s.createSpeedTier))
+	mux.Handle("DELETE /api/v1/speed-tiers/{id}", require(auth.PermWrite, s.deleteSpeedTier))
 	if opts.Nodes != nil {
+		mux.Handle("GET /api/v1/cascades", require(auth.PermRead, s.listCascades))
+		mux.Handle("POST /api/v1/cascades", require(auth.PermWrite, s.createCascade))
+		mux.Handle("DELETE /api/v1/cascades/{id}", require(auth.PermWrite, s.deleteCascade))
+		mux.Handle("GET /api/v1/fixed-exits", require(auth.PermRead, s.listFixedExits))
+		mux.Handle("POST /api/v1/fixed-exits", require(auth.PermWrite, s.createFixedExit))
+		mux.Handle("DELETE /api/v1/fixed-exits/{id}", require(auth.PermWrite, s.deleteFixedExit))
+		mux.Handle("GET /api/v1/ai-domains", require(auth.PermRead, s.getAIDomains))
+		mux.Handle("PUT /api/v1/ai-domains", require(auth.PermWrite, s.updateAIDomains))
+		mux.Handle("GET /api/v1/nodes/{id}/warp", require(auth.PermRead, s.getWarp))
+		mux.Handle("PUT /api/v1/nodes/{id}/warp", require(auth.PermWrite, s.updateWarp))
 		mux.Handle("GET /api/v1/nodes", require(auth.PermRead, s.listNodes))
 		mux.Handle("POST /api/v1/nodes", require(auth.PermWrite, s.createNode))
 		mux.Handle("POST /api/v1/nodes/join-tokens", require(auth.PermWrite, s.createJoinToken))

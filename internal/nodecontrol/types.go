@@ -182,10 +182,50 @@ type TopologyLink struct {
 	Status NodeStatus `json:"status"`
 }
 
-// TopologySnapshot is the state of the whole cluster at one moment.
+// TopologyRoute is a path of user traffic between two nodes: a cascade from its entry
+// to one of its exits, or an allowlist relay to the exit node behind it.
+type TopologyRoute struct {
+	ID     string `json:"id"`     // of the cascade or the relay host
+	Name   string `json:"name"`   // of the cascade or the relay host
+	Source string `json:"source"` // Node.ID
+	Target string `json:"target"` // Node.ID
+	// Status is the worse status of the two ends.
+	Status NodeStatus `json:"status"`
+}
+
+// TopologyAIExit marks a node that is a possible exit for AI domains.
+type TopologyAIExit struct {
+	NodeID string `json:"node_id"`
+	Active bool   `json:"active"` // whether AI traffic uses it now
+}
+
+// TopologyWarp marks a node with WARP enabled.
+type TopologyWarp struct {
+	NodeID string `json:"node_id"`
+	Mode   string `json:"mode"` // "all" or "domains"
+}
+
+// TopologySnapshot is the state of the whole cluster at one moment. The hub fills in
+// the control plane; internal/api adds the routing, which the hub does not know. The
+// lists are never null in JSON.
 type TopologySnapshot struct {
-	GeneratedAt time.Time        `json:"generated_at"`
-	Masters     []TopologyMaster `json:"masters"`
-	Nodes       []Node           `json:"nodes"`
-	Links       []TopologyLink   `json:"links"`
+	GeneratedAt  time.Time        `json:"generated_at"`
+	Masters      []TopologyMaster `json:"masters"`
+	Nodes        []Node           `json:"nodes"`
+	Links        []TopologyLink   `json:"links"`
+	CascadeLinks []TopologyRoute  `json:"cascade_links"`
+	RelayLinks   []TopologyRoute  `json:"relay_links"`
+	AIExits      []TopologyAIExit `json:"ai_exits"`
+	WarpNodes    []TopologyWarp   `json:"warp_nodes"`
+}
+
+// WorseStatus returns the worse of two states, for links that need both ends.
+func WorseStatus(a, b NodeStatus) NodeStatus {
+	switch {
+	case a == StatusOffline || b == StatusOffline:
+		return StatusOffline
+	case a == StatusDegraded || b == StatusDegraded:
+		return StatusDegraded
+	}
+	return StatusOnline
 }

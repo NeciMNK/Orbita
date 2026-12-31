@@ -1,0 +1,151 @@
+package api
+
+// This file connects the store, internal/routing and the node hub.
+
+import (
+	"context"
+	"log/slog"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/NeciMNK/orbita/internal/nodecontrol"
+	"github.com/NeciMNK/orbita/internal/ports"
+	"github.com/NeciMNK/orbita/internal/routing"
+)
+
+// RoutingService keeps the server-side routing of all nodes up to date.
+//
+// Data flow: Reconcile reads the resources from the store and the node health from the
+// hub, lets routing.AIFailover choose the AI exit, compiles the config of every node
+// and hands it to the hub. It always computes everything, so a missed event cannot
+// leave a node with outdated routing for longer than one interval.
+type RoutingService struct {
+	store    *MemoryStore
+	hub      *nodecontrol.Hub
+	failover *routing.AIFailover
+	logger   *slog.Logger
+
+	// mu is held for a whole Reconcile, so that an older state cannot overwrite a newer
+	// one. Lock order: mu, then the locks inside the store, the failover and the hub,
+	// which are never held together by this type.
+	mu sync.Mutex
+}
+
+// NewRoutingService returns a service for the given store and hub. The notifier may be
+// nil; events are then only logged.
+func NewRoutingService(store *MemoryStore, hub *nodecontrol.Hub, notifier ports.Notifier, logger *slog.Logger) *RoutingService {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &RoutingService{store: store, hub: hub, failover: routing.NewAIFailover(notifier, logger), logger: logger}
+}
+
+// Run reconciles at the pace of the heartbeats, from which node health is derived, until
+// ctx ends.
+func (r *RoutingService) Run(ctx context.Context) {
+	ticker := time.NewTicker(nodecontrol.SyncInterval)
+	defer ticker.Stop()
+	for {
+		r.Reconcile()
+		r.failover.Deliver(ctx) // not under r.mu, because a notifier may be slow
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// Reconcile computes and assigns the routing of all nodes. Errors are logged and do not
+// stop the other nodes; the next call tries again.
+func (r *RoutingService) Reconcile() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	nodes := r.nodes()
+	state, err := r.store.routingState(nodes)
+	if err != nil {
+		r.logger.Error("collect routing state", "error", err)
+		return
+	}
+	state.ActiveAIExit = r.failover.Evaluate(state.AI, nodes)
+	for _, n := range nodes {
+		config, err := routing.Compile(state, n.ID)
+		if err == nil {
+			err = r.hub.SetOverlay(n.ID, newOverlay(config))
+		}
+		if err != nil {
+			r.logger.Error("assign routing to node", "node_id", n.ID, "error", err)
+		}
+	}
+}
+
+// nodes returns the nodes in the form that internal/routing uses.
+func (r *RoutingService) nodes() []routing.Node {
+	nodes := r.hub.Nodes()
+	out := make([]routing.Node, 0, len(nodes))
+	for _, n := range nodes {
+		out = append(out, routing.Node{
+			ID: n.ID, Name: n.Name, Address: n.Address, CountryCode: n.CountryCode, Load: n.LoadScore,
+			// A degraded node has no working Xray and thus cannot be an exit.
+			Healthy: n.Status == nodecontrol.StatusOnline,
+		})
+	}
+	return out
+}
+
+// newOverlay converts between the packages, which do not know each other. An empty
+// config yields the zero Overlay.
+func newOverlay(c routing.NodeConfig) nodecontrol.Overlay {
+	overlay := nodecontrol.Overlay{
+		Outbounds: c.Outbounds, Rules: c.Rules, Balancers: c.Balancers, Observatory: c.Observatory,
+	}
+	for _, in := range c.Inbounds {
+		overlay.Inbounds = append(overlay.Inbounds, nodecontrol.NodeInbound{Inbound: in.Inbound, Users: in.Users})
+	}
+	return overlay
+}
+
+// Topology returns the snapshot of the hub with the routing added.
+func (r *RoutingService) Topology() nodecontrol.TopologySnapshot {
+	snapshot := r.hub.Topology()
+	status := make(map[string]nodecontrol.NodeStatus, len(snapshot.Nodes))
+	for _, n := range snapshot.Nodes {
+		status[n.ID] = n.Status
+		if warp, ok := r.store.Warp(n.ID); ok && warp.Enabled {
+			snapshot.WarpNodes = append(snapshot.WarpNodes, nodecontrol.TopologyWarp{NodeID: n.ID, Mode: string(warp.Mode)})
+		}
+	}
+	route := func(id, name, source, target string) (nodecontrol.TopologyRoute, bool) {
+		from, okFrom := status[source]
+		to, okTo := status[target]
+		return nodecontrol.TopologyRoute{
+			ID: id, Name: name, Source: source, Target: target, Status: nodecontrol.WorseStatus(from, to),
+		}, okFrom && okTo && source != target // a link needs two known ends
+	}
+	for _, c := range r.store.Cascades() {
+		for _, exit := range c.ExitNodeIDs {
+			if link, ok := route(c.ID, c.Name, c.EntryNodeID, exit); ok {
+				snapshot.CascadeLinks = append(snapshot.CascadeLinks, link)
+			}
+		}
+	}
+	for _, h := range r.store.Hosts() {
+		if !h.IsWhitelistRelay || !h.Enabled {
+			continue
+		}
+		if link, ok := route(h.ID, h.Name, h.RelayNodeID, h.Inbound.NodeID); ok {
+			snapshot.RelayLinks = append(snapshot.RelayLinks, link)
+		}
+	}
+	active := r.failover.Active()
+	for _, id := range r.store.AIDomains().Candidates(r.nodes()) {
+		snapshot.AIExits = append(snapshot.AIExits, nodecontrol.TopologyAIExit{NodeID: id, Active: id == active})
+	}
+	return snapshot
+}
+
+// hasNode reports whether the hub knows the node.
+func (r *RoutingService) hasNode(id string) bool {
+	return slices.ContainsFunc(r.hub.Nodes(), func(n nodecontrol.Node) bool { return n.ID == id })
+}

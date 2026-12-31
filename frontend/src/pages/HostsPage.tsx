@@ -51,6 +51,7 @@ import { isFQDN, isIPAddress, isIPv4, nameRules, textRule } from '../validation'
 const MAX_PORT = 65_535;
 const MAX_WEIGHT = 10_000;
 const DEFAULT_WEIGHT = 100;
+const MAX_STANDBY_DOMAINS = 10;
 
 const dnsRefRule = {
   pattern: /^[A-Za-z0-9._-]{0,128}$/,
@@ -70,6 +71,7 @@ interface HostForm {
   dns_provider?: string;
   dns_zone_id?: string;
   dns_record_id?: string;
+  standby_domains?: string[];
   protocol: string;
   inbound_node_id?: string;
   /** Driver settings, shaped by the schema of the selected protocol. */
@@ -115,6 +117,7 @@ function AddHostModal({ hosts, nodes, drivers, onClose, onCreated }: AddHostModa
         dns_provider: values.dns_provider ?? '',
         dns_zone_id: values.dns_zone_id ?? '',
         dns_record_id: values.dns_record_id ?? '',
+        standby_domains: values.standby_domains ?? [],
         inbound: {
           ...(isRecord(settings) ? settings : {}),
           protocol: values.protocol,
@@ -262,13 +265,36 @@ function AddHostModal({ hosts, nodes, drivers, onClose, onCreated }: AddHostModa
                 </Form.Item>
               </Col>
             </Row>
-            {/* Disabled because POST /hosts ignores standby_domains without an error:
-                an active field would lose the admin's input unnoticed. */}
             <Form.Item
+              name="standby_domains"
               label="Standby domains"
-              extra="Not available yet: the API does not store standby domains"
+              extra="Replacements in case the domain itself gets blocked. Separate several with commas or spaces."
+              // The rule compares with the main domain, so check again when that changes.
+              dependencies={['domain']}
+              rules={[
+                {
+                  validator: async (_rule: unknown, domains: string[] | undefined) => {
+                    if (!domains) return;
+                    if (domains.length > MAX_STANDBY_DOMAINS) {
+                      throw new Error(`Use at most ${MAX_STANDBY_DOMAINS} domains`);
+                    }
+                    const invalid = domains.find((domain) => !isFQDN(domain));
+                    if (invalid !== undefined) throw new Error(`"${invalid}" is not a full domain name`);
+                    const main = form.getFieldValue('domain') as string | undefined;
+                    const all = [main ?? '', ...domains].map((domain) => domain.toLowerCase());
+                    if (new Set(all).size !== all.length) {
+                      throw new Error('The domains must differ from the main domain and from each other');
+                    }
+                  },
+                },
+              ]}
             >
-              <Select mode="tags" disabled />
+              <Select
+                mode="tags"
+                open={false}
+                tokenSeparators={[',', ' ', '\n']}
+                placeholder="standby.example.com"
+              />
             </Form.Item>
           </>
         )}
@@ -420,6 +446,7 @@ export function HostsPage() {
           <Flex vertical>
             <span>Relay: {host.relay_node_id ? nodeName(host.relay_node_id) : '—'}</span>
             <span>Decoy: {host.decoy_host_id ? hostName(host.decoy_host_id) : 'automatic'}</span>
+            {host.standby_domains.length > 0 && <span>Standby: {host.standby_domains.join(', ')}</span>}
           </Flex>
         ) : (
           '—'

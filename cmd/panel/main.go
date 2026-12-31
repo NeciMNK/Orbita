@@ -125,6 +125,11 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 
+	// There is no notification channel yet, so routing events such as ai_outage are only
+	// logged. The loop holds no resources and ends with ctx.
+	routes := api.NewRoutingService(store, hub, nil, logger)
+	go routes.Run(ctx)
+
 	// Assigned only on success, so that the interface stays nil without a token. The API
 	// then answers relay IP swaps with 503.
 	var dns ports.DNSProvider
@@ -156,6 +161,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			TrustedProxies:  cfg.TrustedProxies,
 			InsecureCookies: cfg.InsecureCookies,
 			Nodes:           hub,
+			Routing:         routes,
 			Profiles:        profiles,
 			PublicURL:      cfg.PublicURL,
 			Shutdown:        ctx.Done(),

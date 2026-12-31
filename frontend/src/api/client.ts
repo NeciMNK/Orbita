@@ -123,6 +123,8 @@ export interface Host {
   dns_provider: string;
   dns_zone_id: string;
   dns_record_id: string;
+  /** Replacements in case the domain itself gets blocked; relays only. */
+  standby_domains: string[];
   enabled: boolean;
   /** Inbound that terminates the connection. For a relay it is on the exit node. */
   inbound: InboundInfo;
@@ -145,6 +147,7 @@ export interface CreateHostRequest {
   dns_provider?: string;
   dns_zone_id?: string;
   dns_record_id?: string;
+  standby_domains?: string[];
   enabled?: boolean;
   inbound: InboundDocument;
 }
@@ -252,7 +255,111 @@ export interface TopologySnapshot {
   masters: TopologyMaster[];
   nodes: ClusterNode[];
   links: TopologyLink[];
+  /** Entry to exit, one per exit of each cascade. */
+  cascade_links: TopologyRoute[];
+  /** Relay node to the exit node behind it. */
+  relay_links: TopologyRoute[];
+  /** Empty while AI routing is off. */
+  ai_exits: TopologyAIExit[];
+  /** Only nodes with WARP enabled. */
+  warp_nodes: TopologyWarp[];
 }
+
+/** A path of user traffic between two nodes. */
+export interface TopologyRoute {
+  /** ID of the cascade or the relay host. */
+  id: string;
+  name: string;
+  source: string;
+  target: string;
+  status: NodeStatus;
+}
+
+export interface TopologyAIExit {
+  node_id: string;
+  active: boolean;
+}
+
+export interface TopologyWarp {
+  node_id: string;
+  mode: WarpMode;
+}
+
+/** Public part of the internal VLESS+Reality inbound of an exit node. */
+export interface ServiceLink {
+  exit_node_id: string;
+  port: number;
+  server_name: string;
+  public_key: string;
+  short_id: string;
+}
+
+export interface Cascade {
+  id: string;
+  name: string;
+  entry_node_id: string;
+  exit_node_ids: string[];
+  links: ServiceLink[];
+}
+
+export type CreateCascadeRequest = Omit<Cascade, 'id' | 'links'>;
+
+/** Exactly one of user_id and squad_id is set. */
+export interface FixedExit {
+  id: string;
+  user_id?: string;
+  squad_id?: string;
+  exit_node_id: string;
+}
+
+export type CreateFixedExitRequest = Omit<FixedExit, 'id'>;
+
+export interface AIDomainConfig {
+  enabled: boolean;
+  domains: string[];
+  /** Exclusive with primary_country; the unused one is empty. */
+  primary_node_id: string;
+  primary_country: string;
+  /** In order of preference. */
+  fallback_node_ids: string[];
+  /** Exit in use, chosen by the server; null while the feature is off. */
+  active_node_id: string | null;
+}
+
+export type AIDomainInput = Omit<AIDomainConfig, 'active_node_id'>;
+
+export interface SpeedTier {
+  id: string;
+  name: string;
+  /** Guaranteed rate; 0 means none. */
+  min_mbps: number;
+  /** Ceiling; 0 means unlimited. */
+  max_mbps: number;
+}
+
+export type CreateSpeedTierRequest = Omit<SpeedTier, 'id'>;
+
+export type WarpMode = 'all' | 'domains';
+
+export interface WarpConfig {
+  node_id: string;
+  enabled: boolean;
+  mode: WarpMode;
+  domains: string[];
+  endpoint: string;
+  peer_public_key: string;
+  addresses: string[];
+  /** Client ID of the account: empty or three bytes. */
+  reserved: number[];
+  mtu: number;
+  /** The key itself is never returned. */
+  has_private_key: boolean;
+}
+
+export type WarpInput = Omit<WarpConfig, 'node_id' | 'has_private_key'> & {
+  /** Leave out to keep the stored key. */
+  private_key?: string;
+};
 
 export class ApiError extends Error {
   readonly status: number;
@@ -444,6 +551,60 @@ export function getTopology(signal?: AbortSignal): Promise<TopologySnapshot> {
  */
 export function openTopologyStream(): EventSource {
   return new EventSource(`${BASE_URL}/topology/stream`);
+}
+
+export function listCascades(signal?: AbortSignal): Promise<Cascade[]> {
+  return get<Cascade[]>('/cascades', signal);
+}
+
+export function createCascade(body: CreateCascadeRequest): Promise<Cascade> {
+  return post<Cascade>('/cascades', body);
+}
+
+export function deleteCascade(id: string): Promise<StatusResponse> {
+  return remove(`/cascades/${encodeURIComponent(id)}`);
+}
+
+export function listFixedExits(signal?: AbortSignal): Promise<FixedExit[]> {
+  return get<FixedExit[]>('/fixed-exits', signal);
+}
+
+export function createFixedExit(body: CreateFixedExitRequest): Promise<FixedExit> {
+  return post<FixedExit>('/fixed-exits', body);
+}
+
+export function deleteFixedExit(id: string): Promise<StatusResponse> {
+  return remove(`/fixed-exits/${encodeURIComponent(id)}`);
+}
+
+export function getAIDomains(signal?: AbortSignal): Promise<AIDomainConfig> {
+  return get<AIDomainConfig>('/ai-domains', signal);
+}
+
+export function updateAIDomains(body: AIDomainInput): Promise<AIDomainConfig> {
+  return put<AIDomainConfig>('/ai-domains', body);
+}
+
+export function listSpeedTiers(signal?: AbortSignal): Promise<SpeedTier[]> {
+  return get<SpeedTier[]>('/speed-tiers', signal);
+}
+
+export function createSpeedTier(body: CreateSpeedTierRequest): Promise<SpeedTier> {
+  return post<SpeedTier>('/speed-tiers', body);
+}
+
+export function deleteSpeedTier(id: string): Promise<StatusResponse> {
+  return remove(`/speed-tiers/${encodeURIComponent(id)}`);
+}
+
+/** Returns the defaults for a node that was never configured. */
+export function getWarp(nodeId: string, signal?: AbortSignal): Promise<WarpConfig> {
+  return get<WarpConfig>(`/nodes/${encodeURIComponent(nodeId)}/warp`, signal);
+}
+
+/** Replaces the whole setting except for an omitted private key. */
+export function updateWarp(nodeId: string, body: WarpInput): Promise<WarpConfig> {
+  return put<WarpConfig>(`/nodes/${encodeURIComponent(nodeId)}/warp`, body);
 }
 
 export function listRoutingPresets(signal?: AbortSignal): Promise<RoutingPreset[]> {

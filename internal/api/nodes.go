@@ -40,6 +40,8 @@ func (s *server) createNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Store.recordNode("node.create", node.ID, s.actor(r), map[string]any{"name": node.Name})
+	// The first config of the node should already contain its routing.
+	s.Routing.Reconcile()
 	s.writeJSON(w, http.StatusCreated, node)
 }
 
@@ -116,6 +118,9 @@ func (s *server) joinNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Store.recordNode("node.join", resp.NodeID, Actor{IP: s.clientIP(r)}, map[string]any{"name": resp.NodeName})
+	// A token can create the node. Assign its routing before the agent fetches a config,
+	// which saves a restart of Xray right after the start.
+	s.Routing.Reconcile()
 	s.writeJSON(w, http.StatusOK, resp)
 }
 
@@ -129,7 +134,7 @@ func (s *server) getInstallScript(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *server) getTopology(w http.ResponseWriter, _ *http.Request) {
-	s.writeJSON(w, http.StatusOK, s.Nodes.Topology())
+	s.writeJSON(w, http.StatusOK, s.Routing.Topology())
 }
 
 // streamTopology sends a snapshot every topologyInterval as server-sent events.
@@ -150,7 +155,7 @@ func (s *server) streamTopology(w http.ResponseWriter, r *http.Request) {
 	ticker := time.NewTicker(topologyInterval)
 	defer ticker.Stop()
 	for {
-		data, err := json.Marshal(s.Nodes.Topology())
+		data, err := json.Marshal(s.Routing.Topology())
 		if err != nil {
 			s.Logger.Error("encode topology", "error", err)
 			return

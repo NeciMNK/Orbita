@@ -10,6 +10,7 @@ import {
   GlobalOutlined,
   LinkOutlined,
   LogoutOutlined,
+  NodeIndexOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
 import {
@@ -36,6 +37,7 @@ import { HostsPage } from './pages/HostsPage';
 import { LoginPage } from './pages/LoginPage';
 import { NodesPage } from './pages/NodesPage';
 import { ProtocolsPage } from './pages/ProtocolsPage';
+import { RoutingPage } from './pages/RoutingPage';
 import { SubscriptionsPage } from './pages/SubscriptionsPage';
 import { TopologyPage } from './pages/TopologyPage';
 import { UsersPage } from './pages/UsersPage';
@@ -54,6 +56,7 @@ const PAGES: Page[] = [
   { key: 'users', label: 'Users', icon: <TeamOutlined />, component: UsersPage },
   { key: 'nodes', label: 'Nodes', icon: <CloudServerOutlined />, component: NodesPage },
   { key: 'hosts', label: 'Hosts', icon: <GlobalOutlined />, component: HostsPage },
+  { key: 'routing', label: 'Routing', icon: <NodeIndexOutlined />, component: RoutingPage },
   { key: 'topology', label: 'Topology', icon: <ApartmentOutlined />, component: TopologyPage },
   { key: 'protocols', label: 'Protocols', icon: <ApiOutlined />, component: ProtocolsPage },
   {

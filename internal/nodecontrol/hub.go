@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -93,6 +94,10 @@ type nodeState struct {
 
 	version int64           // desired config version
 	config  json.RawMessage // desired config; nil if this master has none
+	// inbounds and overlay are the two sources of config. They are kept because each is
+	// set on its own, while the config is always rendered from both.
+	inbounds []NodeInbound
+	overlay  Overlay
 
 	lastSeen  time.Time // zero means never
 	heartbeat HeartbeatReport
@@ -310,7 +315,7 @@ func (h *Hub) Enroll(req JoinRequest) (JoinResponse, error) {
 	if n.config == nil {
 		// Start with a config without inbounds, so that the whole path down to a
 		// running Xray is proven before the first inbound is assigned.
-		config, err := renderXrayConfig(h.opts.Drivers, nil)
+		config, err := renderXrayConfig(h.opts.Drivers, n.inbounds, n.overlay)
 		if err != nil {
 			return JoinResponse{}, err
 		}
@@ -331,17 +336,48 @@ func (h *Hub) Enroll(req JoinRequest) (JoinResponse, error) {
 // SetInbounds computes the desired Xray config of a node. The version changes
 // only if the rendered config does.
 func (h *Hub) SetInbounds(nodeID string, inbounds []NodeInbound) error {
-	config, err := renderXrayConfig(h.opts.Drivers, inbounds)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalid, err)
-	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	n := h.nodes[nodeID]
 	if n == nil {
 		return ErrNotFound
 	}
+	// Rendered under the lock, because the overlay could change in between.
+	config, err := renderXrayConfig(h.opts.Drivers, inbounds, n.overlay)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	n.inbounds = slices.Clone(inbounds)
 	n.setConfig(config)
+	return nil
+}
+
+// SetOverlay replaces the server-side routing of a node. It is cheap if nothing
+// changed, so it may be called periodically.
+//
+// A node without a config here gets the overlay together with its first one: when it
+// enrolls, or for an adopted node with the next SetInbounds. Rendering a config for an
+// adopted node now would replace the inbounds it runs, which this master does not know.
+func (h *Hub) SetOverlay(nodeID string, overlay Overlay) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := h.nodes[nodeID]
+	if n == nil {
+		return ErrNotFound
+	}
+	if reflect.DeepEqual(n.overlay, overlay) {
+		return nil
+	}
+	// Render even if the result is not used yet, so that an invalid overlay is never
+	// stored and cannot make a later Enroll fail.
+	config, err := renderXrayConfig(h.opts.Drivers, n.inbounds, overlay)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	n.overlay = overlay
+	if n.config != nil {
+		n.setConfig(config)
+	}
 	return nil
 }
 
@@ -536,6 +572,9 @@ func (h *Hub) Topology() TopologySnapshot {
 		}},
 		Nodes: nodes,
 		Links: links,
+		// Empty instead of nil, so that they are never null in JSON.
+		CascadeLinks: []TopologyRoute{}, RelayLinks: []TopologyRoute{},
+		AIExits: []TopologyAIExit{}, WarpNodes: []TopologyWarp{},
 	}
 }
 

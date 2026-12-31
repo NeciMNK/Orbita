@@ -349,7 +349,7 @@ func TestDesiredState(t *testing.T) {
 
 func TestConfigProtectsLocalNetworks(t *testing.T) {
 	h := newTestHub(t, nil)
-	config, err := renderXrayConfig(h.opts.Drivers, nil)
+	config, err := renderXrayConfig(h.opts.Drivers, nil, Overlay{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,6 +372,70 @@ func TestConfigProtectsLocalNetworks(t *testing.T) {
 	if len(doc.Routing.Rules) != 1 || doc.Routing.Rules[0].OutboundTag != "block" ||
 		!slices.Contains(doc.Routing.Rules[0].IP, "127.0.0.0/8") || !slices.Contains(doc.Routing.Rules[0].IP, "169.254.0.0/16") {
 		t.Errorf("local networks are reachable: %+v", doc.Routing.Rules)
+	}
+}
+
+func TestOverlay(t *testing.T) {
+	h := newTestHub(t, nil)
+	id, cert := h.join(h.token("", "nl-1"))
+	overlay := Overlay{
+		Inbounds:    []NodeInbound{trojanInbound("service", 9443, "svc")},
+		Outbounds:   []json.RawMessage{json.RawMessage(`{"tag":"out"}`)},
+		Rules:       []json.RawMessage{json.RawMessage(`{"outboundTag":"out"}`)},
+		Balancers:   []json.RawMessage{json.RawMessage(`{"tag":"b"}`)},
+		Observatory: json.RawMessage(`{}`),
+	}
+	if err := h.SetInbounds(id.NodeID, []NodeInbound{trojanInbound("a", 443, "u1")}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // the repetition must not raise the version
+		if err := h.SetOverlay(id.NodeID, overlay); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := h.sync(cert, HeartbeatReport{AppliedConfigVersion: 1})
+	var doc struct {
+		Inbounds    []struct{ Tag string }
+		Outbounds   []struct{ Tag string }
+		Observatory json.RawMessage
+		Routing     struct {
+			DomainStrategy string
+			Balancers      []any
+			Rules          []struct{ OutboundTag string }
+		}
+	}
+	if err := json.Unmarshal(state.XrayConfig, &doc); err != nil {
+		t.Fatal(err)
+	}
+	// The block rule must come first and see resolved addresses.
+	if state.ConfigVersion != 3 || len(doc.Inbounds) != 2 || len(doc.Outbounds) != 3 || doc.Outbounds[0].Tag != "direct" ||
+		doc.Observatory == nil || len(doc.Routing.Balancers) != 1 || doc.Routing.DomainStrategy != "IPOnDemand" ||
+		len(doc.Routing.Rules) != 2 || doc.Routing.Rules[0].OutboundTag != "block" {
+		t.Errorf("unexpected version %d: %s", state.ConfigVersion, state.XrayConfig)
+	}
+
+	bad := Overlay{Inbounds: []NodeInbound{trojanInbound("a", 9443, "svc")}}
+	if err := h.SetOverlay(id.NodeID, bad); !errors.Is(err, ErrInvalid) {
+		t.Errorf("duplicate tag: got %v", err)
+	}
+	if err := h.SetOverlay("nope", Overlay{}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown node: got %v", err)
+	}
+
+	// An adopted node keeps running what this master does not know.
+	second := newTestHub(t, h.ca)
+	second.sync(cert, HeartbeatReport{AppliedConfigVersion: 3})
+	if err := second.SetOverlay(id.NodeID, overlay); err != nil {
+		t.Fatal(err)
+	}
+	if state := second.sync(cert, HeartbeatReport{AppliedConfigVersion: 3}); state.ConfigVersion != 3 || state.XrayConfig != nil {
+		t.Errorf("the overlay replaced an unknown config: %+v", state)
+	}
+	if err := second.SetInbounds(id.NodeID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if state := second.sync(cert, HeartbeatReport{AppliedConfigVersion: 3}); !bytes.Contains(state.XrayConfig, []byte(`"service"`)) {
+		t.Errorf("the overlay is lost: %+v", state)
 	}
 }
 

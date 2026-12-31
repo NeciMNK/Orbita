@@ -18,6 +18,8 @@ import (
 
 	"github.com/NeciMNK/orbita/internal/ports"
 	"github.com/NeciMNK/orbita/internal/protocol"
+	"github.com/NeciMNK/orbita/internal/routing"
+	"github.com/NeciMNK/orbita/internal/shaper"
 )
 
 var (
@@ -148,7 +150,7 @@ type MemoryStore struct {
 
 	mu       sync.RWMutex // guards all fields below
 	admins   []*admin
-	users    []*User // in creation order; ExpireAt pointees are never mutated
+	users    []*User                     // in creation order; ExpireAt pointees are never mutated
 	byToken  map[[sha256.Size]byte]*User // the same users by hashed SubToken
 	squads   []*Squad                    // in creation order
 	hosts    []Host                      // in creation order
@@ -156,6 +158,13 @@ type MemoryStore struct {
 	settings SubSettings
 	audit    []AuditEntry // oldest first
 	auditID  int64        // ID of the newest entry
+
+	cascades     []routing.Cascade              // Links is unset; see serviceLinks
+	fixedExits   []routing.FixedExit            // in creation order
+	serviceLinks map[string]routing.ServiceLink // by exit node ID; contains private keys
+	aiDomains    routing.AIDomainConfig
+	warp         map[string]routing.WarpConfig // by node ID; contains private keys
+	speedTiers   []shaper.SpeedTier
 }
 
 var _ ports.CacheInvalidator = (*MemoryStore)(nil)
@@ -172,6 +181,10 @@ func NewMemoryStore() *MemoryStore {
 			ShuffleEnabled:      true,
 			DataVersion:         1,
 		},
+		serviceLinks: make(map[string]routing.ServiceLink),
+		warp:         make(map[string]routing.WarpConfig),
+		// Off, but with a useful list, so that enabling it only needs an exit.
+		aiDomains: routing.AIDomainConfig{Domains: routing.DefaultAIDomains(), FallbackNodeIDs: []string{}},
 	}
 }
 
