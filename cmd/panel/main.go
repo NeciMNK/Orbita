@@ -35,6 +35,7 @@ import (
 	"github.com/NeciMNK/orbita/internal/backup"
 	"github.com/NeciMNK/orbita/internal/cluster"
 	"github.com/NeciMNK/orbita/internal/config"
+	"github.com/NeciMNK/orbita/internal/edgeproxy"
 	"github.com/NeciMNK/orbita/internal/netproxy"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 	"github.com/NeciMNK/orbita/internal/pki"
@@ -132,6 +133,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		logger.Warn("DATABASE_URL is ignored: this version keeps its state in the data directory")
 	}
 	store := api.NewMemoryStore()
+	store.SetEdgeUpstreams(cfg.PanelListenAddr, cfg.SubListenAddr, cfg.PublicURL, cfg.SubPublicURL)
 	// The first defer runs last: requests and certificate orders that end during the shutdown
 	// are then part of the file. Errors are logged by the store.
 	defer func() { _ = store.Flush() }()
@@ -224,8 +226,17 @@ func run(ctx context.Context, logger *slog.Logger) error {
 
 	// There is no notification channel yet, so routing events such as ai_outage are only
 	// logged. The loop holds no resources and ends with ctx.
-	routes := api.NewRoutingService(store, hub, nil, logger)
+	routes := api.NewRoutingService(store, hub, nil, logger).WithCertificates(certificates)
 	go routes.Run(ctx)
+
+	var edge *edgeproxy.Applier
+	if cfg.NginxEnabled {
+		if edge, err = edgeproxy.NewApplier(edgeproxy.ApplierOptions{
+			Binary: cfg.NginxBin, StreamPath: cfg.NginxStreamConf, HTTPPath: cfg.NginxHTTPConf, Logger: logger,
+		}); err != nil {
+			return err
+		}
+	}
 
 	uploader, err := backup.NewUploader(backup.UploaderConfig{
 		Command: cfg.BackupCommand, SFTPURL: cfg.BackupSFTPURL, SFTPKeyFile: cfg.BackupSFTPKey, SFTPKnownHosts: cfg.BackupSFTPKnownHosts,
@@ -352,6 +363,11 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	// Started only now, so that a panel which fails to start orders no certificates.
 	go certificates.Run(ctx)
+	if edge != nil {
+		go runEdgeProxy(ctx, edge, func() (edgeproxy.Files, error) {
+			return store.PanelEdgeFiles(cfg.NginxHTTPSPort, certificates.List())
+		}, edgeInterval, logger)
+	}
 	go backups.Run(ctx)
 	go func() { serveErr <- subServer.Serve(subListener) }()
 	go func() { serveErr <- server.Serve(listener) }()

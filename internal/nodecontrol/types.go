@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/NeciMNK/orbita/internal/cluster"
+	"github.com/NeciMNK/orbita/internal/edgeproxy"
 )
 
 const (
@@ -103,6 +104,9 @@ type Node struct {
 	UnreachableSince *time.Time `json:"unreachable_since"`
 	// PeerProbes are the latest results of other nodes that tried to reach this one.
 	PeerProbes []PeerProbe `json:"peer_probes"`
+	// EdgeProxyPort and EdgeProxyActive are explained in HeartbeatReport.
+	EdgeProxyPort   int  `json:"edge_proxy_port"`
+	EdgeProxyActive bool `json:"edge_proxy_active"`
 }
 
 // PeerProbe is the result of one node trying to connect to another.
@@ -169,6 +173,10 @@ type JoinResponse struct {
 type DesiredState struct {
 	ConfigVersion int64           `json:"config_version"`
 	XrayConfig    json.RawMessage `json:"xray_config,omitempty"`
+	// EdgeProxy holds the Nginx files that belong to XrayConfig; nil means that Xray listens on
+	// the public ports itself. Both share one version, because neither works without the other:
+	// Xray must be on loopback exactly when Nginx has the public ports.
+	EdgeProxy *edgeproxy.Files `json:"edge_proxy,omitempty"`
 	// Probes and SpeedTest are one-time requests and not part of the state.
 	Probes    []ProbeRequest `json:"probes,omitempty"`
 	SpeedTest bool           `json:"speed_test,omitempty"`
@@ -186,6 +194,11 @@ type HeartbeatReport struct {
 	XrayRunning          bool    `json:"xray_running"`
 	// ConfigError tells why the latest desired state could not be applied.
 	ConfigError string `json:"config_error"`
+	// EdgeProxyPort tells that the agent may manage Nginx, and is the loopback port for its HTTPS
+	// server. 0 means that it may not; such a node must never get an EdgeProxy.
+	EdgeProxyPort int `json:"edge_proxy_port,omitempty"`
+	// EdgeProxyActive tells that clients must use the ports of Nginx now.
+	EdgeProxyActive bool `json:"edge_proxy_active,omitempty"`
 	// ProbeResults and SpeedTest are sent once, when there are new ones.
 	ProbeResults []ProbeResult `json:"probe_results,omitempty"`
 	SpeedTest    *SpeedSample  `json:"speed_test,omitempty"`

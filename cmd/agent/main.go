@@ -3,7 +3,8 @@
 // "agent join --master URL" exchanges the one-time token in ORBITA_JOIN_TOKEN for
 // an mTLS certificate and stores it in ORBITA_DATA_DIR. Without arguments the
 // agent connects outbound to the masters, runs Xray with the config they send,
-// and reports health and traffic (spec/node-protocol.md).
+// and reports health and traffic (spec/node-protocol.md). With ORBITA_NGINX_ENABLED it also
+// manages Nginx as the public front end of the node (see internal/edgeproxy).
 package main
 
 import (
@@ -19,6 +20,7 @@ import (
 	"syscall"
 
 	"github.com/NeciMNK/orbita/internal/config"
+	"github.com/NeciMNK/orbita/internal/edgeproxy"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 	"github.com/NeciMNK/orbita/internal/protocol"
 	"github.com/NeciMNK/orbita/internal/xrayproc"
@@ -98,7 +100,7 @@ func run(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	agent, err := nodecontrol.NewAgent(nodecontrol.AgentOptions{
+	options := nodecontrol.AgentOptions{
 		Identity:  identity,
 		Endpoints: cfg.MasterEndpoints,
 		DataDir:   cfg.DataDir,
@@ -106,7 +108,19 @@ func run(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 		Traffic:   nodecontrol.XrayStats{Binary: cfg.XrayBin},
 		Version:   version,
 		Logger:    logger,
-	})
+	}
+	// Assigned only if allowed, so that the interface stays nil otherwise. The agent then tells
+	// the masters that this node cannot run behind Nginx.
+	if cfg.NginxEnabled {
+		options.EdgeProxy, err = edgeproxy.NewApplier(edgeproxy.ApplierOptions{
+			Binary: cfg.NginxBin, StreamPath: cfg.NginxStreamConf, HTTPPath: cfg.NginxHTTPConf, Logger: logger,
+		})
+		if err != nil {
+			return err
+		}
+		options.EdgeProxyPort = cfg.NginxHTTPSPort
+	}
+	agent, err := nodecontrol.NewAgent(options)
 	if err != nil {
 		return err
 	}

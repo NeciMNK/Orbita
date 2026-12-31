@@ -3,11 +3,14 @@ package nodecontrol
 // This file renders the complete Xray config of a node from its inbounds.
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/NeciMNK/orbita/internal/edgeproxy"
 	"github.com/NeciMNK/orbita/internal/protocol"
 )
 
@@ -44,6 +47,48 @@ type Overlay struct {
 	Balancers []json.RawMessage
 	// Observatory measures the outbounds of the balancers; nil if not needed.
 	Observatory json.RawMessage
+	// Edge puts Nginx in front of the inbounds; nil if they listen on the public ports.
+	Edge *Edge
+}
+
+// Edge is the Nginx front end of a node.
+type Edge struct {
+	Files edgeproxy.Files
+	// Bindings replaces the listeners of inbounds, by tag. Tags without an inbound are ignored.
+	Bindings map[string]edgeproxy.Binding
+}
+
+// edgeFiles returns the Nginx files for the agent, or nil.
+func (o Overlay) edgeFiles() *edgeproxy.Files {
+	if o.Edge == nil {
+		return nil
+	}
+	files := o.Edge.Files
+	return &files
+}
+
+// bindToLoopback moves a rendered inbound behind Nginx. It works on the output of the driver, so
+// that drivers need not know about Nginx and keep refusing unencrypted public inbounds.
+func bindToLoopback(doc []byte, b edgeproxy.Binding) ([]byte, error) {
+	var inbound map[string]any
+	dec := json.NewDecoder(bytes.NewReader(doc))
+	dec.UseNumber() // large integers would lose digits as float64
+	if err := dec.Decode(&inbound); err != nil {
+		return nil, err
+	}
+	stream, ok := inbound["streamSettings"].(map[string]any)
+	if !ok {
+		return nil, errors.New("an inbound without stream settings cannot run behind Nginx")
+	}
+	inbound["listen"], inbound["port"] = "127.0.0.1", b.Port
+	if b.PlainHTTP {
+		stream["security"] = "none"
+		delete(stream, "tlsSettings")
+	}
+	if b.AcceptProxyProtocol {
+		stream["sockopt"] = map[string]any{"acceptProxyProtocol": true}
+	}
+	return json.Marshal(inbound)
 }
 
 // renderXrayConfig is deterministic: equal inbounds in any order give equal bytes.
@@ -65,6 +110,13 @@ func renderXrayConfig(drivers *protocol.Registry, inbounds []NodeInbound, overla
 		doc, err := driver.RenderServerConfig(in.Inbound, in.Users)
 		if err != nil {
 			return nil, fmt.Errorf("inbound %q: %w", in.Inbound.Tag, err)
+		}
+		if overlay.Edge != nil {
+			if binding, ok := overlay.Edge.Bindings[in.Inbound.Tag]; ok {
+				if doc, err = bindToLoopback(doc, binding); err != nil {
+					return nil, fmt.Errorf("inbound %q: %w", in.Inbound.Tag, err)
+				}
+			}
 		}
 		rendered = append(rendered, doc)
 	}

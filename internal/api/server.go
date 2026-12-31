@@ -37,6 +37,7 @@ import (
 	"github.com/NeciMNK/orbita/internal/ports"
 	"github.com/NeciMNK/orbita/internal/protocol"
 	"github.com/NeciMNK/orbita/internal/routingpreset"
+	"github.com/NeciMNK/orbita/internal/sniscan"
 	"github.com/NeciMNK/orbita/internal/webhooks"
 	"github.com/NeciMNK/orbita/internal/wlrelay"
 )
@@ -94,6 +95,8 @@ type Options struct {
 	// disableAuth serves all routes without a session. It is unexported so that
 	// only tests of this package, and never a production binary, can set it.
 	disableAuth bool
+	// scanner replaces the network access of the SNI tools in tests.
+	scanner *sniscan.Scanner
 }
 
 type server struct {
@@ -101,6 +104,7 @@ type server struct {
 	sessions *auth.SessionStore
 	cookies  auth.Cookies
 	logins   *auth.RateLimiter
+	scanner  *sniscan.Scanner
 	swapMu   sync.Mutex // keeps DNS updates and their audit entries in order
 }
 
@@ -110,13 +114,17 @@ func NewHandler(opts Options) http.Handler {
 		opts.Logger = slog.Default()
 	}
 	if opts.Nodes != nil && opts.Routing == nil {
-		opts.Routing = NewRoutingService(opts.Store, opts.Nodes, nil, opts.Logger)
+		opts.Routing = NewRoutingService(opts.Store, opts.Nodes, nil, opts.Logger).WithCertificates(opts.Certificates)
 	}
 	s := &server{
 		Options:  opts,
 		sessions: auth.NewSessionStore(sessionTTL),
 		cookies:  auth.Cookies{Insecure: opts.InsecureCookies},
 		logins:   auth.NewRateLimiter(loginBurst, loginRefill),
+		scanner:  opts.scanner,
+	}
+	if s.scanner == nil {
+		s.scanner = &sniscan.Scanner{}
 	}
 	guard := auth.Guard{Sessions: s.sessions, Cookies: s.cookies, Deny: s.writeError}
 	// Every protected route names its permission below, so the whole access policy
@@ -172,6 +180,14 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("POST /api/v1/ledger", require(auth.PermWrite, s.createLedgerEntry))
 	mux.Handle("POST /api/v1/import/dry-run", require(auth.PermImport, s.importUsers(importer.ModeDryRun)))
 	mux.Handle("POST /api/v1/import/apply", require(auth.PermImport, s.importUsers(importer.ModeApply)))
+	mux.Handle("GET /api/v1/settings/edge-proxy", require(auth.PermRead, s.getEdgeProxy))
+	mux.Handle("PUT /api/v1/settings/edge-proxy", require(auth.PermSettings, s.updateEdgeProxy))
+	mux.Handle("GET /api/v1/settings/edge-proxy/preview", require(auth.PermRead, s.previewEdgeProxy))
+	// The tools change nothing, but only those who may create hosts need them, and the scanner
+	// opens connections in the name of the server.
+	mux.Handle("POST /api/v1/tools/generate-keys", require(auth.PermWrite, s.generateKeys))
+	mux.Handle("POST /api/v1/tools/scan-sni", require(auth.PermWrite, s.scanSNI))
+	mux.Handle("POST /api/v1/tools/find-sni", require(auth.PermWrite, s.findSNI))
 	if opts.Webhooks != nil {
 		// Reading needs PermWrite too: URLs of receivers often contain access tokens.
 		mux.Handle("GET /api/v1/webhooks", require(auth.PermWrite, s.listWebhooks))

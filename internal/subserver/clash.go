@@ -113,7 +113,10 @@ func newClashProxy(n *node) yamlMap {
 		// Trojan always uses TLS and names the SNI field differently.
 		proxy = append(proxy, yamlField{"password", n.credential}, yamlField{"sni", n.sni})
 	} else {
-		proxy = append(proxy, yamlField{"uuid", n.credential}, yamlField{"tls", true}, yamlField{"servername", n.sni})
+		proxy = append(proxy, yamlField{"uuid", n.credential}, yamlField{"tls", n.security != "none"})
+		if n.security != "none" { // see Host.EdgePlainHTTP
+			proxy = append(proxy, yamlField{"servername", n.sni})
+		}
 		if n.flow != "" {
 			proxy = append(proxy, yamlField{"flow", n.flow})
 		}

@@ -515,6 +515,10 @@ func (s *server) createHost(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if err := s.checkEdgeConflict(host); err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	created, err := s.Store.CreateHost(host, s.actor(r))
 	if err != nil {
 		s.writeStoreError(w, err)

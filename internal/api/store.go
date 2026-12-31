@@ -21,6 +21,7 @@ import (
 
 	"github.com/NeciMNK/orbita/internal/alerts"
 	"github.com/NeciMNK/orbita/internal/billing"
+	"github.com/NeciMNK/orbita/internal/edgeproxy"
 	"github.com/NeciMNK/orbita/internal/homenet"
 	"github.com/NeciMNK/orbita/internal/ports"
 	"github.com/NeciMNK/orbita/internal/protocol"
@@ -217,6 +218,10 @@ type MemoryStore struct {
 	warp         map[string]routing.WarpConfig // by node ID; contains private keys
 	speedTiers   []shaper.SpeedTier
 
+	edgeProxy     edgeproxy.Settings // replaced as a whole, so copies may share it
+	edgeNodes     map[string]bool    // nodes that are served by Nginx; see SetEdgeNodes
+	edgeUpstreams edgeUpstreams      // never changed after SetEdgeUpstreams
+
 	homeNetworks []homenet.HomeNetwork // in creation order; contains credentials
 	accessRules  []homenet.AccessRule  // in creation order
 
@@ -252,13 +257,15 @@ func NewMemoryStore() *MemoryStore {
 			ShuffleEnabled:      true,
 			DataVersion:         1,
 		}.withDefaults(),
-		pinSwitches:  make(map[string]string),
-		downgraded:   make(map[string]downgradedUser),
-		alertConfig:  alerts.DefaultConfig(),
-		serviceLinks: make(map[string]routing.ServiceLink),
-		warp:         make(map[string]routing.WarpConfig),
-		invites:      make(map[string]invite),
-		announced:    make(map[string]announced),
+		pinSwitches:   make(map[string]string),
+		downgraded:    make(map[string]downgradedUser),
+		alertConfig:   alerts.DefaultConfig(),
+		edgeProxy:     edgeproxy.DefaultSettings(),
+		edgeUpstreams: edgeUpstreams{panel: "127.0.0.1:8080", subscription: "127.0.0.1:8081"},
+		serviceLinks:  make(map[string]routing.ServiceLink),
+		warp:          make(map[string]routing.WarpConfig),
+		invites:       make(map[string]invite),
+		announced:     make(map[string]announced),
 		// Off, but with a useful list, so that enabling it only needs an exit.
 		aiDomains: routing.AIDomainConfig{Domains: routing.DefaultAIDomains(), FallbackNodeIDs: []string{}},
 	}

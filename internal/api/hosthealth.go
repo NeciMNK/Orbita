@@ -61,7 +61,7 @@ func (s *RelaySource) Relays() []wlrelay.Relay {
 	for _, h := range s.store.Hosts() {
 		if h.Enabled && h.IsWhitelistRelay {
 			relays = append(relays, wlrelay.Relay{
-				Host: h.protocolHost(), Pool: relayPool, NodeID: h.RelayNodeID, DailyEgressAlertGB: alertGB[h.RelayNodeID],
+				Host: s.store.publicHost(h), Pool: relayPool, NodeID: h.RelayNodeID, DailyEgressAlertGB: alertGB[h.RelayNodeID],
 			})
 		}
 	}

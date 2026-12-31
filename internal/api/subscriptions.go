@@ -75,9 +75,11 @@ func (s *SubscriptionSource) Catalog(userID string) subserver.Catalog {
 		// monitor never calls the store while holding it.
 		if h.Enabled && (s.health == nil || s.health.InService(h.ID)) {
 			exit := nodes[h.Inbound.NodeID] // the zero value if the host has no known node
+			port, plain := s.store.edgeEndpoint(h)
 			catalog.Hosts = append(catalog.Hosts, subserver.Host{
 				Host: h.protocolHost(), Weight: h.Weight, DecoyHostID: h.DecoyHostID, LoadScore: exit.load,
 				CountryCode: exit.country, Role: exit.role, Offline: exit.offline,
+				EdgePort: port, EdgePlainHTTP: plain,
 			})
 		}
 	}

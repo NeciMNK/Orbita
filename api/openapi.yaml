@@ -1131,6 +1131,156 @@ paths:
                 $ref: "#/components/schemas/ProxyConfig"
         "400":
           $ref: "#/components/responses/BadRequest"
+  /settings/edge-proxy:
+    get:
+      summary: Get the Nginx front end on ports 443 and 80 with its state on each node
+      operationId: getEdgeProxy
+      responses:
+        "200":
+          description: Settings and state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EdgeProxyStatus"
+    put:
+      summary: Replace the settings of the Nginx front end (owner)
+      description: |
+        Nodes follow within some seconds. Only nodes whose agent runs with `ORBITA_NGINX_ENABLED=true`
+        use Nginx; subscriptions advertise port 443 or 80 for a node as soon as it reports that
+        Nginx is active. Missing `node_overrides` stay unchanged, other missing fields get their default.
+      operationId: updateEdgeProxy
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EdgeProxySettings"
+      responses:
+        "200":
+          description: Saved settings and state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EdgeProxyStatus"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /settings/edge-proxy/preview:
+    get:
+      summary: Render the Nginx files without applying them
+      description: Also works while the front end is off.
+      operationId: previewEdgeProxy
+      parameters:
+        - name: node_id
+          in: query
+          description: Without it, the machine of the panel is shown
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Rendered files
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EdgeProxyPreview"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The settings cannot be rendered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /tools/generate-keys:
+    post:
+      summary: Generate random defaults for a new inbound (owner and operator)
+      description: Nothing is stored. The response contains secrets.
+      operationId: generateKeys
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [protocol]
+              properties:
+                protocol:
+                  type: string
+                  description: ID of a built-in protocol
+                method:
+                  type: string
+                  description: Shadowsocks method, which decides about the key length
+      responses:
+        "200":
+          description: Fresh values
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GeneratedKeys"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /tools/scan-sni:
+    post:
+      summary: Test whether a site is suitable as Reality target (owner and operator)
+      description: |
+        Performs a TLS handshake from the panel. Names that lead to private, local or reserved
+        addresses are refused. A site that cannot be reached is a result with `error`.
+      operationId: scanSNI
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target]
+              properties:
+                target:
+                  type: string
+                  description: Domain name with an optional port, by default 443
+      responses:
+        "200":
+          description: Result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SNIScanResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /tools/find-sni:
+    post:
+      summary: Test several sites and rank them (owner and operator)
+      operationId: findSNI
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                candidates:
+                  type: array
+                  maxItems: 30
+                  description: Without any, a built-in list is used
+                  items:
+                    type: string
+      responses:
+        "200":
+          description: Results, suitable sites first, then by latency
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SNIScanResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /certificates:
     get:
       summary: List TLS certificates in creation order
@@ -2035,6 +2185,12 @@ components:
         created_at:
           type: string
           format: date-time
+        edge_proxy_port:
+          type: integer
+          description: Loopback HTTPS port of Nginx if the agent may manage it, else 0
+        edge_proxy_active:
+          type: boolean
+          description: Whether Nginx serves the public ports of the node
     CreateJoinTokenRequest:
       type: object
       description: Either `node_id`, to join an existing node again, or the properties of a new node.
@@ -2356,6 +2512,180 @@ components:
             home_network_id:
               type: string
               format: uuid
+    EdgeProxySettings:
+      type: object
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
+          description: Default for all nodes, including those that join later
+        node_overrides:
+          type: object
+          description: Switches single nodes on or off, by node ID
+          additionalProperties:
+            type: boolean
+        panel_domain:
+          type: string
+          description: If empty, the host of `ORBITA_PUBLIC_URL` is used
+        sub_domain:
+          type: string
+          description: Must differ from `panel_domain`. If empty, the host of `ORBITA_SUB_PUBLIC_URL` is used
+        panel_node_id:
+          type: string
+          description: Node on the machine of the panel, whose Nginx then serves both domains; may be empty
+        cert_file:
+          type: string
+          description: Certificate chain on each server for names without a certificate of their own
+          default: /etc/orbita/tls/fullchain.pem
+        key_file:
+          type: string
+          default: /etc/orbita/tls/privkey.pem
+        decoy_domain:
+          type: string
+          description: Name of the site that visitors with an unknown server name see; may be empty
+        decoy_html:
+          type: string
+          description: Its page, at most about 3500 bytes. If empty, a neutral one is shown
+        port80_paths:
+          type: array
+          maxItems: 100
+          description: Paths of WebSocket and XHTTP inbounds that clients reach on port 80 without TLS
+          items:
+            type: string
+            pattern: "^/[A-Za-z0-9._~/-]{1,255}$"
+    EdgeProxyProblem:
+      type: object
+      required: [host_id, name, message]
+      properties:
+        host_id:
+          type: string
+          description: Host that is not served; empty for other problems
+        name:
+          type: string
+        message:
+          type: string
+    EdgeProxyStatus:
+      allOf:
+        - $ref: "#/components/schemas/EdgeProxySettings"
+        - type: object
+          required: [nodes]
+          properties:
+            nodes:
+              type: array
+              items:
+                type: object
+                required: [node_id, name, enabled, nginx_ready, active, problems]
+                properties:
+                  node_id:
+                    type: string
+                    format: uuid
+                  name:
+                    type: string
+                  enabled:
+                    type: boolean
+                    description: Whether the settings switch it on
+                  nginx_ready:
+                    type: boolean
+                    description: Whether the agent may manage Nginx
+                  active:
+                    type: boolean
+                    description: Whether Nginx serves the public ports now
+                  problems:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/EdgeProxyProblem"
+    EdgeProxyPreview:
+      type: object
+      required: [node_id, stream_conf, http_conf, problems]
+      properties:
+        node_id:
+          type: string
+          description: Empty for the machine of the panel
+        stream_conf:
+          type: string
+        http_conf:
+          type: string
+        problems:
+          type: array
+          items:
+            $ref: "#/components/schemas/EdgeProxyProblem"
+    GeneratedKeys:
+      type: object
+      description: Only the fields that the protocol uses are present.
+      required: [protocol, port]
+      properties:
+        protocol:
+          type: string
+        port:
+          type: integer
+          minimum: 10000
+          maximum: 60000
+          description: Not used by any host
+        uuid:
+          type: string
+          format: uuid
+        username:
+          type: string
+        password:
+          type: string
+        method:
+          type: string
+        secret:
+          type: string
+          description: MTProto secret, 32 hex digits
+        private_key:
+          type: string
+          description: X25519 key in base64url for Reality, in base64 for WireGuard
+        public_key:
+          type: string
+        preshared_key:
+          type: string
+        short_ids:
+          type: array
+          items:
+            type: string
+            pattern: "^([0-9a-f]{2}){2,8}$"
+        spider_x:
+          type: string
+        path:
+          type: string
+          description: For WebSocket or XHTTP
+        obfuscation:
+          type: object
+          description: AmneziaWG parameters Jc to H4
+          additionalProperties:
+            type: integer
+    SNIScanResult:
+      type: object
+      required: [target, tls13, h2, x25519, cert_valid, issuer, san_domains, latency_ms, reality_suitable, error]
+      properties:
+        target:
+          type: string
+        tls13:
+          type: boolean
+        h2:
+          type: boolean
+        x25519:
+          type: boolean
+          description: Includes the hybrid X25519MLKEM768
+        cert_valid:
+          type: boolean
+        issuer:
+          type: string
+        san_domains:
+          type: array
+          items:
+            type: string
+        latency_ms:
+          type: integer
+          format: int64
+          description: Of connection and handshake; 0 if there was none
+        reality_suitable:
+          type: boolean
+          description: TLS 1.3, HTTP/2 and a valid certificate
+        error:
+          type: string
+          description: Why there is no complete result, else empty
     ProxyConfig:
       type: object
       required: [enabled, url, no_proxy]

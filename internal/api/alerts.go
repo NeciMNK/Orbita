@@ -230,7 +230,13 @@ func (s *MemoryStore) NodePorts(nodeID string) []int {
 	var out []int
 	for _, h := range s.hosts {
 		if h.Enabled && h.Inbound.NodeID == nodeID && usesTCP(h.Inbound) {
-			out = append(out, h.Inbound.ListenPort)
+			port := h.Inbound.ListenPort
+			if public, _ := s.edgeEndpoint(h); public != 0 {
+				port = public // the inbound listens on loopback only
+			}
+			if !slices.Contains(out, port) {
+				out = append(out, port)
+			}
 		}
 	}
 	return out

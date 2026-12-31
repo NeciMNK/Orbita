@@ -450,6 +450,15 @@ func newClientEndpoint(x *xrayInbound, host Host, seed string) (*clientEndpoint,
 		port:    host.Port,
 	}
 
+	if host.PlainHTTP {
+		if x.Network != networkWS && x.Network != networkXHTTP || x.Security != securityTLS {
+			return nil, errors.New("host: only ws and xhttp inbounds with tls can be offered over plain HTTP")
+		}
+		plain := *x // the inbound of the caller stays unchanged
+		plain.Security = securityNone
+		c.inbound, x = &plain, &plain
+	}
+
 	seed += "|" + host.Domain
 	switch {
 	case len(x.SNIPool) > 0:
@@ -524,8 +533,10 @@ func (c *clientEndpoint) query() (url.Values, error) {
 	q := url.Values{}
 	q.Set("type", x.Network)
 	q.Set("security", x.Security)
-	q.Set("sni", c.sni)
-	q.Set("fp", x.RealityFingerprint)
+	if x.Security != securityNone { // see Host.PlainHTTP
+		q.Set("sni", c.sni)
+		q.Set("fp", x.RealityFingerprint)
+	}
 
 	switch x.Security {
 	case securityReality:

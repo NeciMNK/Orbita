@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/NeciMNK/orbita/internal/acme"
+	"github.com/NeciMNK/orbita/internal/edgeproxy"
 	"github.com/NeciMNK/orbita/internal/homenet"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 	"github.com/NeciMNK/orbita/internal/ports"
@@ -31,6 +33,9 @@ type RoutingService struct {
 	// one. Lock order: mu, then the locks inside the store, the failover and the hub,
 	// which are never held together by this type.
 	mu sync.Mutex
+	// edgeProblems is the result of the latest Reconcile by node ID; see edgeproxy.go.
+	edgeProblems map[string][]edgeproxy.Problem
+	certificates *acme.Manager // may be nil
 }
 
 // NewRoutingService returns a service for the given store and hub. The notifier may be
@@ -39,7 +44,10 @@ func NewRoutingService(store *MemoryStore, hub *nodecontrol.Hub, notifier ports.
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &RoutingService{store: store, hub: hub, failover: routing.NewAIFailover(notifier, logger), logger: logger}
+	return &RoutingService{
+		store: store, hub: hub, failover: routing.NewAIFailover(notifier, logger), logger: logger,
+		edgeProblems: make(map[string][]edgeproxy.Problem),
+	}
 }
 
 // Run reconciles at the pace of the heartbeats, from which node health is derived, until
@@ -63,7 +71,8 @@ func (r *RoutingService) Run(ctx context.Context) {
 func (r *RoutingService) Reconcile() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	nodes := r.nodes()
+	hubNodes := r.hub.Nodes()
+	nodes := routingNodes(hubNodes)
 	state, err := r.store.routingState(nodes)
 	if err != nil {
 		r.logger.Error("collect routing state", "error", err)
@@ -71,7 +80,11 @@ func (r *RoutingService) Reconcile() {
 	}
 	state.ActiveAIExit = r.failover.Evaluate(state.AI, nodes)
 	home := r.store.homeState()
-	for _, n := range nodes {
+	hosts, edgeNodes := r.store.Hosts(), make(map[string]bool)
+	for _, n := range hubNodes {
+		if n.EdgeProxyActive {
+			edgeNodes[n.ID] = true
+		}
 		access, err := homenet.CompileAccessRules(home, n.ID)
 		if err != nil {
 			// Fail closed: access is empty now, so the node blocks all home networks. Keeping
@@ -80,20 +93,25 @@ func (r *RoutingService) Reconcile() {
 		}
 		config, err := routing.Compile(state, n.ID)
 		if err == nil {
-			err = r.hub.SetOverlay(n.ID, newOverlay(config, access))
+			overlay := newOverlay(config, access)
+			if overlay.Edge, err = r.edge(n, hosts, overlay); err == nil {
+				err = r.hub.SetOverlay(n.ID, overlay)
+			}
 		}
 		if err != nil {
 			r.logger.Error("assign routing to node", "node_id", n.ID, "error", err)
 		}
 	}
+	r.store.SetEdgeNodes(edgeNodes)
 	// Soon, and not with the next tick: if a crash took the config version back, a node could
 	// get a different config under a version that it already runs, and would ignore it.
 	_ = r.store.Flush() // logged there
 }
 
 // nodes returns the nodes in the form that internal/routing uses.
-func (r *RoutingService) nodes() []routing.Node {
-	nodes := r.hub.Nodes()
+func (r *RoutingService) nodes() []routing.Node { return routingNodes(r.hub.Nodes()) }
+
+func routingNodes(nodes []nodecontrol.Node) []routing.Node {
 	out := make([]routing.Node, 0, len(nodes))
 	for _, n := range nodes {
 		out = append(out, routing.Node{

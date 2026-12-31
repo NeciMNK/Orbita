@@ -24,6 +24,8 @@ func TestLoadDefaults(t *testing.T) {
 		PanelListenAddr: "127.0.0.1:8080", SubListenAddr: "127.0.0.1:8081", NodeListenAddr: ":8443",
 		NodeName: "os-host", DataDir: "data", XrayBin: "xray", PluginsDir: "plugins.d",
 		MasterPriority: 100, BackupKeep: 14,
+		NginxBin: "nginx", NginxStreamConf: "/etc/nginx/streams-enabled/orbita-stream.conf",
+		NginxHTTPConf: "/etc/nginx/conf.d/orbita-http.conf", NginxHTTPSPort: 4443,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
@@ -65,6 +67,12 @@ func TestLoadValues(t *testing.T) {
 		"ORBITA_TRUSTED_PROXIES":   "127.0.0.1, 10.0.0.0/8,",
 		"ORBITA_INSECURE_COOKIES":  "true",
 
+		"ORBITA_NGINX_ENABLED":             "true",
+		"ORBITA_NGINX_BIN":                 "/opt/nginx",
+		"ORBITA_NGINX_STREAM_CONF":         "/opt/s.conf",
+		"ORBITA_NGINX_HTTP_CONF":           "/opt/h.conf",
+		"ORBITA_NGINX_HTTPS_INTERNAL_PORT": "5443",
+
 		"ORBITA_STATIC_DIR":   "/srv/ui",
 		"ORBITA_TG_BOT_TOKEN": "1:token",
 		"ORBITA_TG_ADMIN_IDS": "42, 43,",
@@ -104,6 +112,8 @@ func TestLoadValues(t *testing.T) {
 		TrustedProxies:  []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32"), netip.MustParsePrefix("10.0.0.0/8")},
 		InsecureCookies: true,
 
+		NginxEnabled: true, NginxBin: "/opt/nginx", NginxStreamConf: "/opt/s.conf", NginxHTTPConf: "/opt/h.conf", NginxHTTPSPort: 5443,
+
 		StaticDir: "/srv/ui", TGBotToken: "1:token", TGAdminIDs: []int64{42, 43},
 		TGProxy: &url.URL{Scheme: "socks5", Host: "127.0.0.1:1080"},
 	}
@@ -138,6 +148,10 @@ func TestLoadRejects(t *testing.T) {
 		{"ORBITA_SUB_TLS_LISTEN_ADDR", "127.0.0.1:8081"}, // same as the subscription default
 		{"ORBITA_BACKUP_KEEP", "0"},
 		{"ORBITA_BACKUP_KEEP", "many"},
+		{"ORBITA_NGINX_ENABLED", "maybe"},
+		{"ORBITA_NGINX_STREAM_CONF", "stream.conf"},
+		{"ORBITA_NGINX_HTTP_CONF", "/etc/nginx/streams-enabled/orbita-stream.conf"}, // same as the stream default
+		{"ORBITA_NGINX_HTTPS_INTERNAL_PORT", "443"},
 		{"ORBITA_TG_ADMIN_IDS", "alice"},
 		{"ORBITA_TG_ADMIN_IDS", "-100123"},
 		{"ORBITA_TG_PROXY", "127.0.0.1:1080"},

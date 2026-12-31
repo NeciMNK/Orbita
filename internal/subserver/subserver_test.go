@@ -806,3 +806,48 @@ func TestRejectsBadInput(t *testing.T) {
 		t.Errorf("public URL is ignored: %q", got)
 	}
 }
+
+// TestEdgePort checks that all formats advertise the port of Nginx while the inbound keeps
+// another one, and that the plain HTTP variant contains no TLS settings.
+func TestEdgePort(t *testing.T) {
+	s := newTestServer(t)
+	reality := newHost("e1", "Edge", "edge.example.net", false, realityInbound(t, "vless", "tcp"))
+	reality.Port, reality.Inbound.ListenPort, reality.EdgePort = 20001, 20001, 443
+	plain := newHost("e2", "Plain", "plain.example.net", false, wsInbound())
+	plain.Port, plain.Inbound.ListenPort, plain.EdgePort, plain.EdgePlainHTTP = 20002, 20002, 80, true
+	s.source.catalog.Hosts = []Host{reality, plain}
+
+	for _, format := range []string{"xray", "singbox", "clash", "uri"} {
+		text := string(s.fetch(format))
+		if format == "uri" {
+			raw, err := base64.StdEncoding.DecodeString(text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text = string(raw)
+			if !strings.Contains(text, "@edge.example.net:443?") || !strings.Contains(text, "@plain.example.net:80?") ||
+				!strings.Contains(text, "security=none") {
+				t.Errorf("unexpected links:\n%s", text)
+			}
+		}
+		if strings.Contains(text, "20001") || strings.Contains(text, "20002") {
+			t.Errorf("%s reveals an internal port:\n%s", format, text)
+		}
+	}
+	for _, out := range decode[object](t, s.fetch("singbox"))["outbounds"].([]any) {
+		o := out.(object)
+		switch o["server"] {
+		case "edge.example.net":
+			if o["server_port"] != 443.0 || o["tls"] == nil {
+				t.Errorf("unexpected outbound: %v", o)
+			}
+		case "plain.example.net":
+			if o["server_port"] != 80.0 || o["tls"] != nil {
+				t.Errorf("unexpected outbound: %v", o)
+			}
+		}
+	}
+	if text := string(s.fetch("clash")); !strings.Contains(text, "tls: false") {
+		t.Errorf("clash still uses TLS on port 80:\n%s", text)
+	}
+}

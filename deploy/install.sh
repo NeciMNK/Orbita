@@ -10,8 +10,13 @@
 # menu. "node" and "relay" are delegated to node/install-node.sh and
 # wl-relay/install-relay.sh, which own those setups.
 #
-# Boundaries: the script configures no firewall, reverse proxy or database for the panel, and
-# contacts no host besides GitHub and the addresses that the operator enters.
+# With --nginx, a master or node also gets Nginx as its public front end on ports 443 and 80.
+# This script installs it and grants the Orbita service the permissions to manage it; the service
+# writes the site configuration itself.
+#
+# Boundaries: the script configures no firewall, no database and no other reverse proxy. It
+# contacts no host besides GitHub, the addresses that the operator enters and, for Nginx, the
+# package mirrors of the system.
 set -euo pipefail
 # Makes character ranges in patterns mean ASCII, whatever the locale of the server is.
 export LC_ALL=C
@@ -33,6 +38,11 @@ readonly WEB_DIR=/srv/orbita
 readonly UNIT_FILE=/etc/systemd/system/orbita-panel.service
 readonly AGENT_UNIT_FILE=/etc/systemd/system/orbita-agent.service
 readonly SYSTEMD_RUN_DIR=/run/systemd/system
+readonly AGENT_ENV_FILE=/etc/default/orbita-agent
+
+readonly NGINX_CONF=/etc/nginx/nginx.conf
+readonly NGINX_STREAMS=/etc/nginx/streams-enabled
+readonly NGINX_TLS_DIR=$CONFIG_DIR/tls
 
 # --- Options; empty means "ask, or use the default" ---
 ROLE=""
@@ -66,6 +76,7 @@ XRAY_VERSION=""
 EXIT_HOST=${EXIT_HOST:-}
 RELAY_PORTS=""
 REALM_SHA256=""
+NGINX="" # 1 or 0
 
 # --- Results ---
 ARCH=""
@@ -98,6 +109,10 @@ General
   --update                 update an installed panel and keep its configuration
   --reconfigure            replace the settings of an installed panel
   -h, --help               show this help
+
+Master, standby and node
+  --nginx                  let Orbita manage Nginx on ports 443 and 80
+  --no-nginx               do not (default with --non-interactive)
 
 Master and standby
   --panel-port <port>      panel HTTP port (default: 8080)
@@ -138,6 +153,8 @@ parse_args() {
       --update) UPDATE=1; shift; continue ;;
       --reconfigure) RECONFIGURE=1; shift; continue ;;
       --totp) TOTP=1; shift; continue ;;
+      --nginx) NGINX=1; shift; continue ;;
+      --no-nginx) NGINX=0; shift; continue ;;
       --https) TLS_MODE=https; shift; continue ;;
       --insecure-http) TLS_MODE=http; shift; continue ;;
     esac
@@ -454,6 +471,11 @@ ask_panel_settings() {
     ENDPOINTS=$primary,$ENDPOINTS
   fi
   ask_tls_mode
+  if [ "$TLS_MODE" = http ]; then
+    [ "$NGINX" != 1 ] || die "--nginx cannot be combined with --insecure-http"
+    NGINX=0
+  fi
+  ask_nginx
 }
 
 # --- Downloads ---------------------------------------------------------------------------
@@ -544,6 +566,120 @@ stage_panel() {
   deploy_file orbita-cli.sh "$WORK_DIR/orbita"
 }
 
+# --- Nginx front end ---------------------------------------------------------------------
+
+# listeners prints the sockets on a TCP port with their processes.
+listeners() { command -v ss >/dev/null || return 0; ss -Hltnp "sport = :$1" 2>/dev/null || true; }
+
+# ask_nginx decides whether Orbita manages Nginx on this server. Without a terminal it has to be
+# requested, because it takes over ports that other programs may need.
+ask_nginx() {
+  if [ -z "$NGINX" ]; then
+    NGINX=0
+    if [ "$INTERACTIVE" -eq 1 ] && ask_yes_no "Set up Nginx, so that everything is reached through ports 443 and 80?" y; then NGINX=1; fi
+  fi
+  [ "$NGINX" -eq 1 ] || return 0
+  command -v apt-get >/dev/null || command -v dnf >/dev/null || command -v yum >/dev/null ||
+    die "--nginx needs apt-get, dnf or yum"
+  # An earlier installation of the same kind uses the ports rightfully.
+  [ ! -e "$NGINX_STREAMS/orbita-stream.conf" ] || return 0
+  # Checked now, since "nginx -t" does not notice occupied ports. An Xray of this node gives up
+  # port 443 by itself, and a plain Nginx on port 80 is the one to be configured.
+  local busy
+  busy=$(listeners 443 | grep -v '"xray"' || true)
+  [ -z "$busy" ] || die "another program uses port 443: $busy"
+  busy=$(listeners 80 | grep -v '"nginx"' || true)
+  [ -z "$busy" ] || die "another program uses port 80: $busy"
+}
+
+# ensure_stream_include makes nginx.conf load $NGINX_STREAMS in its stream context, which the
+# distributions do not prepare. The original file is restored if Nginx refuses the result.
+ensure_stream_include() {
+  local include="include $NGINX_STREAMS/*.conf;" backup
+  install -d -m 0755 "$NGINX_STREAMS"
+  ! grep -Eq "^[^#]*include[[:space:]]+$NGINX_STREAMS/[*][.]conf;" "$NGINX_CONF" || return 0
+  backup=$NGINX_CONF.orbita-$(date +%Y%m%d-%H%M%S)
+  cp -p "$NGINX_CONF" "$backup"
+  if grep -Eq '^[[:space:]]*stream[[:space:]]*[{]' "$NGINX_CONF"; then
+    # Only one stream block is allowed, so extend the existing one.
+    awk -v line="$include" '
+      !done && /^[[:space:]]*stream[[:space:]]*[{]/ { sub(/[{]/, "{ " line); done = 1 }
+      { print }' "$backup" >"$NGINX_CONF"
+  else
+    printf '\n# Added by the Orbita installer.\nstream { %s }\n' "$include" >>"$NGINX_CONF"
+  fi
+  if ! nginx -t 2>"$WORK_DIR/nginx.log"; then
+    cp -p "$backup" "$NGINX_CONF"
+    cat "$WORK_DIR/nginx.log" >&2
+    die "nginx does not accept the stream block; $NGINX_CONF was restored"
+  fi
+}
+
+# ensure_default_certificate creates a self-signed certificate if there is none. Nginx needs one
+# to start; names with an issued certificate do not use it.
+ensure_default_certificate() {
+  if [ -e "$NGINX_TLS_DIR/fullchain.pem" ] && [ -e "$NGINX_TLS_DIR/privkey.pem" ]; then return 0; fi
+  # Half a pair belongs to somebody who is not finished; never overwrite a private key.
+  if [ -e "$NGINX_TLS_DIR/fullchain.pem" ] || [ -e "$NGINX_TLS_DIR/privkey.pem" ]; then
+    die "$NGINX_TLS_DIR must contain both fullchain.pem and privkey.pem, or neither"
+  fi
+  install -d -m 0755 "$CONFIG_DIR"
+  install -d -m 0700 "$NGINX_TLS_DIR"
+  (
+    umask 077
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 -subj /CN=localhost \
+      -keyout "$NGINX_TLS_DIR/privkey.pem" -out "$NGINX_TLS_DIR/fullchain.pem" 2>/dev/null
+  ) || die "cannot create a certificate in $NGINX_TLS_DIR"
+  warn "$NGINX_TLS_DIR contains a self-signed certificate; replace it with a trusted one, or probes can tell this server from an ordinary site"
+}
+
+# setup_nginx installs Nginx and lets a service of Orbita manage it. It must run before the
+# service starts.
+setup_nginx() { # systemd service
+  local fresh=1 default_site=/etc/nginx/sites-enabled/default
+  ! command -v nginx >/dev/null || fresh=0
+  log "Installing Nginx"
+  if command -v apt-get >/dev/null; then
+    apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx libnginx-mod-stream openssl >/dev/null
+  elif command -v dnf >/dev/null; then dnf install -y -q nginx nginx-mod-stream openssl
+  else yum install -y -q nginx nginx-mod-stream openssl
+  fi
+  if [ -L "$default_site" ]; then
+    # The welcome page claims to be the default server of port 80, and there can be only one.
+    if [ "$fresh" -eq 1 ] || ask_yes_no "Disable the Nginx site $default_site, which conflicts with Orbita?" n; then
+      rm -f "$default_site" # only the link; the site stays in sites-available
+    else
+      die "$default_site is enabled; disable it first, or use --no-nginx"
+    fi
+  fi
+  ensure_stream_include
+  ensure_default_certificate
+  # SELinux otherwise forbids Nginx to connect to the inbounds and the panel.
+  if command -v getenforce >/dev/null && [ "$(getenforce)" = Enforcing ]; then
+    setsebool -P httpd_can_network_connect 1 || warn "cannot set the SELinux option httpd_can_network_connect"
+  fi
+  systemctl enable --quiet nginx
+  systemctl restart nginx || die "nginx did not start, see: journalctl -u nginx"
+
+  install -d -m 0755 "/etc/systemd/system/$1.service.d"
+  cat >"/etc/systemd/system/$1.service.d/nginx.conf" <<'EOF'
+# Written by the Orbita installer: lets the service manage Nginx.
+#
+# "nginx -t" binds the public ports for a test, reads private keys and opens its log and pid
+# file; "nginx -s reload" signals the master process, which belongs to root. Whoever controls the
+# configuration of Nginx has the power of root in the end, so remove this file together with
+# ORBITA_NGINX_ENABLED if you prefer the stricter isolation.
+[Unit]
+After=nginx.service
+
+[Service]
+AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_KILL CAP_DAC_OVERRIDE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_KILL CAP_DAC_OVERRIDE
+ReadWritePaths=/etc/nginx/conf.d /etc/nginx/streams-enabled /run /var/log/nginx -/var/lib/nginx
+EOF
+}
+
 # --- Panel installation ------------------------------------------------------------------
 
 get_env() { # key; prints the active value in panel.env
@@ -591,6 +727,11 @@ write_config() {
   set_env "$draft" MASTER_ENDPOINTS "$ENDPOINTS"
   set_env "$draft" ORBITA_MASTER_PRIORITY "$PRIORITY"
   set_env "$draft" ORBITA_STATIC_DIR "$WEB_DIR/dist"
+  if [ "$NGINX" -eq 1 ]; then
+    set_env "$draft" ORBITA_NGINX_ENABLED true
+  elif [ -n "$(get_env ORBITA_NGINX_ENABLED 2>/dev/null)" ]; then
+    set_env "$draft" ORBITA_NGINX_ENABLED false
+  fi
   # A rename is atomic: a crash leaves either the old or the new configuration.
   mv -f "$draft" "$ENV_FILE"
 }
@@ -700,6 +841,10 @@ print_summary() {
   printf -- '- Allow TCP port %s for nodes in the firewall.\n' "$NODE_PORT"
   if [ "$TLS_MODE" = http ]; then
     printf -- '- Plain HTTP is for tests only. Nodes can join only through an https:// address.\n'
+  elif [ "$NGINX" -eq 1 ]; then
+    printf -- '- Allow TCP ports 443 and 80 in the firewall. Nginx publishes the panel and subscription URLs.\n'
+    [ -n "$PUBLIC_URL" ] ||
+      printf -- '- Without a panel URL nothing is published yet: set ORBITA_PUBLIC_URL in %s, then: systemctl restart %s\n' "$ENV_FILE" "$SERVICE"
   else
     printf -- '- Point a TLS reverse proxy to 127.0.0.1:%s (panel) and 127.0.0.1:%s (subscriptions).\n' "$PANEL_PORT" "$SUB_PORT"
   fi
@@ -725,7 +870,12 @@ install_panel() {
   # Before anything else is changed, because it can refuse to continue.
   if [ "$KEEP_CONFIG" -eq 0 ] && [ "$ROLE" = standby ]; then seed_ca; fi
   install_panel_files
-  [ "$KEEP_CONFIG" -eq 1 ] || write_config
+  if [ "$KEEP_CONFIG" -eq 0 ]; then
+    [ "$NGINX" -eq 0 ] || setup_nginx "$SERVICE"
+    write_config
+  elif [ "$NGINX" = 1 ]; then
+    warn "--nginx is ignored because the configuration was kept; use --reconfigure"
+  fi
   start_panel
   if [ "$KEEP_CONFIG" -eq 1 ]; then
     log "Done. The configuration was kept. Run \"orbita\" for the management menu."
@@ -739,6 +889,7 @@ install_panel() {
 install_node() {
   ask MASTER_URL "Panel URL, https://..." "" valid_url
   ask JOIN_TOKEN "One-time join token (panel: Nodes, Add node)" "" valid_token
+  ask_nginx
   local -a args=(--join "$JOIN_TOKEN" --master "${MASTER_URL%/}")
   if [ -n "$LOCAL_BIN" ]; then
     if [ -f "$LOCAL_BIN" ]; then
@@ -752,6 +903,12 @@ install_node() {
   fi
   [ -z "$XRAY_VERSION" ] || args+=(--xray-version "$XRAY_VERSION")
   deploy_file node/install-node.sh "$WORK_DIR/install-node.sh"
+  if [ "$NGINX" -eq 1 ]; then
+    # Before the agent starts for the first time, so that it reports Nginx from the beginning.
+    setup_nginx orbita-agent
+    [ -f "$AGENT_ENV_FILE" ] || install -m 0600 /dev/null "$AGENT_ENV_FILE"
+    set_env "$AGENT_ENV_FILE" ORBITA_NGINX_ENABLED true
+  fi
   bash "$WORK_DIR/install-node.sh" "${args[@]}"
 }
 

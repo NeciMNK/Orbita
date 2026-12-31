@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NeciMNK/orbita/internal/edgeproxy"
 	"github.com/NeciMNK/orbita/internal/pki"
 	"github.com/NeciMNK/orbita/internal/xrayproc"
 )
@@ -28,6 +29,18 @@ type ConfigApplier interface {
 }
 
 var _ ConfigApplier = (*xrayproc.Manager)(nil)
+
+// EdgeApplier installs Nginx files. *edgeproxy.Applier implements it and describes the contract,
+// in particular when switchover runs.
+type EdgeApplier interface {
+	Apply(ctx context.Context, files edgeproxy.Files, switchover func() error) error
+}
+
+var _ EdgeApplier = (*edgeproxy.Applier)(nil)
+
+// edgeSettleTime is how long Nginx gets after a reload to close its public ports, before Xray
+// binds them. The reload command returns earlier.
+const edgeSettleTime = time.Second
 
 // TrafficSource returns per-user byte counters, keyed by user, which only grow
 // while Xray runs and restart from zero with it.
@@ -44,8 +57,12 @@ type AgentOptions struct {
 	DataDir string
 	Applier ConfigApplier
 	Traffic TrafficSource // optional
-	Version string
-	Logger  *slog.Logger // defaults to slog.Default()
+	// EdgeProxy manages Nginx on this server. If it is nil, the node reports that it cannot run
+	// behind Nginx. EdgeProxyPort is the loopback port for the HTTPS server of Nginx.
+	EdgeProxy     EdgeApplier
+	EdgeProxyPort int
+	Version       string
+	Logger        *slog.Logger // defaults to slog.Default()
 
 	Interval       time.Duration // between syncs; default SyncInterval
 	MinBackoff     time.Duration // first delay when no master answers; default 1s
@@ -74,6 +91,10 @@ type Agent struct {
 	// rejected is the version that Xray refused, and configError the reason.
 	rejected    int64
 	configError string
+	// edgeLoaded tells whether Nginx was configured since the start of the agent, and edgeError
+	// why the latest attempt to load the saved files has failed.
+	edgeLoaded bool
+	edgeError  string
 
 	counters map[string]UserTraffic // previous reading of the traffic source
 	unsent   map[string]UserTraffic // bytes not yet part of a report
@@ -189,6 +210,7 @@ func (a *Agent) syncOnce(ctx context.Context) error {
 			a.configError = ""
 		}
 	}
+	a.reviveEdge(ctx)
 	a.collect(ctx)
 	a.pollSpeedTest(ctx, false)
 
@@ -215,7 +237,12 @@ func (a *Agent) syncOnce(ctx context.Context) error {
 
 func (a *Agent) heartbeat() HeartbeatReport {
 	load := a.load.Sample()
+	edgePort := 0
+	if a.opts.EdgeProxy != nil {
+		edgePort = a.opts.EdgeProxyPort
+	}
 	return HeartbeatReport{
+		EdgeProxyPort: edgePort, EdgeProxyActive: a.applied.EdgeProxy != nil && a.opts.EdgeProxy != nil,
 		AgentVersion:         a.opts.Version,
 		AppliedConfigVersion: a.applied.ConfigVersion,
 		CPUPercent:           load.CPUPercent,
@@ -223,14 +250,14 @@ func (a *Agent) heartbeat() HeartbeatReport {
 		LoadScore:            load.Score(),
 		OnlineUsers:          a.online,
 		XrayRunning:          a.opts.Applier.Running(),
-		ConfigError:          truncate(a.configError, maxErrorLength),
+		ConfigError:          truncate(strings.Trim(a.configError+"; "+a.edgeError, "; "), maxErrorLength),
 		ProbeResults:         a.probeResults,
 		SpeedTest:            a.speed,
 	}
 }
 
 // apply runs a newer desired state and reports whether it tried to. On failure
-// xrayproc.Manager returns to the previous config, which stays the applied one.
+// Xray and Nginx return to the previous state, which stays the applied one.
 func (a *Agent) apply(ctx context.Context, desired DesiredState) bool {
 	// Without a config the master has nothing for this node, which must not be
 	// mistaken for "stop serving". A lower version comes from an outdated master.
@@ -242,7 +269,7 @@ func (a *Agent) apply(ctx context.Context, desired DesiredState) bool {
 	if desired.ConfigVersion == a.rejected && a.opts.Applier.Running() {
 		return false
 	}
-	if err := a.opts.Applier.Apply(ctx, desired.XrayConfig); err != nil {
+	if err := a.switchTo(ctx, desired); err != nil {
 		a.configError = err.Error()
 		// Other errors, such as a timeout, say nothing about the config.
 		if errors.Is(err, xrayproc.ErrInvalidConfig) || errors.Is(err, xrayproc.ErrStartFailed) {
@@ -258,6 +285,64 @@ func (a *Agent) apply(ctx context.Context, desired DesiredState) bool {
 	}
 	a.opts.Logger.Info("desired config applied", "config_version", desired.ConfigVersion)
 	return true
+}
+
+// reviveEdge loads the saved Nginx files once after a start. Usually they are in place, but the
+// server may have been restored or the files edited meanwhile. Failures are repeated.
+func (a *Agent) reviveEdge(ctx context.Context) {
+	if a.edgeLoaded || a.opts.EdgeProxy == nil || a.applied.EdgeProxy == nil {
+		return
+	}
+	if err := a.opts.EdgeProxy.Apply(ctx, *a.applied.EdgeProxy, nil); err != nil {
+		a.edgeError = err.Error()
+		a.opts.Logger.Error("could not load the saved nginx configuration", "error", err)
+		return
+	}
+	a.edgeLoaded, a.edgeError = true, ""
+}
+
+// switchTo moves Xray and Nginx to the desired state together. The order matters, because both
+// bind the same public ports: whoever gives them up goes first. After an error both run the
+// previous state again, as far as possible.
+func (a *Agent) switchTo(ctx context.Context, desired DesiredState) error {
+	xray := func() error { return a.opts.Applier.Apply(ctx, desired.XrayConfig) }
+	edge := a.opts.EdgeProxy
+	switch {
+	case desired.EdgeProxy != nil && edge == nil:
+		// Xray would listen on loopback only, and nobody could reach the node.
+		return errors.New("the config needs nginx, but ORBITA_NGINX_ENABLED is not set on this node")
+	case desired.EdgeProxy != nil:
+		err := edge.Apply(ctx, *desired.EdgeProxy, xray)
+		if err == nil {
+			a.edgeLoaded, a.edgeError = true, ""
+			return nil
+		}
+		// If only the reload failed, Xray has already moved. Applying a config that is running
+		// does nothing, so this is harmless in the other cases.
+		if len(a.applied.XrayConfig) > 0 && a.opts.Applier.Running() {
+			if revert := a.opts.Applier.Apply(ctx, a.applied.XrayConfig); revert != nil {
+				a.opts.Logger.Error("could not return to the previous xray config", "error", revert)
+			}
+		}
+		return err
+	case a.applied.EdgeProxy != nil && edge != nil:
+		if err := edge.Apply(ctx, edgeproxy.Disabled(), nil); err != nil {
+			return err
+		}
+		select {
+		case <-time.After(edgeSettleTime):
+		case <-ctx.Done():
+		}
+		if err := xray(); err != nil {
+			// Xray is back on loopback and needs Nginx again.
+			if revert := edge.Apply(context.WithoutCancel(ctx), *a.applied.EdgeProxy, nil); revert != nil {
+				a.edgeLoaded, a.edgeError = false, revert.Error() // reviveEdge tries again
+			}
+			return err
+		}
+		return nil
+	}
+	return xray()
 }
 
 // collect adds the traffic since the previous reading to unsent.

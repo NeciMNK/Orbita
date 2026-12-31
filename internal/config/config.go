@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -33,6 +34,11 @@ const (
 
 	defaultBackupKeep = "14"
 	maxBackupKeep     = 1000
+
+	defaultNginxBin        = "nginx"
+	defaultNginxStreamConf = "/etc/nginx/streams-enabled/orbita-stream.conf"
+	defaultNginxHTTPConf   = "/etc/nginx/conf.d/orbita-http.conf"
+	defaultNginxHTTPSPort  = "4443"
 )
 
 // Config is the configuration shared by the panel and agent binaries.
@@ -51,6 +57,20 @@ type Config struct {
 
 	// XrayBin (XRAY_BIN) is the xray executable, used by the agent only.
 	XrayBin string
+
+	// NginxEnabled (ORBITA_NGINX_ENABLED) lets this process manage the Nginx of its server: an
+	// agent for its node, the panel for its own domains. It only allows it; whether a node uses
+	// Nginx is a setting of the cluster. The process needs the permissions that the installer
+	// grants, so it is off by default.
+	NginxEnabled bool
+	// NginxBin (ORBITA_NGINX_BIN) is the Nginx executable.
+	NginxBin string
+	// NginxStreamConf and NginxHTTPConf (ORBITA_NGINX_STREAM_CONF, ORBITA_NGINX_HTTP_CONF) are
+	// the generated files. nginx.conf must include them in its stream and http context.
+	NginxStreamConf string
+	NginxHTTPConf   string
+	// NginxHTTPSPort (ORBITA_NGINX_HTTPS_INTERNAL_PORT) is the loopback port on which Nginx ends TLS.
+	NginxHTTPSPort int
 
 	// The fields below are used by the panel only. AdminPass and AdminTOTPSecret
 	// are credentials, never log them.
@@ -150,6 +170,10 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 		AdminUser:        get("ORBITA_ADMIN_USER", ""),
 		AdminPass:        getenv("ORBITA_ADMIN_PASS"), // spaces may be part of a password
 		AdminTOTPSecret:  get("ORBITA_ADMIN_TOTP_SECRET", ""),
+
+		NginxBin:        get("ORBITA_NGINX_BIN", defaultNginxBin),
+		NginxStreamConf: get("ORBITA_NGINX_STREAM_CONF", defaultNginxStreamConf),
+		NginxHTTPConf:   get("ORBITA_NGINX_HTTP_CONF", defaultNginxHTTPConf),
 
 		PluginsDir:          get("ORBITA_PLUGINS_DIR", defaultPluginsDir),
 		CloudflareAPIToken:  get("ORBITA_CLOUDFLARE_API_TOKEN", ""),
@@ -259,6 +283,18 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 	cfg.BackupKeep, err = strconv.Atoi(get("ORBITA_BACKUP_KEEP", defaultBackupKeep))
 	if err != nil || cfg.BackupKeep < 1 || cfg.BackupKeep > maxBackupKeep {
 		return Config{}, fmt.Errorf("ORBITA_BACKUP_KEEP: must be a number from 1 to %d", maxBackupKeep)
+	}
+	if cfg.NginxEnabled, err = strconv.ParseBool(get("ORBITA_NGINX_ENABLED", "false")); err != nil {
+		return Config{}, errors.New("ORBITA_NGINX_ENABLED: must be true or false")
+	}
+	// Nginx resolves relative paths against its own prefix, so both programs could mean
+	// different files.
+	if !path.IsAbs(cfg.NginxStreamConf) || !path.IsAbs(cfg.NginxHTTPConf) || cfg.NginxStreamConf == cfg.NginxHTTPConf {
+		return Config{}, errors.New("ORBITA_NGINX_STREAM_CONF, ORBITA_NGINX_HTTP_CONF: must be two different absolute paths")
+	}
+	cfg.NginxHTTPSPort, err = strconv.Atoi(get("ORBITA_NGINX_HTTPS_INTERNAL_PORT", defaultNginxHTTPSPort))
+	if err != nil || cfg.NginxHTTPSPort < 1024 || cfg.NginxHTTPSPort > 65535 {
+		return Config{}, errors.New("ORBITA_NGINX_HTTPS_INTERNAL_PORT: must be a port from 1024 to 65535")
 	}
 	if cfg.NodeName == "" {
 		name, err := hostname()

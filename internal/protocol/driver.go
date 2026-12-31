@@ -78,6 +78,9 @@ type Host struct {
 	Domain           string
 	Port             int
 	IsWhitelistRelay bool
+	// PlainHTTP renders clients of a WebSocket or XHTTP inbound without TLS. It is only meant for
+	// paths that Nginx serves on port 80; the inbound itself still has to be a valid TLS one.
+	PlainHTTP bool
 	// Inbound is the inbound that terminates the connection. For an allowlist
 	// relay this is the exit inbound, because relays only forward TCP.
 	Inbound Inbound

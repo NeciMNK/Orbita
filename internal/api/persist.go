@@ -36,6 +36,7 @@ import (
 	"github.com/NeciMNK/orbita/internal/atomicfile"
 	"github.com/NeciMNK/orbita/internal/backup"
 	"github.com/NeciMNK/orbita/internal/billing"
+	"github.com/NeciMNK/orbita/internal/edgeproxy"
 	"github.com/NeciMNK/orbita/internal/homenet"
 	"github.com/NeciMNK/orbita/internal/netproxy"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
@@ -103,6 +104,7 @@ type stateDocument struct {
 
 	TrafficHistory []billing.UserTrafficPeriod `json:"traffic_history"`
 	Alerts         *alerts.Config              `json:"alerts"`
+	EdgeProxy      *edgeproxy.Settings         `json:"edge_proxy"`
 
 	Nodes        []nodecontrol.NodeRecord `json:"nodes"`
 	Certificates []acme.Certificate       `json:"certificates"` // for information, see above
@@ -343,6 +345,19 @@ func (s *MemoryStore) restore(doc *stateDocument) error {
 		}
 		s.alertConfig = config
 	}
+	if doc.EdgeProxy != nil {
+		settings, err := doc.EdgeProxy.Normalize()
+		if err != nil {
+			return fmt.Errorf("edge_proxy: %w", err)
+		}
+		s.edgeProxy = settings
+	} else {
+		// The file is from an older version. The default is meant for new nodes: existing ones
+		// have clients with their current ports, so an update must not move them.
+		for _, n := range doc.Nodes {
+			s.edgeProxy.NodeOverrides[n.ID] = false
+		}
+	}
 	for _, inv := range doc.Invites {
 		s.invites[inv.Code] = invite{inviterID: inv.InviterID, expiresAt: inv.ExpiresAt}
 	}
@@ -433,7 +448,8 @@ func (s *MemoryStore) collect(doc *stateDocument) {
 	doc.Billing.Credits, doc.Billing.FreePlanClaims = s.credit.Export(), s.freePlans.Export()
 	doc.Billing.Settings, doc.Billing.TrafficPeriod = s.billingSettings, s.trafficPeriod
 	doc.Billing.Downgraded = maps.Clone(s.downgraded)
-	config := s.alertConfig
+	config, edge := s.alertConfig, s.edgeProxy
+	doc.EdgeProxy = &edge
 	doc.TrafficHistory, doc.Alerts = s.traffic.Export(), &config
 	doc.Invites = make([]inviteRecord, 0, len(s.invites))
 	for code, inv := range s.invites {

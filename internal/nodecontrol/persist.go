@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NeciMNK/orbita/internal/edgeproxy"
 	"github.com/NeciMNK/orbita/internal/protocol"
 )
 
@@ -28,16 +29,17 @@ type NodeRecord struct {
 	Spec      NodeSpec  `json:"spec"`
 	CreatedAt time.Time `json:"created_at"`
 	// CertIssuedAt keeps older certificates of the node revoked after a restart.
-	CertIssuedAt  time.Time       `json:"cert_issued_at,omitzero"` // zero means not enrolled
-	ConfigVersion int64           `json:"config_version"`
-	Config        json.RawMessage `json:"config,omitempty"` // desired Xray config
-	Inbounds      []InboundRecord `json:"inbounds,omitempty"`
-	LastSeenAt    time.Time       `json:"last_seen_at,omitzero"`
-	Heartbeat     HeartbeatReport `json:"heartbeat"`
-	Boots         []BootRecord    `json:"boots,omitempty"` // oldest first
-	UplinkBytes   int64           `json:"uplink_bytes"`
-	DownlinkBytes int64           `json:"downlink_bytes"`
-	RemoteIP      string          `json:"remote_ip,omitempty"`
+	CertIssuedAt  time.Time        `json:"cert_issued_at,omitzero"` // zero means not enrolled
+	ConfigVersion int64            `json:"config_version"`
+	Config        json.RawMessage  `json:"config,omitempty"`     // desired Xray config
+	EdgeProxy     *edgeproxy.Files `json:"edge_proxy,omitempty"` // belongs to Config
+	Inbounds      []InboundRecord  `json:"inbounds,omitempty"`
+	LastSeenAt    time.Time        `json:"last_seen_at,omitzero"`
+	Heartbeat     HeartbeatReport  `json:"heartbeat"`
+	Boots         []BootRecord     `json:"boots,omitempty"` // oldest first
+	UplinkBytes   int64            `json:"uplink_bytes"`
+	DownlinkBytes int64            `json:"downlink_bytes"`
+	RemoteIP      string           `json:"remote_ip,omitempty"`
 	// Down tells that the outage of the node was announced. Without it, a restart of the
 	// panel during the outage would announce it again.
 	Down bool `json:"down,omitempty"`
@@ -74,7 +76,7 @@ func (h *Hub) Export(visit func(nodes []NodeRecord)) {
 	for _, n := range h.nodes {
 		r := NodeRecord{
 			ID: n.id, Spec: n.spec, CreatedAt: n.createdAt, CertIssuedAt: n.certIssued,
-			ConfigVersion: n.version, Config: n.config, // replaced on changes, never modified
+			ConfigVersion: n.version, Config: n.config, EdgeProxy: n.edge, // replaced on changes, never modified
 			LastSeenAt: n.lastSeen, Heartbeat: n.heartbeat, UplinkBytes: n.uplink, DownlinkBytes: n.downlink,
 			RemoteIP: n.remoteIP, Down: n.declared == declaredDown,
 		}
@@ -130,7 +132,7 @@ func (h *Hub) Restore(nodes []NodeRecord) error {
 			if err := json.Compact(&compact, r.Config); err != nil {
 				return fmt.Errorf("node %s: config: %w", r.ID, err)
 			}
-			n.config = compact.Bytes()
+			n.config, n.edge = compact.Bytes(), r.EdgeProxy
 		}
 		for _, in := range r.Inbounds {
 			users := make([]protocol.UserCredential, 0, len(in.Users))

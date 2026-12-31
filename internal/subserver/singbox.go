@@ -74,6 +74,9 @@ func newSingboxOutbound(n *node) singboxOutbound {
 	if n.security == "reality" {
 		out.TLS.Reality = &singboxReality{Enabled: true, PublicKey: n.publicKey, ShortID: n.shortID}
 	}
+	if n.security == "none" {
+		out.TLS = nil // see Host.EdgePlainHTTP
+	}
 	if n.network == "ws" {
 		out.Transport = &singboxTransport{Type: "ws", Path: n.wsPath, Headers: map[string]string{"Host": n.wsHost}}
 	}

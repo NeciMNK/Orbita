@@ -50,6 +50,11 @@ type Host struct {
 	// Offline tells that the exit node is down. The host stays in the list, because the
 	// panel may be wrong, but the auto-selector avoids it.
 	Offline bool
+	// EdgePort is the public port if Nginx fronts the exit node: 443, or 80 for a path that is
+	// offered without TLS (EdgePlainHTTP). It replaces Host.Port, because the inbound then listens
+	// on loopback only. 0 means that clients connect to Host.Port.
+	EdgePort      int
+	EdgePlainHTTP bool
 }
 
 // node is one host rendered for one user.
@@ -167,7 +172,7 @@ type endpoint struct {
 	credential  string // VLESS UUID or Trojan password
 	flow        string
 	network     string // "tcp", "ws" or "xhttp"
-	security    string // "tls" or "reality"
+	security    string // "tls", "reality" or "none"
 	sni         string
 	fingerprint string
 	alpn        []string
@@ -256,6 +261,9 @@ func renderNode(registry *protocol.Registry, host Host, vlessUUID, slug, name st
 	driver, ok := registry.Get(host.Inbound.Protocol)
 	if !ok {
 		return nil, fmt.Errorf("unknown protocol %q", host.Inbound.Protocol)
+	}
+	if host.EdgePort != 0 {
+		host.Port, host.PlainHTTP = host.EdgePort, host.EdgePlainHTTP
 	}
 	seed := vlessUUID + "|" + host.Domain
 	if sni := selectSNI(host.Inbound.SNIPool, seed); sni != "" {

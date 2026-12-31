@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/NeciMNK/orbita/internal/cluster"
+	"github.com/NeciMNK/orbita/internal/edgeproxy"
 	"github.com/NeciMNK/orbita/internal/pki"
 	"github.com/NeciMNK/orbita/internal/protocol"
 )
@@ -102,8 +103,9 @@ type nodeState struct {
 	// the certificate of a lost or reinstalled server.
 	certIssued time.Time
 
-	version int64           // desired config version
-	config  json.RawMessage // desired config; nil if this master has none
+	version int64            // desired config version
+	config  json.RawMessage  // desired config; nil if this master has none
+	edge    *edgeproxy.Files // Nginx files that belong to config; may be nil
 	// inbounds and overlay are the two sources of config. They are kept because each is
 	// set on its own, while the config is always rendered from both.
 	inbounds []NodeInbound
@@ -228,14 +230,15 @@ func (h *Hub) addNode(id string, spec NodeSpec) *nodeState {
 	return n
 }
 
-// setConfig stores config under a new version if it differs from the current
-// one. It requires h.mu to be held.
-func (n *nodeState) setConfig(config json.RawMessage) {
-	if n.config != nil && bytes.Equal(n.config, config) {
+// setConfig stores config and the Nginx files under a new version if one of them differs
+// from the current one. It requires h.mu to be held.
+func (n *nodeState) setConfig(config json.RawMessage, edge *edgeproxy.Files) {
+	sameEdge := n.edge == edge || n.edge != nil && edge != nil && *n.edge == *edge
+	if n.config != nil && bytes.Equal(n.config, config) && sameEdge {
 		return
 	}
 	n.version++
-	n.config = config
+	n.config, n.edge = config, edge
 }
 
 // RegisterNode adds a node before its server exists. It stays offline until it
@@ -349,7 +352,7 @@ func (h *Hub) Enroll(req JoinRequest) (JoinResponse, error) {
 		if err != nil {
 			return JoinResponse{}, err
 		}
-		n.setConfig(config)
+		n.setConfig(config, n.overlay.edgeFiles())
 	}
 	delete(h.tokens, key)
 	n.certIssued = cert.NotBefore
@@ -380,7 +383,7 @@ func (h *Hub) SetInbounds(nodeID string, inbounds []NodeInbound) error {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	n.inbounds = slices.Clone(inbounds)
-	n.setConfig(config)
+	n.setConfig(config, n.overlay.edgeFiles())
 	h.changed()
 	return nil
 }
@@ -411,7 +414,7 @@ func (h *Hub) SetOverlay(nodeID string, overlay Overlay) error {
 	}
 	n.overlay, n.restored = overlay, false
 	if n.config != nil {
-		n.setConfig(config)
+		n.setConfig(config, overlay.edgeFiles())
 	}
 	h.changed()
 	return nil
@@ -468,6 +471,9 @@ func (h *Hub) Sync(cert *x509.Certificate, report HeartbeatReport) (DesiredState
 	report.OnlineUsers = max(report.OnlineUsers, 0)
 	report.AgentVersion = truncate(report.AgentVersion, maxVersionLength)
 	report.ConfigError = truncate(report.ConfigError, maxErrorLength)
+	if report.EdgeProxyPort < 1024 || report.EdgeProxyPort > 65535 {
+		report.EdgeProxyPort = 0 // the port ends up in the configuration of the node
+	}
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -495,7 +501,7 @@ func (h *Hub) Sync(cert *x509.Certificate, report HeartbeatReport) (DesiredState
 	state := DesiredState{ConfigVersion: n.version, Probes: h.probesFor(n), SpeedTest: n.speedWanted}
 	n.speedWanted = false
 	if report.AppliedConfigVersion != n.version {
-		state.XrayConfig = n.config
+		state.XrayConfig, state.EdgeProxy = n.config, n.edge
 	}
 	return state, nil
 }
@@ -575,6 +581,7 @@ func (h *Hub) view(n *nodeState) Node {
 		ConfigError: n.heartbeat.ConfigError, AgentVersion: n.heartbeat.AgentVersion,
 		UplinkBytes: n.uplink, DownlinkBytes: n.downlink, CreatedAt: n.createdAt,
 		RemoteIP: n.remoteIP, PeerProbes: h.peerProbes(n),
+		EdgeProxyPort: n.heartbeat.EdgeProxyPort, EdgeProxyActive: n.heartbeat.EdgeProxyActive,
 	}
 	if n.lastSeen.IsZero() {
 		return out
