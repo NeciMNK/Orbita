@@ -84,19 +84,20 @@ type Cloudflare struct {
 var _ ports.DNSProvider = (*Cloudflare)(nil)
 
 // NewCloudflare returns a provider for an API token, which should be limited to editing
-// the DNS records of the relay zones.
-func NewCloudflare(apiToken string) (*Cloudflare, error) {
+// the DNS records of the relay zones. The base client supplies the transport, normally that
+// of the outbound proxy; nil means the default transport. It is copied, not changed.
+func NewCloudflare(apiToken string, base *http.Client) (*Cloudflare, error) {
 	if apiToken == "" || strings.ContainsFunc(apiToken, func(r rune) bool { return r <= ' ' || r > '~' }) {
 		return nil, errors.New("the Cloudflare API token must be non-empty printable ASCII without spaces")
 	}
-	return &Cloudflare{
-		token: apiToken, baseURL: cloudflareAPI,
-		client: &http.Client{
-			Timeout: cloudflareTimeout,
-			// The API does not redirect. Following one could carry the token elsewhere.
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
-	}, nil
+	var client http.Client
+	if base != nil {
+		client = *base
+	}
+	client.Timeout = cloudflareTimeout
+	// The API does not redirect. Following one could carry the token elsewhere.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return &Cloudflare{token: apiToken, baseURL: cloudflareAPI, client: &client}, nil
 }
 
 // cloudflareRecord is a DNS record in requests and responses.

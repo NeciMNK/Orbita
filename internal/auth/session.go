@@ -32,11 +32,13 @@ type Permission int
 // Permissions checked by Guard.Require. The zero value is granted to nobody, so
 // a forgotten permission locks a route instead of opening it.
 const (
-	PermRead  Permission = iota + 1 // view resources and manage the own session
-	PermWrite                       // change resources
-	PermAudit                       // read the audit log
-	PermCluster                     // change which master leads
-	PermImport                      // import users together with their credentials
+	PermRead              Permission = iota + 1 // view resources and manage the own session
+	PermWrite                                   // change resources
+	PermAudit                                   // read the audit log
+	PermCluster                                 // change which master leads
+	PermImport                                  // import users together with their credentials
+	PermSettings                                // change how the panel itself reaches the internet
+	PermDeleteCertificate                       // delete a TLS certificate with its private key
 )
 
 // Can reports whether the role grants a permission. Unknown roles and
@@ -44,10 +46,11 @@ const (
 //
 // Operators manage everything that users see. Moving the leadership can interrupt the
 // panel for all admins, and an import sets the credentials of any number of users, so
-// both are reserved for owners.
+// both are reserved for owners. So are the outbound proxy, through which all credentials for
+// external APIs travel, and deleting a certificate, which can take down HTTPS endpoints.
 func (r Role) Can(p Permission) bool {
 	switch p {
-	case PermCluster, PermImport:
+	case PermCluster, PermImport, PermSettings, PermDeleteCertificate:
 		return r == RoleOwner
 	case PermRead:
 		return r == RoleOwner || r == RoleOperator || r == RoleViewer

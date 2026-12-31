@@ -15,7 +15,7 @@ export function useSession(): Session {
   return session;
 }
 
-/** Whether the admin may change which master leads. */
+/** Whether the admin may do what is reserved for owners, such as moving the leadership. */
 export function isOwner(session: Session): boolean {
   return session.role === 'owner';
 }

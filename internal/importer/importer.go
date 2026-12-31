@@ -28,9 +28,10 @@ var ErrInvalidBundle = errors.New("invalid import bundle")
 var (
 	uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 	// tokenPattern equals the check of the subscription server. A token that it refuses
-	// would be imported and then answer 404. 22 characters are the least that can hold
-	// 128 bits, the minimum for a link that works without a password.
-	tokenPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{22,128}$`)
+	// would be imported and then answer 404. The minimum of 16 characters admits the links
+	// of older installations, so that their users need no new subscription. Tokens that the
+	// panel creates itself are longer and always hold at least 128 bits.
+	tokenPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
 )
 
 // Bundle is the import document.
@@ -82,7 +83,7 @@ func (u User) validate() string {
 	case !uuidPattern.MatchString(u.VLESSUUID):
 		return "vless_uuid is not a UUID"
 	case !tokenPattern.MatchString(u.SubToken):
-		return "sub_token must have 22-128 characters of A-Z, a-z, 0-9, - and _"
+		return "sub_token must have 16-128 characters of A-Z, a-z, 0-9, - and _"
 	case !slices.Contains([]string{"active", "disabled", "expired", "limited"}, u.Status):
 		return "status must be active, disabled, expired or limited"
 	case u.ExpireAt != nil && (u.ExpireAt.UTC().Year() < 1970 || u.ExpireAt.UTC().Year() > 9999):

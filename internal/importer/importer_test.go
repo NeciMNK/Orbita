@@ -185,6 +185,21 @@ func TestInvalidUsersDoNotStopOthers(t *testing.T) {
 	}
 }
 
+// TestTokenLength covers both ends of the accepted range. Tokens of 16 characters come from
+// older installations.
+func TestTokenLength(t *testing.T) {
+	for length, want := range map[int]int{15: 0, 16: 1, 22: 1, 128: 1, 129: 0} {
+		u := alice
+		u.SubToken = strings.Repeat("a", length)
+		target := &memory{}
+		if report := run(t, target, ModeApply, u); report.Created != want || report.Invalid != 1-want {
+			t.Errorf("%d characters: got %+v", length, report)
+		} else if want == 1 && target.users[0].SubToken != u.SubToken {
+			t.Errorf("%d characters: the token was changed", length)
+		}
+	}
+}
+
 func TestRejectsBadBundles(t *testing.T) {
 	for _, text := range []string{"", "[]", "{", `{"version":1,"users":[{"expires_at":null}]}`, `{"version":1}{}`} {
 		if _, err := Decode(strings.NewReader(text)); !errors.Is(err, ErrInvalidBundle) {

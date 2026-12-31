@@ -13,6 +13,7 @@ import {
   LinkOutlined,
   LogoutOutlined,
   NodeIndexOutlined,
+  SafetyCertificateOutlined,
   TeamOutlined,
   WalletOutlined,
 } from '@ant-design/icons';
@@ -35,6 +36,7 @@ import type { Session } from './api/client';
 import { LoadError } from './components/LoadError';
 import { SessionContext, canWrite } from './hooks/useSession';
 import { AuditLogsPage } from './pages/AuditLogsPage';
+import { CertificatesPage } from './pages/CertificatesPage';
 import { ClusterPage } from './pages/ClusterPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { HomeNetworksPage } from './pages/HomeNetworksPage';
@@ -67,6 +69,12 @@ const PAGES: Page[] = [
   { key: 'home-networks', label: 'Home networks', icon: <HomeOutlined />, component: HomeNetworksPage },
   { key: 'topology', label: 'Topology', icon: <ApartmentOutlined />, component: TopologyPage },
   { key: 'cluster', label: 'Cluster', icon: <ClusterOutlined />, component: ClusterPage },
+  {
+    key: 'certificates',
+    label: 'Certificates',
+    icon: <SafetyCertificateOutlined />,
+    component: CertificatesPage,
+  },
   { key: 'protocols', label: 'Protocols', icon: <ApiOutlined />, component: ProtocolsPage },
   {
     key: 'subscriptions',

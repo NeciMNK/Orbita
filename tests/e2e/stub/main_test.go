@@ -73,7 +73,7 @@ func TestPanelProviderUpdatesZone(t *testing.T) {
 		IP: netip.MustParseAddr("192.175.48.22"), TTL: ports.RelayRecordTTL,
 	}
 
-	intruder, err := wlrelay.NewCloudflare("wrong-token")
+	intruder, err := wlrelay.NewCloudflare("wrong-token", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestPanelProviderUpdatesZone(t *testing.T) {
 		t.Error("a wrong token was accepted")
 	}
 
-	provider, err := wlrelay.NewCloudflare(testToken)
+	provider, err := wlrelay.NewCloudflare(testToken, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

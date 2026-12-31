@@ -117,6 +117,18 @@ Install relays with [`deploy/wl-relay`](deploy/wl-relay/README.md). Publish the 
 | --- | --- |
 | `ORBITA_CLOUDFLARE_API_TOKEN` | API token that may edit DNS records in the relay zones. Without it, `swap-relay-ip` answers 503 |
 
+## TLS Certificates & Outbound Proxy
+
+"Certificates" in the web UI issues Let's Encrypt certificates, including wildcards, through Cloudflare DNS and renews them 30 days before they expire. The files are written to `$ORBITA_DATA_DIR/certs/<id>/` as `fullchain.pem` and `privkey.pem`. The panel does not reload the web server that uses them. A Cloudflare token entered with a certificate is stored in the same directory with mode `0600`, because renewals need it.
+
+| Variable | Meaning |
+| --- | --- |
+| `ORBITA_CF_API_TOKEN` | Default Cloudflare token for certificates. It needs permission to edit DNS records |
+| `ORBITA_OUTBOUND_PROXY` | `http`, `https`, `socks5` or `socks5h` URL for the panel's own requests to Let's Encrypt, Cloudflare and Telegram |
+| `ORBITA_OUTBOUND_NO_PROXY` | Comma-separated CIDRs and host names that are reached directly. Private networks always are |
+
+A proxy saved in the web UI is kept in `$ORBITA_DATA_DIR/proxy.json` and wins over both variables. `ORBITA_TG_PROXY` wins over it for the bot.
+
 ## Home Networks
 
 A home network connects a private LAN to a node through WireGuard, OpenVPN or L2TP/IPsec. Nobody can reach it until an access rule allows a user or squad. See [`spec/features/home-networks-and-ha.md`](spec/features/home-networks-and-ha.md).

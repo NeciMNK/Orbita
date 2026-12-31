@@ -470,7 +470,7 @@ func newCloudflareTest(t *testing.T, handler http.Handler) *Cloudflare {
 	t.Helper()
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	c, err := NewCloudflare(testToken)
+	c, err := NewCloudflare(testToken, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -585,7 +585,7 @@ func TestCloudflareRejectsAnswers(t *testing.T) {
 			}
 		})
 	}
-	if _, err := NewCloudflare("a\nb"); err == nil {
+	if _, err := NewCloudflare("a\nb", nil); err == nil {
 		t.Error("a token with a line break was accepted")
 	}
 }

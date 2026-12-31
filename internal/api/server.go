@@ -26,10 +26,12 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/NeciMNK/orbita/internal/acme"
 	"github.com/NeciMNK/orbita/internal/auth"
 	"github.com/NeciMNK/orbita/internal/billing"
 	"github.com/NeciMNK/orbita/internal/cluster"
 	"github.com/NeciMNK/orbita/internal/importer"
+	"github.com/NeciMNK/orbita/internal/netproxy"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 	"github.com/NeciMNK/orbita/internal/ports"
 	"github.com/NeciMNK/orbita/internal/protocol"
@@ -64,6 +66,11 @@ type Options struct {
 	// Webhooks may be nil; the webhook routes then do not exist. The caller connects it
 	// to the store with MemoryStore.OnEvent and closes it.
 	Webhooks *webhooks.Dispatcher
+	// Certificates may be nil; the certificate routes then do not exist. The caller runs its
+	// renewal loop and closes it.
+	Certificates *acme.Manager
+	// Proxy may be nil; the routes for the outbound proxy then do not exist.
+	Proxy *netproxy.Manager
 	// Profiles are the regional domain lists that routing presets may refer to.
 	Profiles routingpreset.Profiles
 	Logger   *slog.Logger // defaults to slog.Default()
@@ -186,6 +193,16 @@ func NewHandler(opts Options) http.Handler {
 	if opts.Cluster != nil {
 		mux.Handle("GET /api/v1/cluster/masters", require(auth.PermRead, s.listMasters))
 		mux.Handle("POST /api/v1/cluster/transfer", require(auth.PermCluster, s.transferLeadership))
+	}
+	if opts.Proxy != nil {
+		mux.Handle("GET /api/v1/settings/proxy", require(auth.PermRead, s.getProxy))
+		mux.Handle("PUT /api/v1/settings/proxy", require(auth.PermSettings, s.updateProxy))
+	}
+	if opts.Certificates != nil {
+		mux.Handle("GET /api/v1/certificates", require(auth.PermRead, s.listCertificates))
+		mux.Handle("POST /api/v1/certificates", require(auth.PermWrite, s.createCertificate))
+		mux.Handle("POST /api/v1/certificates/{id}/renew", require(auth.PermWrite, s.renewCertificate))
+		mux.Handle("DELETE /api/v1/certificates/{id}", require(auth.PermDeleteCertificate, s.deleteCertificate))
 	}
 	return mux
 }
@@ -415,12 +432,14 @@ func (s *server) requireJSON(w http.ResponseWriter, r *http.Request) bool {
 
 func (s *server) writeStoreError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, errNotFound), errors.Is(err, billing.ErrPlanNotFound), errors.Is(err, webhooks.ErrNotFound):
+	case errors.Is(err, errNotFound), errors.Is(err, billing.ErrPlanNotFound), errors.Is(err, webhooks.ErrNotFound),
+		errors.Is(err, acme.ErrNotFound):
 		s.writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, errConflict), errors.Is(err, billing.ErrNameTaken), errors.Is(err, webhooks.ErrTooMany):
+	case errors.Is(err, errConflict), errors.Is(err, billing.ErrNameTaken), errors.Is(err, webhooks.ErrTooMany),
+		errors.Is(err, acme.ErrBusy), errors.Is(err, acme.ErrTooMany):
 		s.writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errInvalidReference), errors.Is(err, billing.ErrInvalid), errors.Is(err, webhooks.ErrInvalid),
-		errors.Is(err, importer.ErrInvalidBundle):
+		errors.Is(err, importer.ErrInvalidBundle), errors.Is(err, acme.ErrInvalid), errors.Is(err, netproxy.ErrInvalid):
 		s.writeError(w, http.StatusBadRequest, err.Error())
 	default:
 		s.Logger.Error("store operation failed", "error", err)

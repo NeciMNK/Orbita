@@ -312,7 +312,8 @@ func TestRBACMatrix(t *testing.T) {
 			want   int
 		}{
 			{PermRead, "GET", tt.read}, {PermWrite, "POST", tt.write},
-			{PermAudit, "GET", tt.audit}, {PermCluster, "POST", tt.cluster}, {Permission(0), "GET", no},
+			{PermAudit, "GET", tt.audit}, {PermCluster, "POST", tt.cluster},
+			{PermSettings, "PUT", tt.cluster}, {PermDeleteCertificate, "DELETE", tt.cluster}, {Permission(0), "GET", no},
 		} {
 			if got := g.status(check.perm, check.method, token, csrf, csrf); got != check.want {
 				t.Errorf("role %q, permission %d: got %d, want %d", tt.role, check.perm, got, check.want)

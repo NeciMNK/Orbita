@@ -83,11 +83,16 @@ type fakeSource struct {
 	account  Account
 	settings Settings
 	catalog  Catalog
-	loads    int // number of Catalog calls
+	loads    int    // number of Catalog calls
+	token    string // replaces testToken if set
 }
 
 func (s *fakeSource) Subscription(token string) (Account, Settings, bool) {
-	return s.account, s.settings, token == testToken
+	want := testToken
+	if s.token != "" {
+		want = s.token
+	}
+	return s.account, s.settings, token == want
 }
 
 func (s *fakeSource) Catalog(string) Catalog {
@@ -555,6 +560,20 @@ func TestNoUsableHost(t *testing.T) {
 	for format, want := range map[string]int{"xray": 200, "uri": 200, "singbox": 503, "clash": 503} {
 		if got := s.get("/sub/" + testToken + "?format=" + format).Code; got != want {
 			t.Errorf("%s: got status %d, want %d", format, got, want)
+		}
+	}
+}
+
+// TestTokenLength lets the source accept every token, so that only the length check of the
+// handler can refuse one.
+func TestTokenLength(t *testing.T) {
+	for length, want := range map[int]int{
+		15: http.StatusNotFound, 16: http.StatusOK, 128: http.StatusOK, 129: http.StatusNotFound,
+	} {
+		s := newTestServer(t)
+		s.source.token = strings.Repeat("a", length)
+		if got := s.get("/sub/" + s.source.token + "?format=uri").Code; got != want {
+			t.Errorf("%d characters: got status %d, want %d", length, got, want)
 		}
 	}
 }

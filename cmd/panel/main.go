@@ -28,10 +28,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/NeciMNK/orbita/internal/acme"
 	"github.com/NeciMNK/orbita/internal/api"
 	"github.com/NeciMNK/orbita/internal/auth"
 	"github.com/NeciMNK/orbita/internal/cluster"
 	"github.com/NeciMNK/orbita/internal/config"
+	"github.com/NeciMNK/orbita/internal/netproxy"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 	"github.com/NeciMNK/orbita/internal/pki"
 	"github.com/NeciMNK/orbita/internal/ports"
@@ -183,11 +185,31 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	go masters.Run(ctx, hub.MasterID())
 
+	// Carries the panel's own requests to Cloudflare, the certificate authority and Telegram.
+	// It follows later changes of the setting, so everything below may keep its client.
+	outbound, err := netproxy.NewManager(netproxy.Config{
+		Enabled: cfg.OutboundProxy != "", URL: cfg.OutboundProxy, NoProxy: cfg.OutboundNoProxy,
+	}, filepath.Join(cfg.DataDir, "proxy.json"))
+	if err != nil {
+		return fmt.Errorf("outbound proxy: %w", err)
+	}
+	logger.Info("outbound proxy", "setting", outbound.GetRedacted().String())
+
+	certificates, err := acme.New(ctx, acme.Options{
+		DataDir: cfg.DataDir, Client: outbound.Client(0), DNSAPIToken: cfg.ACMECloudflareToken,
+		PropagationDelay: acme.DefaultPropagationDelay, Logger: logger,
+	})
+	if err != nil {
+		return err
+	}
+	// Waits until canceled orders have removed their DNS records.
+	defer certificates.Close()
+
 	// Assigned only on success, so that the interface stays nil without a token. The API
 	// then answers relay IP swaps with 503.
 	var dns ports.DNSProvider
 	if cfg.CloudflareAPIToken != "" {
-		cloudflare, err := wlrelay.NewCloudflare(cfg.CloudflareAPIToken)
+		cloudflare, err := wlrelay.NewCloudflare(cfg.CloudflareAPIToken, outbound.Client(0)) // sets its own timeout
 		if err != nil {
 			return fmt.Errorf("ORBITA_CLOUDFLARE_API_TOKEN: %w", err)
 		}
@@ -201,7 +223,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		}
 		if bot, err = tgbot.New(tgbot.Options{
 			Token: cfg.TGBotToken, AdminIDs: cfg.TGAdminIDs, Proxy: cfg.TGProxy, Logger: logger,
-			Backend: api.NewTelegramBackend(store, cfg.SubPublicURL),
+			Backend: api.NewTelegramBackend(store, cfg.SubPublicURL), Transport: outbound.Transport(),
 		}); err != nil {
 			return fmt.Errorf("ORBITA_TG_BOT_TOKEN: %w", err)
 		}
@@ -230,9 +252,11 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			Routing:         routes,
 			Cluster:         masters,
 			Profiles:        profiles,
-			PublicURL:      cfg.PublicURL,
+			PublicURL:       cfg.PublicURL,
 			Shutdown:        ctx.Done(),
 			Webhooks:        hooks,
+			Certificates:    certificates,
+			Proxy:           outbound,
 		})),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -275,6 +299,8 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		go bot.Run(ctx) // holds no resources and ends with ctx
 		logger.Info("Telegram bot started", "admins", len(cfg.TGAdminIDs), "proxy", cfg.TGProxy != nil)
 	}
+	// Started only now, so that a panel which fails to start orders no certificates.
+	go certificates.Run(ctx)
 	go func() { serveErr <- subServer.Serve(subListener) }()
 	go func() { serveErr <- server.Serve(listener) }()
 	logger.Info("panel started", "version", version, "addr", listener.Addr().String(),

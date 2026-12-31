@@ -77,8 +77,11 @@ type Options struct {
 	// Proxy carries all requests to Telegram, for servers from which the Bot API is not
 	// reachable. The schemes http, https, socks5 and socks5h are supported. It may
 	// contain credentials, never log it.
-	Proxy  *url.URL
-	Logger *slog.Logger // defaults to slog.Default()
+	Proxy *url.URL
+	// Transport carries the requests if Proxy is nil, normally the outbound proxy of the
+	// panel. If both are nil, the proxy variables of the process environment apply.
+	Transport http.RoundTripper
+	Logger    *slog.Logger // defaults to slog.Default()
 
 	// baseURL replaces the Telegram server in tests.
 	baseURL string
@@ -105,14 +108,20 @@ func New(opts Options) (*Bot, error) {
 	if opts.baseURL == "" {
 		opts.baseURL = defaultBaseURL
 	}
-	transport := &http.Transport{
-		Proxy: http.ProxyFromEnvironment, TLSHandshakeTimeout: sendTimeout, IdleConnTimeout: 90 * time.Second,
+	transport := opts.Transport
+	if transport == nil {
+		transport = &http.Transport{
+			Proxy: http.ProxyFromEnvironment, TLSHandshakeTimeout: sendTimeout, IdleConnTimeout: 90 * time.Second,
+		}
 	}
+	// The proxy of the bot is the more specific setting and wins over the one of the panel.
 	if opts.Proxy != nil {
 		if !slices.Contains([]string{"http", "https", "socks5", "socks5h"}, opts.Proxy.Scheme) || opts.Proxy.Host == "" {
 			return nil, errors.New("tgbot: the proxy must be an http, https, socks5 or socks5h URL")
 		}
-		transport.Proxy = http.ProxyURL(opts.Proxy)
+		transport = &http.Transport{
+			Proxy: http.ProxyURL(opts.Proxy), TLSHandshakeTimeout: sendTimeout, IdleConnTimeout: 90 * time.Second,
+		}
 	}
 	return &Bot{opts: opts, client: &http.Client{
 		Transport: transport,

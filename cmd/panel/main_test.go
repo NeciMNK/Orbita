@@ -16,8 +16,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NeciMNK/orbita/internal/acme"
 	"github.com/NeciMNK/orbita/internal/auth"
 	"github.com/NeciMNK/orbita/internal/cluster"
+	"github.com/NeciMNK/orbita/internal/netproxy"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 )
 
@@ -113,7 +115,8 @@ func TestNodeJoinsRunningPanel(t *testing.T) {
 		"SUB_LISTEN_ADDR": subAddr, "ORBITA_SUB_PUBLIC_URL": "", "ORBITA_REGIONAL_PROFILES": "", "DATABASE_URL": "", "NODE_NAME": "m1", "ORBITA_PUBLIC_URL": "",
 		"ORBITA_DATA_DIR": filepath.Join(t.TempDir(), "panel"), "ORBITA_ADMIN_USER": "", "ORBITA_ADMIN_PASS": password,
 		"ORBITA_ADMIN_TOTP_SECRET": "", "ORBITA_TRUSTED_PROXIES": "", "ORBITA_INSECURE_COOKIES": "true",
-		"ORBITA_MASTER_PRIORITY": "10",
+		"ORBITA_MASTER_PRIORITY": "10", "ORBITA_CF_API_TOKEN": "",
+		"ORBITA_OUTBOUND_PROXY": "socks5://user:hunter2@127.0.0.1:1", "ORBITA_OUTBOUND_NO_PROXY": "",
 	} {
 		t.Setenv(key, value)
 	}
@@ -170,6 +173,14 @@ func TestNodeJoinsRunningPanel(t *testing.T) {
 		}
 	}
 	call("POST", "/auth/login", map[string]string{"username": defaultAdminUser, "password": password}, new(any))
+	var proxy netproxy.Config
+	if call("GET", "/settings/proxy", nil, &proxy); !proxy.Enabled || proxy.URL != "socks5://user:***@127.0.0.1:1" {
+		t.Errorf("unexpected outbound proxy: %+v", proxy)
+	}
+	var certificates []acme.Certificate
+	if call("GET", "/certificates", nil, &certificates); certificates == nil || len(certificates) != 0 {
+		t.Errorf("unexpected certificates: %+v", certificates)
+	}
 	var token nodecontrol.JoinToken
 	call("POST", "/nodes/join-tokens", map[string]string{"name": "nl-1"}, &token)
 

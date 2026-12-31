@@ -47,6 +47,9 @@ func TestLoadValues(t *testing.T) {
 		"ORBITA_PLUGINS_DIR":       "/etc/orbita/plugins.d",
 
 		"ORBITA_CLOUDFLARE_API_TOKEN": "cf-token",
+		"ORBITA_CF_API_TOKEN":         "acme-token",
+		"ORBITA_OUTBOUND_PROXY":       "socks5h://127.0.0.1:1080",
+		"ORBITA_OUTBOUND_NO_PROXY":    "lan.example.com, 100.64.0.0/10,",
 		"ORBITA_MASTER_PRIORITY":      "10",
 
 		"ORBITA_ADMIN_USER":        "root",
@@ -78,8 +81,11 @@ func TestLoadValues(t *testing.T) {
 		RegionalProfiles: "/etc/orbita/regions.json",
 		PluginsDir:       "/etc/orbita/plugins.d",
 
-		CloudflareAPIToken: "cf-token",
-		MasterPriority:     10,
+		CloudflareAPIToken:  "cf-token",
+		ACMECloudflareToken: "acme-token",
+		OutboundProxy:       "socks5h://127.0.0.1:1080",
+		OutboundNoProxy:     []string{"lan.example.com", "100.64.0.0/10"},
+		MasterPriority:      10,
 
 		AdminUser:       "root",
 		AdminPass:       " spaces are kept ",

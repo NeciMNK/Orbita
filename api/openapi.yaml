@@ -1009,6 +1009,116 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /settings/proxy:
+    get:
+      summary: Get the proxy for requests of the panel itself
+      operationId: getProxyConfig
+      responses:
+        "200":
+          description: Current setting with the password masked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProxyConfig"
+    put:
+      summary: Replace the outbound proxy setting (owner)
+      description: |
+        Applies at once to requests to the certificate authority, Cloudflare and Telegram, and
+        from then on replaces the values of the environment. A password of `***` stands for the
+        stored one, if the rest of the URL is unchanged.
+      operationId: updateProxyConfig
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProxyConfig"
+      responses:
+        "200":
+          description: Saved setting with the password masked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProxyConfig"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /certificates:
+    get:
+      summary: List TLS certificates in creation order
+      description: Contains neither private keys nor API tokens.
+      operationId: listCertificates
+      responses:
+        "200":
+          description: Certificate list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Certificate"
+    post:
+      summary: Issue a TLS certificate through ACME DNS-01 (owner and operator)
+      description: Issuing continues in the background; follow the status in the list.
+      operationId: createCertificate
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCertificateRequest"
+      responses:
+        "202":
+          description: Accepted certificate with status `pending`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Certificate"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          description: There are too many certificates
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /certificates/{id}/renew:
+    post:
+      summary: Renew a certificate now, or repeat a failed issuance (owner and operator)
+      description: The old files stay in place until the new certificate has been verified.
+      operationId: renewCertificate
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/CertificateID"
+      responses:
+        "202":
+          description: Renewal started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Certificate"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/CertificateBusy"
+  /certificates/{id}:
+    delete:
+      summary: Delete a certificate with its files (owner)
+      description: The certificate is not revoked.
+      operationId: deleteCertificate
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/CertificateID"
+      responses:
+        "200":
+          $ref: "#/components/responses/Status"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/CertificateBusy"
   /plans:
     get:
       summary: List plans in creation order
@@ -1224,7 +1334,20 @@ components:
       schema:
         type: string
         format: uuid
+    CertificateID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: "^cert-[0-9a-f]{32}$"
   responses:
+    CertificateBusy:
+      description: The certificate is being issued right now
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     Status:
       description: The operation succeeded
       content:
@@ -2040,6 +2163,104 @@ components:
             home_network_id:
               type: string
               format: uuid
+    ProxyConfig:
+      type: object
+      required: [enabled, url, no_proxy]
+      properties:
+        enabled:
+          type: boolean
+        url:
+          type: string
+          maxLength: 2048
+          description: |
+            `scheme://[user:password@]host[:port]` with the scheme http, https, socks5 or
+            socks5h. May be empty while the proxy is disabled.
+        no_proxy:
+          type: array
+          maxItems: 100
+          description: |
+            CIDRs, IP addresses and host names with their subdomains that are reached directly.
+            Loopback, private and link-local networks always are.
+          items:
+            type: string
+    CreateCertificateRequest:
+      type: object
+      required: [domains, dns_zone_id]
+      properties:
+        domains:
+          type: array
+          minItems: 1
+          maxItems: 20
+          description: Host names, or wildcards such as `*.example.com`
+          items:
+            type: string
+        dns_zone_id:
+          type: string
+          pattern: "^[0-9a-f]{32}$"
+          description: Cloudflare zone that contains all domains
+        cloudflare_api_token:
+          type: string
+          writeOnly: true
+          description: |
+            Stored on the server for renewals and never returned. If left out, the token of
+            `ORBITA_CF_API_TOKEN` is used.
+        email:
+          type: string
+          description: Contact address for the certificate authority; may be empty
+        staging:
+          type: boolean
+          default: false
+          description: Use the test environment, whose certificates are not trusted
+        auto_renew:
+          type: boolean
+          default: true
+    Certificate:
+      type: object
+      required: [id, domains, provider, dns_zone_id, email, staging, auto_renew, status, not_before, not_after, last_error, cert_path, key_path, created_at]
+      properties:
+        id:
+          type: string
+        domains:
+          type: array
+          items:
+            type: string
+        provider:
+          type: string
+          enum: [cloudflare]
+        dns_zone_id:
+          type: string
+        email:
+          type: string
+        staging:
+          type: boolean
+        auto_renew:
+          type: boolean
+          description: Renew when less than 30 days are left
+        status:
+          type: string
+          enum: [pending, active, renewing, error]
+          description: |
+            `error` refers to the latest attempt. After a failed renewal the old certificate
+            stays in use until `not_after`.
+        not_before:
+          type: [string, "null"]
+          format: date-time
+          description: Null until the first success
+        not_after:
+          type: [string, "null"]
+          format: date-time
+        last_error:
+          type: string
+          description: Empty after a success
+        cert_path:
+          type: string
+          description: File with the certificate chain on the server
+        key_path:
+          type: string
+          description: File with the private key on the server
+        created_at:
+          type: string
+          format: date-time
     MasterNode:
       type: object
       required: [id, name, address, priority, role, replication_lag_ms, last_heartbeat_at, healthy]

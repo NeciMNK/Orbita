@@ -143,8 +143,10 @@ func (h *handler) routes() http.Handler {
 }
 
 var (
-	// tokenPattern covers 128 bits and more in base64url.
-	tokenPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{22,128}$`)
+	// tokenPattern only filters out what can never be a token, before the lookup. Its minimum
+	// of 16 characters equals that of the importer, which keeps the links of migrated users.
+	// The rate limit per IP address protects these shorter tokens against guessing.
+	tokenPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
 	hostPattern  = regexp.MustCompile(`^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?$`)
 )
 

@@ -70,8 +70,19 @@ type Config struct {
 	// CloudflareAPIToken (ORBITA_CLOUDFLARE_API_TOKEN) enables relay IP swaps through
 	// Cloudflare DNS. It is a credential, never log it.
 	CloudflareAPIToken string
+	// ACMECloudflareToken (ORBITA_CF_API_TOKEN) creates the DNS records that prove domain
+	// ownership to the certificate authority, unless a request brings its own token. It is
+	// separate from CloudflareAPIToken, so that each can be limited to its own zones. It is a
+	// credential, never log it.
+	ACMECloudflareToken string
+	// OutboundProxy (ORBITA_OUTBOUND_PROXY) is the proxy URL for requests of the panel itself.
+	// It is validated by internal/netproxy. It may contain credentials, never log it.
+	OutboundProxy string
+	// OutboundNoProxy (ORBITA_OUTBOUND_NO_PROXY, comma-separated) lists CIDRs and host
+	// suffixes that are reached directly.
+	OutboundNoProxy []string
 
-	AdminUser      string // ORBITA_ADMIN_USER, name of the initial owner
+	AdminUser       string // ORBITA_ADMIN_USER, name of the initial owner
 	AdminPass       string // ORBITA_ADMIN_PASS; empty means generate one
 	AdminTOTPSecret string // ORBITA_ADMIN_TOTP_SECRET, Base32; empty disables 2FA
 	// TrustedProxies (ORBITA_TRUSTED_PROXIES, comma-separated IPs or CIDRs) are
@@ -108,24 +119,26 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 		return fallback
 	}
 	cfg := Config{
-		PanelListenAddr: get("PANEL_LISTEN_ADDR", defaultPanelListenAddr),
-		SubListenAddr:   get("SUB_LISTEN_ADDR", defaultSubListenAddr),
-		DatabaseURL:     get("DATABASE_URL", ""),
-		NodeName:        get("NODE_NAME", ""),
-		DataDir:         get("ORBITA_DATA_DIR", defaultDataDir),
-		XrayBin:         get("XRAY_BIN", defaultXrayBin),
-		NodeListenAddr:  get("NODE_LISTEN_ADDR", defaultNodeListenAddr),
-		PublicURL:       strings.TrimRight(get("ORBITA_PUBLIC_URL", ""), "/"),
-		SubPublicURL:    strings.TrimRight(get("ORBITA_SUB_PUBLIC_URL", ""), "/"),
+		PanelListenAddr:  get("PANEL_LISTEN_ADDR", defaultPanelListenAddr),
+		SubListenAddr:    get("SUB_LISTEN_ADDR", defaultSubListenAddr),
+		DatabaseURL:      get("DATABASE_URL", ""),
+		NodeName:         get("NODE_NAME", ""),
+		DataDir:          get("ORBITA_DATA_DIR", defaultDataDir),
+		XrayBin:          get("XRAY_BIN", defaultXrayBin),
+		NodeListenAddr:   get("NODE_LISTEN_ADDR", defaultNodeListenAddr),
+		PublicURL:        strings.TrimRight(get("ORBITA_PUBLIC_URL", ""), "/"),
+		SubPublicURL:     strings.TrimRight(get("ORBITA_SUB_PUBLIC_URL", ""), "/"),
 		RegionalProfiles: get("ORBITA_REGIONAL_PROFILES", ""),
-		AdminUser:       get("ORBITA_ADMIN_USER", ""),
-		AdminPass:       getenv("ORBITA_ADMIN_PASS"), // spaces may be part of a password
-		AdminTOTPSecret: get("ORBITA_ADMIN_TOTP_SECRET", ""),
+		AdminUser:        get("ORBITA_ADMIN_USER", ""),
+		AdminPass:        getenv("ORBITA_ADMIN_PASS"), // spaces may be part of a password
+		AdminTOTPSecret:  get("ORBITA_ADMIN_TOTP_SECRET", ""),
 
-		PluginsDir:         get("ORBITA_PLUGINS_DIR", defaultPluginsDir),
-		CloudflareAPIToken: get("ORBITA_CLOUDFLARE_API_TOKEN", ""),
-		StaticDir:          get("ORBITA_STATIC_DIR", ""),
-		TGBotToken:         get("ORBITA_TG_BOT_TOKEN", ""),
+		PluginsDir:          get("ORBITA_PLUGINS_DIR", defaultPluginsDir),
+		CloudflareAPIToken:  get("ORBITA_CLOUDFLARE_API_TOKEN", ""),
+		ACMECloudflareToken: get("ORBITA_CF_API_TOKEN", ""),
+		OutboundProxy:       get("ORBITA_OUTBOUND_PROXY", ""),
+		StaticDir:           get("ORBITA_STATIC_DIR", ""),
+		TGBotToken:          get("ORBITA_TG_BOT_TOKEN", ""),
 	}
 
 	if err := checkAddr(cfg.PanelListenAddr, false); err != nil {
@@ -165,6 +178,11 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 			return Config{}, fmt.Errorf("MASTER_ENDPOINTS: %w", err)
 		}
 		cfg.MasterEndpoints = append(cfg.MasterEndpoints, endpoint)
+	}
+	for _, text := range strings.Split(getenv("ORBITA_OUTBOUND_NO_PROXY"), ",") {
+		if text = strings.TrimSpace(text); text != "" {
+			cfg.OutboundNoProxy = append(cfg.OutboundNoProxy, text)
+		}
 	}
 	for _, text := range strings.Split(getenv("ORBITA_TRUSTED_PROXIES"), ",") {
 		text = strings.TrimSpace(text)

@@ -31,7 +31,7 @@
 ## 4. Import
 
 - Bundle: `{"version": 1, "users": [...]}`. User: `username`, `vless_uuid`, `sub_token`, `status` (default `active`), `expire_at` (null = never), `traffic_limit_bytes`, `traffic_used_bytes`, `is_free_plan`, `is_trusted`, `is_friend`, `is_non_paying`, `grace_days`, `telegram_id` (0 = none). Unknown fields are an error: a misspelled `expire_at` would otherwise create a user who never expires.
-- `vless_uuid` and `sub_token` are stored verbatim. Tokens need 22-128 base64url characters, the form the subscription server accepts and the shortest that can hold 128 bits.
+- `vless_uuid` and `sub_token` are stored verbatim. Tokens need 16-128 base64url characters, the form the subscription server accepts. 16 characters occur in older installations; tokens created by the panel itself have at least 22, which hold 128 bits.
 - Result per user: `create`, `exists` (same username, UUID and token; the stored user is not changed), `conflict` (shares only some identifiers with another user), `invalid`. Only `create` changes anything, so an import can be repeated.
 - Dry run and apply use the same code. Parity compares UUID, token, expiry, limits and flags with the account behind the token: the projected one in a dry run, the one found through the token index of the subscription server after applying.
 - An import sends no webhooks. Free-plan users with a Telegram ID count as having used their free plan.

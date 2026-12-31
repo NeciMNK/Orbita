@@ -540,6 +540,45 @@ export interface CreatedWebhook extends Webhook {
   secret: string;
 }
 
+export type CertificateStatus = 'pending' | 'active' | 'renewing' | 'error';
+
+export interface Certificate {
+  id: string;
+  domains: string[];
+  provider: string;
+  dns_zone_id: string;
+  email: string;
+  staging: boolean;
+  auto_renew: boolean;
+  /** After a failed renewal this is "error", while the old certificate stays in use. */
+  status: CertificateStatus;
+  /** Both null until the first success. */
+  not_before: string | null;
+  not_after: string | null;
+  last_error: string;
+  /** Paths on the server. */
+  cert_path: string;
+  key_path: string;
+  created_at: string;
+}
+
+export interface CreateCertificateRequest {
+  domains: string[];
+  dns_zone_id: string;
+  /** Leave out to use the token configured on the server. */
+  cloudflare_api_token?: string;
+  email?: string;
+  staging?: boolean;
+  auto_renew?: boolean;
+}
+
+export interface ProxyConfig {
+  enabled: boolean;
+  /** The password is masked as "***", which stands for the stored one when sent back. */
+  url: string;
+  no_proxy: string[];
+}
+
 export class ApiError extends Error {
   readonly status: number;
 
@@ -853,6 +892,34 @@ export function listMasters(signal?: AbortSignal): Promise<MasterNode[]> {
 /** Makes a healthy standby the leader. Owners only. */
 export function transferLeadership(targetId: string): Promise<MasterNode> {
   return post<MasterNode>('/cluster/transfer', { target_id: targetId });
+}
+
+export function listCertificates(signal?: AbortSignal): Promise<Certificate[]> {
+  return get<Certificate[]>('/certificates', signal);
+}
+
+/** Starts issuing in the background; follow the status with listCertificates. */
+export function createCertificate(body: CreateCertificateRequest): Promise<Certificate> {
+  return post<Certificate>('/certificates', body);
+}
+
+/** Starts a renewal in the background. */
+export function renewCertificate(id: string): Promise<Certificate> {
+  return post<Certificate>(`/certificates/${encodeURIComponent(id)}/renew`, {});
+}
+
+/** Deletes a certificate with its files. Owners only. */
+export function deleteCertificate(id: string): Promise<StatusResponse> {
+  return remove(`/certificates/${encodeURIComponent(id)}`);
+}
+
+export function getProxyConfig(signal?: AbortSignal): Promise<ProxyConfig> {
+  return get<ProxyConfig>('/settings/proxy', signal);
+}
+
+/** Replaces the setting, which applies at once. Owners only. */
+export function updateProxyConfig(body: ProxyConfig): Promise<ProxyConfig> {
+  return put<ProxyConfig>('/settings/proxy', body);
 }
 
 export function listRoutingPresets(signal?: AbortSignal): Promise<RoutingPreset[]> {
