@@ -23,6 +23,8 @@ import { LoadError } from '../components/LoadError';
 import { formatBytes } from '../format';
 import { useApi } from '../hooks/useApi';
 import { canWrite, useSession } from '../hooks/useSession';
+import { useI18n } from '../i18n';
+import type { Translate } from '../i18n';
 
 const EXTEND_DAYS = [1, 3, 7, 14, 30];
 const MAX_DAYS = 3650; // enforced by the API
@@ -37,19 +39,20 @@ const STATUS_COLORS: Record<UserStatus, string> = {
   disabled: 'default',
 };
 
-function signedDays(days: number): string {
-  return `${days > 0 ? '+' : ''}${days}d`;
+function signedDays(days: number, t: Translate): string {
+  return t('{days}d', { days: `${days > 0 ? '+' : ''}${days}` });
 }
 
 function FlagTags({ user }: { user: User }) {
+  const { t } = useI18n();
   const graceDays = user.grace_days ?? 0;
   return (
     <Flex wrap gap={4}>
-      {user.is_free_plan && <Tag color="blue">Free</Tag>}
-      {user.is_trusted && <Tag color="green">Trusted</Tag>}
-      {user.is_friend && <Tag color="purple">Friend</Tag>}
-      {user.is_non_paying && <Tag color="orange">Non-Paying</Tag>}
-      {graceDays > 0 && <Tag color="gold">Grace {graceDays}d</Tag>}
+      {user.is_free_plan && <Tag color="blue">{t('Free')}</Tag>}
+      {user.is_trusted && <Tag color="green">{t('Trusted')}</Tag>}
+      {user.is_friend && <Tag color="purple">{t('Friend')}</Tag>}
+      {user.is_non_paying && <Tag color="orange">{t('Non-Paying')}</Tag>}
+      {graceDays > 0 && <Tag color="gold">{t('Grace {days}d', { days: graceDays })}</Tag>}
     </Flex>
   );
 }
@@ -67,6 +70,7 @@ interface CreateUserModalProps {
 }
 
 function CreateUserModal({ onClose, onCreated }: CreateUserModalProps) {
+  const { t } = useI18n();
   const { message } = App.useApp();
   const [form] = Form.useForm<CreateUserForm>();
   const [saving, setSaving] = useState(false);
@@ -80,7 +84,7 @@ function CreateUserModal({ onClose, onCreated }: CreateUserModalProps) {
         traffic_limit_bytes: Math.round((values.traffic_limit_gib ?? 0) * GIB),
         is_free_plan: values.is_free_plan ?? false,
       });
-      message.success(`Created ${user.username}`);
+      message.success(t('Created {name}', { name: user.username }));
       onCreated(user);
     } catch (error) {
       message.error(errorMessage(error));
@@ -91,8 +95,8 @@ function CreateUserModal({ onClose, onCreated }: CreateUserModalProps) {
   return (
     <Modal
       open
-      title="Create user"
-      okText="Create"
+      title={t('Create user')}
+      okText={t('Create')}
       confirmLoading={saving}
       onOk={() => form.submit()}
       onCancel={onClose}
@@ -105,14 +109,14 @@ function CreateUserModal({ onClose, onCreated }: CreateUserModalProps) {
       >
         <Form.Item
           name="username"
-          label="Username"
+          label={t('Username')}
           rules={[
-            { required: true, message: 'Username is required' },
-            { max: MAX_USERNAME_LENGTH },
+            { required: true, message: t('Username is required') },
+            { max: MAX_USERNAME_LENGTH, message: t('Use at most {max} characters', { max: MAX_USERNAME_LENGTH }) },
             {
               validator: async (_rule: unknown, value: unknown) => {
                 if (typeof value === 'string' && value !== value.trim()) {
-                  throw new Error('Remove the spaces around the username');
+                  throw new Error(t('Remove the spaces around the username'));
                 }
               },
             },
@@ -120,13 +124,13 @@ function CreateUserModal({ onClose, onCreated }: CreateUserModalProps) {
         >
           <Input autoFocus autoComplete="off" />
         </Form.Item>
-        <Form.Item name="expire_days" label="Expires after (days)" extra="0 means never">
+        <Form.Item name="expire_days" label={t('Expires after (days)')} extra={t('0 means never')}>
           <InputNumber min={0} max={MAX_DAYS} precision={0} style={{ width: '100%' }} />
         </Form.Item>
-        <Form.Item name="traffic_limit_gib" label="Traffic limit (GiB)" extra="0 means unlimited">
+        <Form.Item name="traffic_limit_gib" label={t('Traffic limit (GiB)')} extra={t('0 means unlimited')}>
           <InputNumber min={0} max={MAX_TRAFFIC_GIB} style={{ width: '100%' }} />
         </Form.Item>
-        <Form.Item name="is_free_plan" label="Free plan" valuePropName="checked">
+        <Form.Item name="is_free_plan" label={t('Free plan')} valuePropName="checked">
           <Switch />
         </Form.Item>
       </Form>
@@ -142,12 +146,13 @@ interface CustomDaysModalProps {
 }
 
 function CustomDaysModal({ user, saving, onClose, onSubmit }: CustomDaysModalProps) {
+  const { t } = useI18n();
   const [days, setDays] = useState<number | null>(null);
   return (
     <Modal
       open
-      title={`Adjust ${user.username}`}
-      okText={days ? `Apply ${signedDays(days)}` : 'Apply'}
+      title={t('Adjust {name}', { name: user.username })}
+      okText={days ? t('Apply {days}', { days: signedDays(days, t) }) : t('Apply')}
       okButtonProps={{ disabled: !days }}
       confirmLoading={saving}
       onOk={() => {
@@ -157,11 +162,11 @@ function CustomDaysModal({ user, saving, onClose, onSubmit }: CustomDaysModalPro
     >
       <Flex vertical gap="small">
         <Typography.Text type="secondary">
-          Number of days to add. A negative number shortens the subscription.
+          {t('Number of days to add. A negative number shortens the subscription.')}
         </Typography.Text>
         <InputNumber<number>
           autoFocus
-          aria-label="Days"
+          aria-label={t('Days')}
           min={-MAX_DAYS}
           max={MAX_DAYS}
           precision={0}
@@ -175,6 +180,7 @@ function CustomDaysModal({ user, saving, onClose, onSubmit }: CustomDaysModalPro
 }
 
 export function UsersPage() {
+  const { t, locale } = useI18n();
   const { message } = App.useApp();
   const users = useApi(listUsers);
   const writable = canWrite(useSession());
@@ -188,7 +194,7 @@ export function UsersPage() {
       const updated = await extendUser(user.id, { days });
       users.setData((current) => current?.map((item) => (item.id === updated.id ? updated : item)));
       setCustomUser(null);
-      message.success(`${updated.username}: ${signedDays(days)}`);
+      message.success(`${updated.username}: ${signedDays(days, t)}`);
     } catch (error) {
       message.error(errorMessage(error));
     } finally {
@@ -198,47 +204,47 @@ export function UsersPage() {
 
   const columns: TableProps<User>['columns'] = [
     {
-      title: 'Username',
+      title: t('Username'),
       dataIndex: 'username',
       sorter: (a, b) => a.username.localeCompare(b.username),
     },
     {
-      title: 'Status',
+      title: t('Status'),
       dataIndex: 'status',
-      render: (status: UserStatus) => <Tag color={STATUS_COLORS[status]}>{status}</Tag>,
+      render: (status: UserStatus) => <Tag color={STATUS_COLORS[status]}>{t(status)}</Tag>,
     },
     {
-      title: 'Flags',
+      title: t('Flags'),
       key: 'flags',
       render: (_, user) => <FlagTags user={user} />,
     },
     {
-      title: 'Expires',
+      title: t('Expires'),
       key: 'expire_at',
-      render: (_, user) => (user.expire_at ? new Date(user.expire_at).toLocaleString() : 'Never'),
+      render: (_, user) => (user.expire_at ? new Date(user.expire_at).toLocaleString(locale) : t('Never')),
     },
     {
-      title: 'Traffic',
+      title: t('Traffic'),
       key: 'traffic',
       render: (_, user) =>
         `${formatBytes(user.traffic_used_bytes)} / ${
-          user.traffic_limit_bytes > 0 ? formatBytes(user.traffic_limit_bytes) : 'unlimited'
+          user.traffic_limit_bytes > 0 ? formatBytes(user.traffic_limit_bytes) : t('unlimited')
         }`,
     },
     {
-      title: 'Extend',
+      title: t('Extend'),
       key: 'extend',
       render: (_, user) => {
         // Extending has no effect on unlimited users, except to reactivate them.
         const unlimited = !user.expire_at && user.status !== 'expired';
         const disabled = !writable || unlimited || extendingId !== null || users.loading;
         return (
-          <Tooltip title={unlimited ? 'This user never expires' : undefined}>
+          <Tooltip title={unlimited ? t('This user never expires') : undefined}>
             <span>
               <Space.Compact size="small">
                 {EXTEND_DAYS.map((days) => (
                   <Button key={days} disabled={disabled} onClick={() => void extend(user, days)}>
-                    {signedDays(days)}
+                    {signedDays(days, t)}
                   </Button>
                 ))}
                 <Button disabled={disabled} onClick={() => setCustomUser(user)}>
@@ -254,13 +260,13 @@ export function UsersPage() {
 
   return (
     <Flex vertical gap="middle">
-      <LoadError what="users" error={users.error} onRetry={users.reload} />
+      <LoadError what={t('users')} error={users.error} onRetry={users.reload} />
       <Card
-        title="Users"
+        title={t('Users')}
         extra={
           <Space>
             <Button icon={<ReloadOutlined />} loading={users.loading} onClick={users.reload}>
-              Reload
+              {t('Reload')}
             </Button>
             <Button
               type="primary"
@@ -268,7 +274,7 @@ export function UsersPage() {
               disabled={!writable}
               onClick={() => setCreating(true)}
             >
-              Create user
+              {t('Create user')}
             </Button>
           </Space>
         }

@@ -628,6 +628,120 @@ export interface ProxyConfig {
   no_proxy: string[];
 }
 
+/** One archived month of a user. */
+export interface TrafficPeriod {
+  /** YYYY-MM in UTC. */
+  period_ym: string;
+  upload_bytes: number;
+  download_bytes: number;
+  /** Higher than the sum of both for imported users, of whom only the total is known. */
+  total_bytes: number;
+  archived_at: string;
+}
+
+export interface TrafficResetResult {
+  period_ym: string;
+  /** Number of users whose counters were archived. */
+  users: number;
+}
+
+export interface GenerateKeysRequest {
+  /** ID of a built-in protocol. */
+  protocol: string;
+  /** Shadowsocks only: decides about the key length. */
+  method?: string;
+}
+
+/** Random defaults for a new inbound. Only the fields that the protocol uses are present. */
+export interface GeneratedKeys {
+  protocol: string;
+  port: number;
+  uuid?: string;
+  username?: string;
+  password?: string;
+  method?: string;
+  secret?: string;
+  /** X25519 pair, in base64url for Reality and in base64 for WireGuard. */
+  private_key?: string;
+  public_key?: string;
+  preshared_key?: string;
+  short_ids?: string[];
+  spider_x?: string;
+  /** For WebSocket or XHTTP. */
+  path?: string;
+  /** AmneziaWG parameters Jc to H4. */
+  obfuscation?: Record<string, number>;
+}
+
+/** Whether a site can serve as Reality target. */
+export interface SNIScanResult {
+  /** host:port */
+  target: string;
+  tls13: boolean;
+  h2: boolean;
+  x25519: boolean;
+  cert_valid: boolean;
+  issuer: string;
+  san_domains: string[];
+  /** 0 if there was no connection. */
+  latency_ms: number;
+  /** TLS 1.3, HTTP/2 and a valid certificate. */
+  reality_suitable: boolean;
+  /** Why there is no complete result, else empty. */
+  error: string;
+}
+
+/**
+ * Settings of the Nginx front end on ports 443 and 80. Send all of them: the server resets
+ * missing ones to their default, except for node_overrides.
+ */
+export interface EdgeProxySettings {
+  /** Default for all nodes, including those that join later. */
+  enabled: boolean;
+  /** Switches single nodes on or off, by node ID. */
+  node_overrides: Record<string, boolean>;
+  panel_domain: string;
+  sub_domain: string;
+  /** Node on the machine of the panel; may be empty. */
+  panel_node_id: string;
+  cert_file: string;
+  key_file: string;
+  decoy_domain: string;
+  decoy_html: string;
+  port80_paths: string[];
+}
+
+export interface EdgeProxyProblem {
+  /** Host that is not served; empty for other problems. */
+  host_id: string;
+  name: string;
+  message: string;
+}
+
+export interface EdgeProxyNode {
+  node_id: string;
+  name: string;
+  /** Whether the settings switch it on. */
+  enabled: boolean;
+  /** Whether the agent may manage Nginx. */
+  nginx_ready: boolean;
+  /** Whether Nginx serves the public ports now. */
+  active: boolean;
+  problems: EdgeProxyProblem[];
+}
+
+export interface EdgeProxyStatus extends EdgeProxySettings {
+  nodes: EdgeProxyNode[];
+}
+
+export interface EdgeProxyPreview {
+  /** Empty for the machine of the panel. */
+  node_id: string;
+  stream_conf: string;
+  http_conf: string;
+  problems: EdgeProxyProblem[];
+}
+
 export class ApiError extends Error {
   readonly status: number;
 
@@ -988,6 +1102,46 @@ export function getProxyConfig(signal?: AbortSignal): Promise<ProxyConfig> {
 /** Replaces the setting, which applies at once. Owners only. */
 export function updateProxyConfig(body: ProxyConfig): Promise<ProxyConfig> {
   return put<ProxyConfig>('/settings/proxy', body);
+}
+
+/** Newest month first. The current month is only added when it ends or is reset. */
+export function getTrafficHistory(userId: string, signal?: AbortSignal): Promise<TrafficPeriod[]> {
+  return get<TrafficPeriod[]>(`/users/${encodeURIComponent(userId)}/traffic-history`, signal);
+}
+
+/** Archives and zeroes the counters of all users. Owners only. */
+export function resetMonthlyTraffic(): Promise<TrafficResetResult> {
+  return post<TrafficResetResult>('/traffic/reset-monthly', {});
+}
+
+/** Returns fresh secrets, which the server does not store. */
+export function generateKeys(body: GenerateKeysRequest): Promise<GeneratedKeys> {
+  return post<GeneratedKeys>('/tools/generate-keys', body);
+}
+
+/** Tests one site from the panel. The port defaults to 443. */
+export function scanSNI(target: string): Promise<SNIScanResult> {
+  return post<SNIScanResult>('/tools/scan-sni', { target });
+}
+
+/** Tests the candidates, or a built-in list without any. The best come first. */
+export function findSNI(candidates: string[] = []): Promise<SNIScanResult[]> {
+  return post<SNIScanResult[]>('/tools/find-sni', { candidates });
+}
+
+export function getEdgeProxy(signal?: AbortSignal): Promise<EdgeProxyStatus> {
+  return get<EdgeProxyStatus>('/settings/edge-proxy', signal);
+}
+
+/** Replaces the settings. Nodes follow within some seconds. Owners only. */
+export function updateEdgeProxy(body: EdgeProxySettings): Promise<EdgeProxyStatus> {
+  return put<EdgeProxyStatus>('/settings/edge-proxy', body);
+}
+
+/** Renders the saved settings without applying them. An empty ID means the machine of the panel. */
+export function previewEdgeProxy(nodeId: string, signal?: AbortSignal): Promise<EdgeProxyPreview> {
+  const query = nodeId === '' ? '' : `?node_id=${encodeURIComponent(nodeId)}`;
+  return get<EdgeProxyPreview>(`/settings/edge-proxy/preview${query}`, signal);
 }
 
 export function listRoutingPresets(signal?: AbortSignal): Promise<RoutingPreset[]> {

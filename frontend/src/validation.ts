@@ -1,6 +1,7 @@
 // Form rules that mirror the checks of internal/api, so that mistakes show up next
 // to the field. They are a convenience only: the server validates everything again.
 import type { FormRule } from 'antd';
+import type { Translate } from './i18n';
 
 export const MAX_NAME_LENGTH = 64;
 const MAX_URL_LENGTH = 2048;
@@ -54,15 +55,14 @@ export function textRule(isValid: (text: string) => boolean, message: string): F
 }
 
 /** Rules for the display name of any resource. */
-export function nameRules(label: string): FormRule[] {
+export function nameRules(t: Translate, label: string): FormRule[] {
   return [
-    { required: true, message: `${label} is required` },
-    { max: MAX_NAME_LENGTH, message: `Use at most ${MAX_NAME_LENGTH} characters` },
-    textRule((text) => text === text.trim(), 'Remove the surrounding spaces'),
+    { required: true, message: t('Required: {label}', { label }) },
+    { max: MAX_NAME_LENGTH, message: t('Use at most {max} characters', { max: MAX_NAME_LENGTH }) },
+    textRule((text) => text === text.trim(), t('Remove the surrounding spaces')),
   ];
 }
 
-export const httpsLinkRule = textRule(
-  isHttpsLink,
-  'Enter an https:// URL without credentials, or leave this empty',
-);
+export function httpsLinkRule(t: Translate): FormRule {
+  return textRule(isHttpsLink, t('Enter an https:// URL without credentials, or leave this empty'));
+}

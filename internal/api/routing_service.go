@@ -35,7 +35,9 @@ type RoutingService struct {
 	mu sync.Mutex
 	// edgeProblems is the result of the latest Reconcile by node ID; see edgeproxy.go.
 	edgeProblems map[string][]edgeproxy.Problem
-	certificates *acme.Manager // may be nil
+	// skippedInbounds is what was logged last by node ID; see node_inbounds.go.
+	skippedInbounds map[string]string
+	certificates    *acme.Manager // may be nil
 }
 
 // NewRoutingService returns a service for the given store and hub. The notifier may be
@@ -46,7 +48,7 @@ func NewRoutingService(store *MemoryStore, hub *nodecontrol.Hub, notifier ports.
 	}
 	return &RoutingService{
 		store: store, hub: hub, failover: routing.NewAIFailover(notifier, logger), logger: logger,
-		edgeProblems: make(map[string][]edgeproxy.Problem),
+		edgeProblems: make(map[string][]edgeproxy.Problem), skippedInbounds: make(map[string]string),
 	}
 }
 
@@ -66,7 +68,7 @@ func (r *RoutingService) Run(ctx context.Context) {
 	}
 }
 
-// Reconcile computes and assigns the routing of all nodes. Errors are logged and do not
+// Reconcile computes and assigns the routing and the inbounds of all nodes. Errors are logged and do not
 // stop the other nodes; the next call tries again.
 func (r *RoutingService) Reconcile() {
 	r.mu.Lock()
@@ -80,7 +82,7 @@ func (r *RoutingService) Reconcile() {
 	}
 	state.ActiveAIExit = r.failover.Evaluate(state.AI, nodes)
 	home := r.store.homeState()
-	hosts, edgeNodes := r.store.Hosts(), make(map[string]bool)
+	hosts, users, edgeNodes := r.store.Hosts(), r.store.inboundUsers(), make(map[string]bool)
 	for _, n := range hubNodes {
 		if n.EdgeProxyActive {
 			edgeNodes[n.ID] = true
@@ -98,8 +100,14 @@ func (r *RoutingService) Reconcile() {
 				err = r.hub.SetOverlay(n.ID, overlay)
 			}
 		}
+		// Only after the overlay: it moves inbounds behind Nginx, so a new one must never appear
+		// on a public port first. After a restart, the hub also needs the overlay again before it
+		// renders anything, or the node would lose its routing for a moment.
+		if err == nil {
+			err = r.assignInbounds(n.ID, hosts, users)
+		}
 		if err != nil {
-			r.logger.Error("assign routing to node", "node_id", n.ID, "error", err)
+			r.logger.Error("assign config to node", "node_id", n.ID, "error", err)
 		}
 	}
 	r.store.SetEdgeNodes(edgeNodes)

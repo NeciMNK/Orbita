@@ -1,5 +1,5 @@
-// Certificates page: TLS certificates of the panel, and the proxy through which the panel
-// itself reaches the certificate authority, Cloudflare and Telegram.
+// Certificates page: TLS certificates of the panel, the Edge Proxy (Nginx on ports 443 and 80, see
+// EdgeProxyCard), and the proxy through which the panel itself reaches the certificate authority, Cloudflare and Telegram.
 //
 // Data flow: issuing runs in the background on the server, so the list is polled to follow the
 // status. Secrets are only sent, never loaded: the API returns neither private keys nor API
@@ -19,9 +19,11 @@ import {
   updateProxyConfig,
 } from '../api/client';
 import type { Certificate, CertificateStatus, CreateCertificateRequest, ProxyConfig } from '../api/client';
+import { EdgeProxyCard } from '../components/EdgeProxyCard';
 import { LoadError } from '../components/LoadError';
 import { useApi } from '../hooks/useApi';
 import { canWrite, isOwner, useSession } from '../hooks/useSession';
+import { useI18n } from '../i18n';
 import { isFQDN, textRule } from '../validation';
 
 const POLL_MS = 5000;
@@ -59,14 +61,15 @@ function areDomains(text: string): boolean {
 
 /** Expiry date with the remaining days, colored once the automatic renewal is overdue. */
 function Expiry({ notAfter }: { notAfter: string | null }) {
+  const { t, locale } = useI18n();
   if (!notAfter) return <>—</>;
   const expiresAt = new Date(notAfter);
   const days = Math.floor((expiresAt.getTime() - Date.now()) / DAY_MS);
   const type = days < 0 ? 'danger' : days < RENEW_DAYS ? 'warning' : 'secondary';
   return (
     <>
-      {expiresAt.toLocaleDateString()}{' '}
-      <Typography.Text type={type}>{days < 0 ? '(expired)' : `(${days} days left)`}</Typography.Text>
+      {expiresAt.toLocaleDateString(locale)}{' '}
+      <Typography.Text type={type}>{days < 0 ? t('(expired)') : t('({days} days left)', { days })}</Typography.Text>
     </>
   );
 }
@@ -81,6 +84,7 @@ interface IssueModalProps {
 }
 
 function IssueModal({ onClose, onIssued }: IssueModalProps) {
+  const { t } = useI18n();
   const { message } = App.useApp();
   const [form] = Form.useForm<IssueFormValues>();
   const [saving, setSaving] = useState(false);
@@ -89,7 +93,7 @@ function IssueModal({ onClose, onIssued }: IssueModalProps) {
     setSaving(true);
     try {
       await createCertificate({ ...values, domains: splitDomains(values.domains) });
-      message.success('The certificate is being issued');
+      message.success(t('The certificate is being issued'));
       onIssued();
     } catch (error) {
       message.error(errorMessage(error));
@@ -100,8 +104,8 @@ function IssueModal({ onClose, onIssued }: IssueModalProps) {
   return (
     <Modal
       open
-      title="Issue certificate"
-      okText="Issue"
+      title={t('Issue certificate')}
+      okText={t('Issue')}
       confirmLoading={saving}
       onOk={() => form.submit()}
       onCancel={onClose}
@@ -116,50 +120,50 @@ function IssueModal({ onClose, onIssued }: IssueModalProps) {
       >
         <Form.Item
           name="domains"
-          label="Domains"
-          extra="Separated by commas or line breaks. *.example.com covers all direct subdomains, but not example.com itself."
+          label={t('Domains')}
+          extra={t('Separated by commas or line breaks. *.example.com covers all direct subdomains, but not example.com itself.')}
           rules={[
-            { required: true, message: 'A domain is required' },
-            textRule(areDomains, `Enter 1 to ${MAX_DOMAINS} domains such as example.com or *.example.com`),
+            { required: true, message: t('A domain is required') },
+            textRule(areDomains, t('Enter 1 to {max} domains such as example.com or *.example.com', { max: MAX_DOMAINS })),
           ]}
         >
           <Input.TextArea autoFocus rows={3} placeholder={'example.com\n*.example.com'} />
         </Form.Item>
         <Form.Item
           name="dns_zone_id"
-          label="Cloudflare zone ID"
-          extra="Shown on the overview page of the domain. All domains must belong to this zone."
+          label={t('Cloudflare zone ID')}
+          extra={t('Shown on the overview page of the domain. All domains must belong to this zone.')}
           rules={[
-            { required: true, message: 'Zone ID is required' },
-            { pattern: /^[0-9a-f]{32}$/, message: 'Enter 32 lower-case hexadecimal digits' },
+            { required: true, message: t('Zone ID is required') },
+            { pattern: /^[0-9a-f]{32}$/, message: t('Enter 32 lower-case hexadecimal digits') },
           ]}
         >
           <Input autoComplete="off" />
         </Form.Item>
         <Form.Item
           name="cloudflare_api_token"
-          label="Cloudflare API token"
-          extra="Needs permission to edit DNS records of the zone. It is stored on the server for renewals. Leave empty to use ORBITA_CF_API_TOKEN."
+          label={t('Cloudflare API token')}
+          extra={t('Needs permission to edit DNS records of the zone. It is stored on the server for renewals. Leave empty to use ORBITA_CF_API_TOKEN.')}
         >
           <Input.Password autoComplete="new-password" />
         </Form.Item>
         <Form.Item
           name="email"
-          label="Contact email"
-          extra="Optional, sent to the certificate authority"
-          rules={[{ type: 'email', message: 'Enter an email address' }]}
+          label={t('Contact email')}
+          extra={t('Optional, sent to the certificate authority')}
+          rules={[{ type: 'email', message: t('Enter an email address') }]}
         >
           <Input autoComplete="off" />
         </Form.Item>
         <Form.Item
           name="staging"
-          label="Staging"
+          label={t('Staging')}
           valuePropName="checked"
-          extra="Issues a test certificate that browsers do not trust. Use it to try out the settings without using up rate limits."
+          extra={t('Issues a test certificate that browsers do not trust. Use it to try out the settings without using up rate limits.')}
         >
           <Switch />
         </Form.Item>
-        <Form.Item name="auto_renew" label="Renew automatically" valuePropName="checked">
+        <Form.Item name="auto_renew" label={t('Renew automatically')} valuePropName="checked">
           <Switch />
         </Form.Item>
       </Form>
@@ -168,6 +172,7 @@ function IssueModal({ onClose, onIssued }: IssueModalProps) {
 }
 
 function ProxyForm({ config, onSaved }: { config: ProxyConfig; onSaved: (config: ProxyConfig) => void }) {
+  const { t } = useI18n();
   const { message } = App.useApp();
   const owner = isOwner(useSession());
   const [form] = Form.useForm<ProxyConfig>();
@@ -181,7 +186,7 @@ function ProxyForm({ config, onSaved }: { config: ProxyConfig; onSaved: (config:
       // Shows the normalized values and replaces a typed password by its mask.
       form.setFieldsValue(saved);
       onSaved(saved);
-      message.success('Outbound proxy saved');
+      message.success(t('Outbound proxy saved'));
     } catch (error) {
       message.error(errorMessage(error));
     } finally {
@@ -197,35 +202,36 @@ function ProxyForm({ config, onSaved }: { config: ProxyConfig; onSaved: (config:
       initialValues={config}
       onFinish={(values) => void submit(values)}
     >
-      <Form.Item name="enabled" label="Use a proxy" valuePropName="checked">
+      <Form.Item name="enabled" label={t('Use a proxy')} valuePropName="checked">
         <Switch />
       </Form.Item>
       <Form.Item
         name="url"
-        label="Proxy URL"
-        extra="http, https, socks5 or socks5h. A saved password is shown as ***; type it again if you change the URL."
+        label={t('Proxy URL')}
+        extra={t('http, https, socks5 or socks5h. A saved password is shown as ***; type it again if you change the URL.')}
         rules={[
-          { required: enabled, message: 'Proxy URL is required' },
-          textRule((text) => /^(https?|socks5h?):\/\/\S+$/i.test(text), 'Enter a URL such as socks5h://127.0.0.1:1080'),
+          { required: enabled, message: t('Proxy URL is required') },
+          textRule((text) => /^(https?|socks5h?):\/\/\S+$/i.test(text), t('Enter a URL such as socks5h://127.0.0.1:1080')),
         ]}
       >
         <Input autoComplete="off" placeholder="socks5h://user:password@127.0.0.1:1080" />
       </Form.Item>
       <Form.Item
         name="no_proxy"
-        label="Reached directly"
-        extra="Host names including their subdomains, IP addresses and CIDRs. Loopback and private networks never use the proxy."
+        label={t('Reached directly')}
+        extra={t('Host names including their subdomains, IP addresses and CIDRs. Loopback and private networks never use the proxy.')}
       >
         <Select mode="tags" open={false} tokenSeparators={[',', ' ']} maxCount={MAX_NO_PROXY} />
       </Form.Item>
       <Button type="primary" htmlType="submit" loading={saving}>
-        Save
+        {t('Save')}
       </Button>
     </Form>
   );
 }
 
 export function CertificatesPage() {
+  const { t } = useI18n();
   const { message } = App.useApp();
   const session = useSession();
   const writable = canWrite(session);
@@ -248,7 +254,7 @@ export function CertificatesPage() {
 
   const columns: TableProps<Certificate>['columns'] = [
     {
-      title: 'Domains',
+      title: t('Domains'),
       dataIndex: 'domains',
       render: (domains: string[], { cert_path }) => (
         // The path is what admins need for the configuration of their web server.
@@ -262,17 +268,17 @@ export function CertificatesPage() {
       ),
     },
     {
-      title: 'Environment',
+      title: t('Environment'),
       dataIndex: 'staging',
-      render: (staging: boolean) => <Tag color={staging ? 'orange' : 'blue'}>{staging ? 'Staging' : 'Production'}</Tag>,
+      render: (staging: boolean) => <Tag color={staging ? 'orange' : 'blue'}>{staging ? t('Staging') : t('Production')}</Tag>,
     },
     {
-      title: 'Status',
+      title: t('Status'),
       dataIndex: 'status',
       render: (status: CertificateStatus, { last_error }) => (
         <Flex vertical gap={4} style={{ maxWidth: 360 }}>
           <span>
-            <Tag color={STATUS_COLORS[status]}>{status}</Tag>
+            <Tag color={STATUS_COLORS[status]}>{t(status)}</Tag>
           </span>
           {last_error && (
             <Typography.Text type="danger" style={{ whiteSpace: 'normal' }}>
@@ -283,14 +289,14 @@ export function CertificatesPage() {
       ),
     },
     {
-      title: 'Expires at',
+      title: t('Expires at'),
       dataIndex: 'not_after',
       render: (notAfter: string | null) => <Expiry notAfter={notAfter} />,
     },
     {
-      title: 'Auto-renew',
+      title: t('Auto-renew'),
       dataIndex: 'auto_renew',
-      render: (autoRenew: boolean) => <Tag color={autoRenew ? 'success' : 'default'}>{autoRenew ? 'On' : 'Off'}</Tag>,
+      render: (autoRenew: boolean) => <Tag color={autoRenew ? 'success' : 'default'}>{autoRenew ? t('On') : t('Off')}</Tag>,
     },
     {
       title: '',
@@ -305,24 +311,24 @@ export function CertificatesPage() {
               icon={<ReloadOutlined />}
               loading={busy}
               disabled={!writable || busy}
-              onClick={() => void run(() => renewCertificate(certificate.id), 'The certificate is being renewed')}
+              onClick={() => void run(() => renewCertificate(certificate.id), t('The certificate is being renewed'))}
             >
-              Renew now
+              {t('Renew now')}
             </Button>
             <Popconfirm
-              title={`Delete the certificate for ${name}?`}
-              description="Its files including the private key are deleted. Programs that use them will fail."
-              okText="Delete"
+              title={t('Delete the certificate for {name}?', { name })}
+              description={t('Its files including the private key are deleted. Programs that use them will fail.')}
+              okText={t('Delete')}
               okButtonProps={{ danger: true }}
               disabled={!owner || busy}
-              onConfirm={() => run(() => deleteCertificate(certificate.id), 'Certificate deleted')}
+              onConfirm={() => run(() => deleteCertificate(certificate.id), t('Certificate deleted'))}
             >
               <Button
                 size="small"
                 danger
                 icon={<DeleteOutlined />}
                 disabled={!owner || busy}
-                aria-label={`Delete the certificate for ${name}`}
+                aria-label={t('Delete the certificate for {name}', { name })}
               />
             </Popconfirm>
           </Flex>
@@ -333,13 +339,13 @@ export function CertificatesPage() {
 
   return (
     <Flex vertical gap="middle">
-      <LoadError what="certificates" error={certificates.error} onRetry={certificates.reload} />
-      <LoadError what="the outbound proxy" error={proxy.error} onRetry={proxy.reload} />
+      <LoadError what={t('certificates')} error={certificates.error} onRetry={certificates.reload} />
+      <LoadError what={t('the outbound proxy')} error={proxy.error} onRetry={proxy.reload} />
       <Card
-        title="TLS certificates"
+        title={t('TLS certificates')}
         extra={
           <Button type="primary" icon={<PlusOutlined />} disabled={!writable} onClick={() => setIssuing(true)}>
-            Issue certificate
+            {t('Issue certificate')}
           </Button>
         }
       >
@@ -353,10 +359,12 @@ export function CertificatesPage() {
           scroll={{ x: 'max-content' }}
         />
       </Card>
-      <Card title="Panel outbound proxy" loading={!proxy.data && proxy.loading}>
+      <div id="edge-proxy">
+        <EdgeProxyCard />
+      </div>
+      <Card id="outbound-proxy" title={t('Panel outbound proxy')} loading={!proxy.data && proxy.loading}>
         <Typography.Paragraph type="secondary">
-          Carries the panel's own requests to Let's Encrypt, Cloudflare and Telegram. Traffic of VPN users is not
-          affected.
+          {t('Carries the requests of the panel itself to Let’s Encrypt, Cloudflare and Telegram. Traffic of VPN users is not affected.')}
         </Typography.Paragraph>
         {proxy.data && <ProxyForm config={proxy.data} onSaved={proxy.setData} />}
       </Card>

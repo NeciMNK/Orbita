@@ -2,6 +2,7 @@
 // https://json-schema.org/draft/2020-12
 // "not" and "additionalProperties" are not evaluated; the server's own
 // validation stays authoritative.
+import type { Translate } from '../i18n';
 
 export interface JsonSchema {
   $ref?: string;
@@ -115,38 +116,39 @@ export function scalarError(
   schema: JsonSchema,
   value: unknown,
   root: JsonSchema,
+  t: Translate,
 ): string | undefined {
   if (schema.oneOf) {
     const valid = schema.oneOf.some(
-      (option) => scalarError(deref(option, root), value, root) === undefined,
+      (option) => scalarError(deref(option, root), value, root, t) === undefined,
     );
-    return valid ? undefined : (schema.description ?? 'Invalid value');
+    return valid ? undefined : (schema.description ?? t('Invalid value'));
   }
   const allowed = allowedValues(schema);
   if (allowed && !allowed.includes(value)) {
-    return 'Not allowed in combination with the other settings';
+    return t('Not allowed in combination with the other settings');
   }
   if (schema.type === 'integer' || schema.type === 'number') {
-    if (typeof value !== 'number') return 'Must be a number';
-    if (schema.type === 'integer' && !Number.isInteger(value)) return 'Must be a whole number';
+    if (typeof value !== 'number') return t('Must be a number');
+    if (schema.type === 'integer' && !Number.isInteger(value)) return t('Must be a whole number');
     if (schema.minimum !== undefined && value < schema.minimum) {
-      return `Must be at least ${schema.minimum}`;
+      return t('Must be at least {min}', { min: schema.minimum });
     }
     if (schema.maximum !== undefined && value > schema.maximum) {
-      return `Must be at most ${schema.maximum}`;
+      return t('Must be at most {max}', { max: schema.maximum });
     }
   }
   if (schema.type === 'string') {
-    if (typeof value !== 'string') return 'Must be text';
+    if (typeof value !== 'string') return t('Must be text');
     const length = [...value].length;
     if (schema.minLength !== undefined && length < schema.minLength) {
-      return `Must have at least ${schema.minLength} characters`;
+      return t('Use at least {min} characters', { min: schema.minLength });
     }
     if (schema.maxLength !== undefined && length > schema.maxLength) {
-      return `Must have at most ${schema.maxLength} characters`;
+      return t('Use at most {max} characters', { max: schema.maxLength });
     }
     if (schema.pattern !== undefined && !new RegExp(schema.pattern, 'u').test(value)) {
-      return `Must match ${schema.pattern}`;
+      return t('Must match {pattern}', { pattern: schema.pattern });
     }
   }
   return undefined;

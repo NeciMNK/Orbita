@@ -12,16 +12,15 @@ import { NodeStatusDot, ROLE_LABELS } from '../components/NodeStatusDot';
 import { formatPercent } from '../format';
 import { useApi } from '../hooks/useApi';
 import { canWrite, isOwner, useSession } from '../hooks/useSession';
+import { useI18n } from '../i18n';
+import type { MessageKey } from '../i18n';
 
 const POLL_MS = 5_000;
 const MAX_NAME_LENGTH = 64; // enforced by the API
 
-const ROLE_OPTIONS = (Object.keys(ROLE_LABELS) as NodeRole[]).map((value) => ({
-  value,
-  label: ROLE_LABELS[value],
-}));
+const ROLES = Object.keys(ROLE_LABELS) as NodeRole[];
 
-const TTL_OPTIONS = [
+const TTL_OPTIONS: { value: number; label: MessageKey }[] = [
   { value: 15, label: '15 minutes' },
   { value: 60, label: '1 hour' },
   { value: 24 * 60, label: '24 hours' },
@@ -42,6 +41,7 @@ interface JoinModalProps {
 }
 
 function JoinModal({ node, onClose }: JoinModalProps) {
+  const { t, locale } = useI18n();
   const { message } = App.useApp();
   const [form] = Form.useForm<JoinForm>();
   const [saving, setSaving] = useState(false);
@@ -71,11 +71,11 @@ function JoinModal({ node, onClose }: JoinModalProps) {
     return (
       <Modal
         open
-        title="Run this command on the server"
+        title={t('Run this command on the server')}
         width={720}
         footer={
           <Button type="primary" onClick={onClose}>
-            Done
+            {t('Done')}
           </Button>
         }
         onCancel={onClose}
@@ -84,8 +84,7 @@ function JoinModal({ node, onClose }: JoinModalProps) {
       >
         <Flex vertical gap="middle">
           <Typography.Text>
-            It installs the agent and Xray on a Linux server with systemd and connects it to this
-            cluster. The node then appears in the table.
+            {t('It installs the agent and Xray on a Linux server with systemd and connects it to this cluster. The node then appears in the table.')}
           </Typography.Text>
           <Typography.Paragraph
             code
@@ -97,8 +96,8 @@ function JoinModal({ node, onClose }: JoinModalProps) {
           <Alert
             type="warning"
             showIcon
-            title="The command contains a secret token"
-            description={`It works once, until ${new Date(token.expires_at).toLocaleString()}, and is not shown again.`}
+            title={t('The command contains a secret token')}
+            description={t('It works once, until {time}, and is not shown again.', { time: new Date(token.expires_at).toLocaleString(locale) })}
           />
         </Flex>
       </Modal>
@@ -108,8 +107,8 @@ function JoinModal({ node, onClose }: JoinModalProps) {
   return (
     <Modal
       open
-      title={node ? `Join ${node.name} again` : 'Add node'}
-      okText="Generate command"
+      title={node ? t('Join {name} again', { name: node.name }) : t('Add node')}
+      okText={t('Generate command')}
       confirmLoading={saving}
       onOk={() => form.submit()}
       onCancel={onClose}
@@ -122,39 +121,38 @@ function JoinModal({ node, onClose }: JoinModalProps) {
       >
         {node ? (
           <Typography.Paragraph type="secondary">
-            Use this after reinstalling the server. The previous certificate of the node stops
-            working once the new one is in use.
+            {t('Use this after reinstalling the server. The previous certificate of the node stops working once the new one is in use.')}
           </Typography.Paragraph>
         ) : (
           <>
             <Form.Item
               name="name"
-              label="Name"
+              label={t('Name')}
               rules={[
-                { required: true, whitespace: true, message: 'Name is required' },
-                { max: MAX_NAME_LENGTH },
+                { required: true, whitespace: true, message: t('Name is required') },
+                { max: MAX_NAME_LENGTH, message: t('Use at most {max} characters', { max: MAX_NAME_LENGTH }) },
               ]}
               normalize={(value: string) => value.trimStart()}
             >
               <Input autoFocus autoComplete="off" placeholder="nl-1" />
             </Form.Item>
-            <Form.Item name="role" label="Role">
-              <Select options={ROLE_OPTIONS} />
+            <Form.Item name="role" label={t('Role')}>
+              <Select options={ROLES.map((value) => ({ value, label: t(ROLE_LABELS[value]) }))} />
             </Form.Item>
             <Form.Item
               name="country_code"
-              label="Country"
-              rules={[{ pattern: /^[A-Za-z]{2}$/, message: 'Enter a two-letter code' }]}
+              label={t('Country')}
+              rules={[{ pattern: /^[A-Za-z]{2}$/, message: t('Enter a two-letter code') }]}
             >
               <Input autoComplete="off" maxLength={2} placeholder="NL" />
             </Form.Item>
-            <Form.Item name="address" label="Address" extra="Optional host name or IP address">
+            <Form.Item name="address" label={t('Address')} extra={t('Optional host name or IP address')}>
               <Input autoComplete="off" placeholder="nl-1.example.com" />
             </Form.Item>
           </>
         )}
-        <Form.Item name="ttl_minutes" label="Command valid for">
-          <Select options={TTL_OPTIONS} />
+        <Form.Item name="ttl_minutes" label={t('Command valid for')}>
+          <Select options={TTL_OPTIONS.map(({ value, label }) => ({ value, label: t(label) }))} />
         </Form.Item>
       </Form>
     </Modal>
@@ -162,15 +160,16 @@ function JoinModal({ node, onClose }: JoinModalProps) {
 }
 
 function RestoreModal({ bundle, onClose }: { bundle: NodeRestoreBundle; onClose: () => void }) {
+  const { t, locale } = useI18n();
   const { node, identity, config } = bundle;
   return (
     <Modal
       open
-      title={`Restore ${node.name}`}
+      title={t('Restore {name}', { name: node.name })}
       width={720}
       footer={
         <Button type="primary" onClick={onClose}>
-          Done
+          {t('Done')}
         </Button>
       }
       onCancel={onClose}
@@ -179,8 +178,7 @@ function RestoreModal({ bundle, onClose }: { bundle: NodeRestoreBundle; onClose:
     >
       <Flex vertical gap="middle">
         <Typography.Text>
-          Run this command as root on the replacement server. It takes over the ID, settings and config of the
-          lost node.
+          {t('Run this command as root on the replacement server. It takes over the ID, settings and config of the lost node.')}
         </Typography.Text>
         <Typography.Paragraph
           code
@@ -192,33 +190,33 @@ function RestoreModal({ bundle, onClose }: { bundle: NodeRestoreBundle; onClose:
         <Alert
           type="warning"
           showIcon
-          title="The command contains a secret token"
-          description={`It works once, until ${new Date(bundle.expires_at).toLocaleString()}, and is not shown again. The certificate of the old server stops working as soon as the new one has joined.`}
+          title={t('The command contains a secret token')}
+          description={`${t('It works once, until {time}, and is not shown again.', { time: new Date(bundle.expires_at).toLocaleString(locale) })} ${t('The certificate of the old server stops working as soon as the new one has joined.')}`}
         />
         <Descriptions
           size="small"
           column={1}
           bordered
           items={[
-            { key: 'id', label: 'Node ID', children: node.id },
-            { key: 'address', label: 'Address', children: node.address || '—' },
-            { key: 'masters', label: 'Masters', children: bundle.master_endpoints.join(', ') },
-            { key: 'config', label: 'Config version', children: config.version },
+            { key: 'id', label: t('Node ID'), children: node.id },
+            { key: 'address', label: t('Address'), children: node.address || '—' },
+            { key: 'masters', label: t('Masters'), children: bundle.master_endpoints.join(', ') },
+            { key: 'config', label: t('Config version'), children: config.version },
             {
               key: 'certificate',
-              label: 'Last certificate',
-              children: identity.cert_issued_at ? new Date(identity.cert_issued_at).toLocaleString() : 'Never joined',
+              label: t('Last certificate'),
+              children: identity.cert_issued_at ? new Date(identity.cert_issued_at).toLocaleString(locale) : t('Never joined'),
             },
             {
               key: 'ca',
-              label: 'Cluster CA (SHA-256)',
+              label: t('Cluster CA (SHA-256)'),
               children: <span style={{ wordBreak: 'break-all' }}>{identity.ca_sha256}</span>,
             },
           ]}
         />
         {/* The address is not detected: clients would keep connecting to the lost server. */}
         <Typography.Text type="secondary">
-          If the new server has another IP address, update the DNS records and hosts that point to the old one.
+          {t('If the new server has another IP address, update the DNS records and hosts that point to the old one.')}
         </Typography.Text>
       </Flex>
     </Modal>
@@ -240,11 +238,12 @@ function Usage({ node, percent }: { node: ClusterNode; percent: number }) {
 }
 
 function ConfigVersion({ node }: { node: ClusterNode }) {
+  const { t } = useI18n();
   if (node.config_error) {
     return (
       <Tooltip title={node.config_error}>
         <Tag color="error">
-          v{node.applied_config_version} (v{node.desired_config_version} failed)
+          {t('v{applied} (v{desired} failed)', { applied: node.applied_config_version, desired: node.desired_config_version })}
         </Tag>
       </Tooltip>
     );
@@ -260,6 +259,7 @@ function ConfigVersion({ node }: { node: ClusterNode }) {
 }
 
 export function NodesPage() {
+  const { t, locale } = useI18n();
   const nodes = useApi(listNodes, POLL_MS);
   const { message } = App.useApp();
   const session = useSession();
@@ -282,7 +282,7 @@ export function NodesPage() {
 
   const columns: TableProps<ClusterNode>['columns'] = [
     {
-      title: 'Name',
+      title: t('Name'),
       dataIndex: 'name',
       sorter: (a, b) => a.name.localeCompare(b.name),
       render: (name: string, node) => (
@@ -293,12 +293,12 @@ export function NodesPage() {
       ),
     },
     {
-      title: 'Status',
+      title: t('Status'),
       key: 'status',
       render: (_, node) => <NodeStatusDot status={node.status} enrolled={node.enrolled} />,
     },
-    { title: 'Country', dataIndex: 'country_code', render: (code: string) => code || '—' },
-    { title: 'Role', dataIndex: 'role', render: (role: NodeRole) => <Tag>{ROLE_LABELS[role]}</Tag> },
+    { title: t('Country'), dataIndex: 'country_code', render: (code: string) => code || '—' },
+    { title: t('Role'), dataIndex: 'role', render: (role: NodeRole) => <Tag>{t(ROLE_LABELS[role])}</Tag> },
     {
       title: 'CPU',
       key: 'cpu',
@@ -310,21 +310,21 @@ export function NodesPage() {
       render: (_, node) => <Usage node={node} percent={node.ram_percent} />,
     },
     {
-      title: 'Load',
+      title: t('Load'),
       key: 'load_score',
       sorter: (a, b) => a.load_score - b.load_score,
       render: (_, node) => (node.status === 'offline' ? '—' : node.load_score.toFixed(2)),
     },
     {
-      title: 'Users online',
+      title: t('Users online'),
       key: 'online_users',
       render: (_, node) => (node.status === 'offline' ? '—' : node.online_users),
     },
-    { title: 'Config', key: 'config', render: (_, node) => <ConfigVersion node={node} /> },
+    { title: t('Config'), key: 'config', render: (_, node) => <ConfigVersion node={node} /> },
     {
-      title: 'Last seen',
+      title: t('Last seen'),
       key: 'last_seen_at',
-      render: (_, node) => (node.last_seen_at ? new Date(node.last_seen_at).toLocaleString() : 'Never'),
+      render: (_, node) => (node.last_seen_at ? new Date(node.last_seen_at).toLocaleString(locale) : t('Never')),
     },
     {
       title: '',
@@ -332,17 +332,17 @@ export function NodesPage() {
       render: (_, node) => (
         <Space>
           <Button size="small" disabled={!writable} onClick={() => setJoining({ node })}>
-            Join command
+            {t('Join command')}
           </Button>
           <Popconfirm
-            title={`Create a restore bundle for ${node.name}?`}
-            description="Use it to replace a lost server. Whoever runs its command takes the place of this node."
-            okText="Create"
+            title={t('Create a restore bundle for {name}?', { name: node.name })}
+            description={t('Use it to replace a lost server. Whoever runs its command takes the place of this node.')}
+            okText={t('Create')}
             disabled={!owner || restoringId !== null}
             onConfirm={() => restore(node)}
           >
             <Button size="small" disabled={!owner || restoringId !== null} loading={restoringId === node.id}>
-              Restore Bundle
+              {t('Restore Bundle')}
             </Button>
           </Popconfirm>
         </Space>
@@ -352,13 +352,13 @@ export function NodesPage() {
 
   return (
     <Flex vertical gap="middle">
-      <LoadError what="nodes" error={nodes.error} onRetry={nodes.reload} />
+      <LoadError what={t('nodes')} error={nodes.error} onRetry={nodes.reload} />
       <Card
-        title="Nodes"
+        title={t('Nodes')}
         extra={
           <Space>
             <Button icon={<ReloadOutlined />} loading={nodes.loading} onClick={nodes.reload}>
-              Reload
+              {t('Reload')}
             </Button>
             <Button
               type="primary"
@@ -366,7 +366,7 @@ export function NodesPage() {
               disabled={!writable}
               onClick={() => setJoining({})}
             >
-              Add node
+              {t('Add node')}
             </Button>
           </Space>
         }

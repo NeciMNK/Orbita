@@ -63,6 +63,25 @@ func xrayInboundSchema(title, extraProperties, extraRules string) []byte {
       "enum": ["", "chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized"],
       "default": "firefox"
     },
+    "reality_spider_x": {
+      "type": "string",
+      "title": "Reality SpiderX path",
+      "description": "First path that clients request from the camouflage site",
+      "pattern": "^/[^#\\s]*$"
+    },
+    "sniffing": {
+      "type": "object",
+      "title": "Sniffing",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean", "title": "Enabled", "default": false},
+        "dest_override": {
+          "type": "array",
+          "title": "Protocols",
+          "items": {"type": "string", "enum": ["http", "tls", "quic", "fakedns"]}
+        }
+      }
+    },
     "sni_pool": {
       "type": "array",
       "title": "SNI pool",

@@ -10,6 +10,8 @@ import {
   scalarError,
 } from '../schema/jsonSchema';
 import type { JsonSchema } from '../schema/jsonSchema';
+import { useI18n } from '../i18n';
+import type { I18n } from '../i18n';
 
 type FieldPath = (string | number)[];
 
@@ -29,10 +31,11 @@ interface SchemaPropertiesProps {
 
 /** Renders one form field per property of an object schema. */
 export function SchemaProperties(props: SchemaPropertiesProps) {
+  const { t, tx } = useI18n();
   const { root, path, value, required, depth = 0 } = props;
   const schema = effectiveSchema(props.schema, value, root);
   if (depth > MAX_DEPTH) {
-    return <Typography.Text type="secondary">Nested too deeply to display</Typography.Text>;
+    return <Typography.Text type="secondary">{t('Nested too deeply to display')}</Typography.Text>;
   }
   return (
     <>
@@ -42,7 +45,7 @@ export function SchemaProperties(props: SchemaPropertiesProps) {
           schema={property}
           root={root}
           path={[...path, key]}
-          label={deref(property, root).title ?? key}
+          label={tx(deref(property, root).title ?? key)}
           value={isRecord(value) ? value[key] : undefined}
           required={required && (schema.required ?? []).includes(key)}
           depth={depth}
@@ -63,6 +66,7 @@ interface SchemaFieldProps {
 }
 
 function SchemaField({ root, path, label, value, required, depth, ...props }: SchemaFieldProps) {
+  const { t, tx } = useI18n();
   const schema = deref(props.schema, root);
 
   if (schema.type === 'object') {
@@ -94,7 +98,7 @@ function SchemaField({ root, path, label, value, required, depth, ...props }: Sc
   }
   if (schema.type === 'boolean') {
     return (
-      <Form.Item name={path} label={label} extra={schema.description} valuePropName="checked">
+      <Form.Item name={path} label={label} extra={schema.description && tx(schema.description)} valuePropName="checked">
         <Switch />
       </Form.Item>
     );
@@ -103,35 +107,36 @@ function SchemaField({ root, path, label, value, required, depth, ...props }: Sc
     <Form.Item
       name={path}
       label={label}
-      extra={schema.description}
+      extra={schema.description && tx(schema.description)}
       required={required}
       normalize={(input: unknown) => normalizeInput(schema, input, root)}
       rules={[
         {
           validator: async (_rule: unknown, input: unknown) => {
             if (input == null) {
-              if (required) throw new Error(`${label} is required`);
+              if (required) throw new Error(t('Required: {label}', { label }));
               return;
             }
-            const problem = scalarError(schema, input, root);
+            const problem = scalarError(schema, input, root, t);
             if (problem) throw new Error(problem);
           },
         },
       ]}
     >
-      {scalarControl(schema, required)}
+      {scalarControl(schema, required, t)}
     </Form.Item>
   );
 }
 
 function ArrayField({ schema, root, path, label, value, required, depth }: SchemaFieldProps) {
+  const { t, tx } = useI18n();
   const items = deref(schema.items ?? {}, root);
   const minItems = schema.minItems ?? 0;
   const maxItems = schema.maxItems ?? Infinity;
   const emptyItem = items.type === 'object' ? requiredDefaults(items, root) : '';
 
   return (
-    <Form.Item label={label} extra={schema.description} required={required && minItems > 0}>
+    <Form.Item label={label} extra={schema.description && tx(schema.description)} required={required && minItems > 0}>
       <Form.List
         name={path}
         rules={[
@@ -139,13 +144,13 @@ function ArrayField({ schema, root, path, label, value, required, depth }: Schem
             validator: async (_rule: unknown, entries: unknown) => {
               const count = Array.isArray(entries) ? entries.length : 0;
               if ((required || count > 0) && count < minItems) {
-                throw new Error(`Add at least ${minItems}`);
+                throw new Error(t('Add at least {min}', { min: minItems }));
               }
               if (count > maxItems) {
                 throw new Error(
                   maxItems === 0
-                    ? 'Must be empty in combination with the other settings'
-                    : `Remove entries until at most ${maxItems} are left`,
+                    ? t('Must be empty in combination with the other settings')
+                    : t('Remove entries until at most {max} are left', { max: maxItems }),
                 );
               }
             },
@@ -175,18 +180,18 @@ function ArrayField({ schema, root, path, label, value, required, depth }: Schem
                       rules={[
                         {
                           validator: async (_rule: unknown, input: unknown) => {
-                            const problem = scalarError(items, input ?? '', root);
+                            const problem = scalarError(items, input ?? '', root, t);
                             if (problem) throw new Error(problem);
                           },
                         },
                       ]}
                     >
-                      {scalarControl(items, true)}
+                      {scalarControl(items, true, t)}
                     </Form.Item>
                   )}
                 </div>
                 <Button
-                  aria-label={`Remove entry from ${label}`}
+                  aria-label={t('Remove entry from {label}', { label })}
                   icon={<DeleteOutlined />}
                   onClick={() => remove(field.name)}
                 />
@@ -198,7 +203,7 @@ function ArrayField({ schema, root, path, label, value, required, depth }: Schem
               disabled={fields.length >= maxItems}
               onClick={() => add(emptyItem)}
             >
-              Add
+              {t('Add')}
             </Button>
             <Form.ErrorList errors={errors} />
           </Flex>
@@ -218,17 +223,17 @@ function normalizeInput(schema: JsonSchema, input: unknown, root: JsonSchema): u
   return input;
 }
 
-function scalarControl(schema: JsonSchema, required: boolean): ReactElement {
+function scalarControl(schema: JsonSchema, required: boolean, t: I18n['t']): ReactElement {
   const placeholder =
     schema.default === undefined || schema.default === ''
       ? undefined
-      : `Default: ${String(schema.default)}`;
+      : t('Default: {value}', { value: String(schema.default) });
 
   const allowed = allowedValues(schema);
   if (allowed) {
     const options = allowed
       .filter((value) => typeof value === 'string' || typeof value === 'number')
-      .map((value) => ({ value, label: value === '' ? '(none)' : String(value) }));
+      .map((value) => ({ value, label: value === '' ? t('(none)') : String(value) }));
     return <Select options={options} allowClear={!required} placeholder={placeholder} />;
   }
   if (schema.type === 'integer' || schema.type === 'number') {

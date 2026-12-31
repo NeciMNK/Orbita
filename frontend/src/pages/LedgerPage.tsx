@@ -24,7 +24,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import type { TableProps } from 'antd';
+import type { FormRule, TableProps } from 'antd';
 import { useState } from 'react';
 import {
   WEBHOOK_EVENTS,
@@ -54,6 +54,8 @@ import { LoadError } from '../components/LoadError';
 import { formatBytes, formatMoney } from '../format';
 import { useApi } from '../hooks/useApi';
 import { canWrite, useSession } from '../hooks/useSession';
+import { useI18n } from '../i18n';
+import type { Translate } from '../i18n';
 import { httpsLinkRule, nameRules, textRule } from '../validation';
 
 // Limits enforced by the API.
@@ -65,10 +67,12 @@ const MIN_SECRET_LENGTH = 16;
 const GIB = 2 ** 30;
 const MAX_TRAFFIC_GIB = 8_000_000; // keeps the byte count an exact JS integer
 
-const currencyRules = [
-  { required: true, message: 'Currency is required' },
-  textRule((text) => /^[A-Z]{3}$/.test(text), 'Use a three-letter code such as EUR'),
-];
+function currencyRules(t: Translate): FormRule[] {
+  return [
+    { required: true, message: t('Currency is required') },
+    textRule((text) => /^[A-Z]{3}$/.test(text), t('Use a three-letter code such as EUR')),
+  ];
+}
 
 /** Upper-cases while typing, as the API accepts only that form. */
 function upperCase(value: unknown): unknown {
@@ -88,16 +92,17 @@ interface DeleteButtonProps {
 }
 
 function DeleteButton({ name, description, disabled, onConfirm }: DeleteButtonProps) {
+  const { t } = useI18n();
   return (
     <Popconfirm
-      title={`Delete ${name}?`}
+      title={t('Delete {name}?', { name: name })}
       description={description}
-      okText="Delete"
+      okText={t('Delete')}
       okButtonProps={{ danger: true }}
       disabled={disabled}
       onConfirm={onConfirm}
     >
-      <Button size="small" danger icon={<DeleteOutlined />} disabled={disabled} aria-label={`Delete ${name}`} />
+      <Button size="small" danger icon={<DeleteOutlined />} disabled={disabled} aria-label={t('Delete {name}', { name: name })} />
     </Popconfirm>
   );
 }
@@ -119,6 +124,7 @@ interface PlanModalProps {
 }
 
 function PlanModal({ tiers, onClose, onCreated }: PlanModalProps) {
+  const { t } = useI18n();
   const { message } = App.useApp();
   const [form] = Form.useForm<PlanForm>();
   const [saving, setSaving] = useState(false);
@@ -136,7 +142,7 @@ function PlanModal({ tiers, onClose, onCreated }: PlanModalProps) {
         speed_tier_id: values.speed_tier_id ?? '',
         is_free_plan: values.is_free_plan,
       });
-      message.success(`Created ${values.name}`);
+      message.success(t('Created {name}', { name: values.name }));
       onCreated();
     } catch (error) {
       message.error(errorMessage(error));
@@ -147,8 +153,8 @@ function PlanModal({ tiers, onClose, onCreated }: PlanModalProps) {
   return (
     <Modal
       open
-      title="Add plan"
-      okText="Add"
+      title={t('Add plan')}
+      okText={t('Add')}
       confirmLoading={saving}
       onOk={() => form.submit()}
       onCancel={onClose}
@@ -159,37 +165,37 @@ function PlanModal({ tiers, onClose, onCreated }: PlanModalProps) {
         initialValues={{ is_free_plan: false, duration_days: 30, traffic_limit_gib: 0 }}
         onFinish={(values) => void submit(values)}
       >
-        <Form.Item name="name" label="Name" rules={nameRules('Name')}>
+        <Form.Item name="name" label={t('Name')} rules={nameRules(t, t('Name'))}>
           <Input autoFocus autoComplete="off" />
         </Form.Item>
         <Form.Item
           name="is_free_plan"
-          label="Free plan"
+          label={t('Free plan')}
           valuePropName="checked"
-          extra="The Telegram bot issues the oldest free plan, once per Telegram account"
+          extra={t('The Telegram bot issues the oldest free plan, once per Telegram account')}
         >
           <Switch />
         </Form.Item>
         {!free && (
-          <Form.Item name="price" label="Price" rules={[{ required: true, message: 'Price is required' }]}>
+          <Form.Item name="price" label={t('Price')} rules={[{ required: true, message: t('Price is required') }]}>
             <InputNumber min={0} max={MAX_AMOUNT} precision={2} style={{ width: '100%' }} />
           </Form.Item>
         )}
-        <Form.Item name="currency" label="Currency" normalize={upperCase} rules={currencyRules}>
+        <Form.Item name="currency" label={t('Currency')} normalize={upperCase} rules={currencyRules(t)}>
           <Input autoComplete="off" maxLength={3} />
         </Form.Item>
         <Form.Item
           name="duration_days"
-          label="Duration (days)"
-          rules={[{ required: true, message: 'Duration is required' }]}
+          label={t('Duration (days)')}
+          rules={[{ required: true, message: t('Duration is required') }]}
         >
           <InputNumber min={1} max={MAX_DAYS} precision={0} style={{ width: '100%' }} />
         </Form.Item>
-        <Form.Item name="traffic_limit_gib" label="Traffic limit (GiB)" extra="0 means unlimited">
+        <Form.Item name="traffic_limit_gib" label={t('Traffic limit (GiB)')} extra={t('0 means unlimited')}>
           <InputNumber min={0} max={MAX_TRAFFIC_GIB} style={{ width: '100%' }} />
         </Form.Item>
-        <Form.Item name="speed_tier_id" label="Speed tier">
-          <Select allowClear placeholder="None" options={tiers.map(({ id, name }) => ({ value: id, label: name }))} />
+        <Form.Item name="speed_tier_id" label={t('Speed tier')}>
+          <Select allowClear placeholder={t('None')} options={tiers.map(({ id, name }) => ({ value: id, label: name }))} />
         </Form.Item>
       </Form>
     </Modal>
@@ -213,6 +219,7 @@ interface EntryModalProps {
 }
 
 function EntryModal({ plans, users, onClose, onCreated }: EntryModalProps) {
+  const { t } = useI18n();
   const { message } = App.useApp();
   const [form] = Form.useForm<EntryForm>();
   const [saving, setSaving] = useState(false);
@@ -229,7 +236,7 @@ function EntryModal({ plans, users, onClose, onCreated }: EntryModalProps) {
     setSaving(true);
     try {
       await createLedgerEntry({ ...values, amount_cents: toCents(amount) });
-      message.success('Entry added');
+      message.success(t('Entry added'));
       onCreated();
     } catch (error) {
       message.error(errorMessage(error));
@@ -240,8 +247,8 @@ function EntryModal({ plans, users, onClose, onCreated }: EntryModalProps) {
   return (
     <Modal
       open
-      title="Add ledger entry"
-      okText="Add"
+      title={t('Add ledger entry')}
+      okText={t('Add')}
       confirmLoading={saving}
       onOk={() => form.submit()}
       onCancel={onClose}
@@ -252,36 +259,36 @@ function EntryModal({ plans, users, onClose, onCreated }: EntryModalProps) {
         initialValues={{ kind: 'income' }}
         onFinish={(values) => void submit(values)}
       >
-        <Form.Item name="kind" label="Kind">
+        <Form.Item name="kind" label={t('Kind')}>
           <Radio.Group
             options={[
-              { value: 'income', label: 'Income' },
-              { value: 'expense', label: 'Expense' },
+              { value: 'income', label: t('Income') },
+              { value: 'expense', label: t('Expense') },
             ]}
           />
         </Form.Item>
-        <Form.Item name="user_id" label="User" extra="Income from a user sends the payment.succeeded webhook">
-          <Select allowClear placeholder="None" options={users} showSearch={{ optionFilterProp: 'label' }} />
+        <Form.Item name="user_id" label={t('User')} extra={t('Income from a user sends the payment.succeeded webhook')}>
+          <Select allowClear placeholder={t('None')} options={users} showSearch={{ optionFilterProp: 'label' }} />
         </Form.Item>
-        <Form.Item name="plan_id" label="Plan">
+        <Form.Item name="plan_id" label={t('Plan')}>
           <Select
             allowClear
-            placeholder="None"
+            placeholder={t('None')}
             options={plans.map(({ id, name }) => ({ value: id, label: name }))}
             onChange={applyPlan}
           />
         </Form.Item>
-        <Form.Item name="amount" label="Amount" rules={[{ required: true, message: 'Amount is required' }]}>
+        <Form.Item name="amount" label={t('Amount')} rules={[{ required: true, message: t('Amount is required') }]}>
           <InputNumber min={0.01} max={MAX_AMOUNT} precision={2} style={{ width: '100%' }} />
         </Form.Item>
-        <Form.Item name="currency" label="Currency" normalize={upperCase} rules={currencyRules}>
+        <Form.Item name="currency" label={t('Currency')} normalize={upperCase} rules={currencyRules(t)}>
           <Input autoComplete="off" maxLength={3} />
         </Form.Item>
-        <Form.Item name="note" label="Note">
+        <Form.Item name="note" label={t('Note')}>
           <Input autoComplete="off" maxLength={MAX_NOTE_LENGTH} />
         </Form.Item>
         <Typography.Text type="secondary">
-          Entries cannot be changed later, and they do not extend the user.
+          {t('Entries cannot be changed later, and they do not extend the user.')}
         </Typography.Text>
       </Form>
     </Modal>
@@ -294,6 +301,7 @@ interface WebhookModalProps {
 }
 
 function WebhookModal({ onClose, onCreated }: WebhookModalProps) {
+  const { t } = useI18n();
   const { message } = App.useApp();
   const [form] = Form.useForm<CreateWebhookRequest>();
   const [saving, setSaving] = useState(false);
@@ -311,8 +319,8 @@ function WebhookModal({ onClose, onCreated }: WebhookModalProps) {
   return (
     <Modal
       open
-      title="Add webhook"
-      okText="Add"
+      title={t('Add webhook')}
+      okText={t('Add')}
       confirmLoading={saving}
       onOk={() => form.submit()}
       onCancel={onClose}
@@ -321,19 +329,19 @@ function WebhookModal({ onClose, onCreated }: WebhookModalProps) {
         <Form.Item
           name="url"
           label="URL"
-          extra="Public https:// address. Internal addresses are refused."
-          rules={[{ required: true, message: 'URL is required' }, httpsLinkRule]}
+          extra={t('Public https:// address. Internal addresses are refused.')}
+          rules={[{ required: true, message: t('URL is required') }, httpsLinkRule(t)]}
         >
           <Input autoFocus autoComplete="off" placeholder="https://billing.example.com/hooks/orbita" />
         </Form.Item>
-        <Form.Item name="events" label="Events" rules={[{ required: true, message: 'Select at least one event' }]}>
+        <Form.Item name="events" label={t('Events')} rules={[{ required: true, message: t('Select at least one event') }]}>
           <Select mode="multiple" options={WEBHOOK_EVENTS.map((event) => ({ value: event, label: event }))} />
         </Form.Item>
         <Form.Item
           name="secret"
-          label="Secret"
-          extra="Leave empty to generate one"
-          rules={[textRule((text) => text.length >= MIN_SECRET_LENGTH, `Use at least ${MIN_SECRET_LENGTH} characters`)]}
+          label={t('Secret')}
+          extra={t('Leave empty to generate one')}
+          rules={[textRule((text) => text.length >= MIN_SECRET_LENGTH, t('Use at least {min} characters', { min: MIN_SECRET_LENGTH }))]}
         >
           <Input.Password autoComplete="new-password" />
         </Form.Item>
@@ -344,27 +352,27 @@ function WebhookModal({ onClose, onCreated }: WebhookModalProps) {
 
 /** Shows the secret of a new webhook. This is the only time it is available. */
 function SecretModal({ webhook, onClose }: { webhook: CreatedWebhook; onClose: () => void }) {
+  const { t } = useI18n();
   return (
     <Modal
       open
-      title="Webhook added"
+      title={t('Webhook added')}
       onCancel={onClose}
       // A stray click must not hide the secret before it was copied.
       maskClosable={false}
       footer={
         <Button type="primary" onClick={onClose}>
-          Done
+          {t('Done')}
         </Button>
       }
     >
       <Flex vertical gap="middle">
-        <Alert type="warning" showIcon title="Copy the secret now. It is not shown again." />
+        <Alert type="warning" showIcon title={t('Copy the secret now. It is not shown again.')} />
         <Typography.Paragraph code copyable style={{ marginBottom: 0 }}>
           {webhook.secret}
         </Typography.Paragraph>
         <span>
-          The receiver must compare the header <code>X-Orbita-Signature</code> with <code>sha256=</code> and the
-          hexadecimal HMAC-SHA256 of the header <code>X-Orbita-Timestamp</code>, a dot and the request body.
+          {t('The receiver must compare the header X-Orbita-Signature with "sha256=" and the hexadecimal HMAC-SHA256 of the header X-Orbita-Timestamp, a dot and the request body.')}
         </span>
       </Flex>
     </Modal>
@@ -373,6 +381,7 @@ function SecretModal({ webhook, onClose }: { webhook: CreatedWebhook; onClose: (
 
 /** Mounted only for admins who may write; the API answers others with 403. */
 function WebhooksCard() {
+  const { t } = useI18n();
   const { message } = App.useApp();
   const webhooks = useApi(listWebhooks);
   const [creating, setCreating] = useState(false);
@@ -381,7 +390,7 @@ function WebhooksCard() {
   const remove = async (webhook: Webhook) => {
     try {
       await deleteWebhook(webhook.id);
-      message.success('Webhook deleted');
+      message.success(t('Webhook deleted'));
     } catch (error) {
       message.error(errorMessage(error));
     }
@@ -392,7 +401,7 @@ function WebhooksCard() {
   const columns: TableProps<Webhook>['columns'] = [
     { title: 'URL', dataIndex: 'url' },
     {
-      title: 'Events',
+      title: t('Events'),
       dataIndex: 'events',
       render: (events: WebhookEvent[]) => (
         <Flex wrap gap={4}>
@@ -407,8 +416,8 @@ function WebhooksCard() {
       key: 'actions',
       render: (_, webhook) => (
         <DeleteButton
-          name="this webhook"
-          description="Queued events are dropped."
+          name={webhook.url}
+          description={t('Queued events are dropped.')}
           disabled={false}
           onConfirm={() => remove(webhook)}
         />
@@ -418,12 +427,13 @@ function WebhooksCard() {
 
   return (
     <>
-      <LoadError what="webhooks" error={webhooks.error} onRetry={webhooks.reload} />
+      <LoadError what={t('webhooks')} error={webhooks.error} onRetry={webhooks.reload} />
       <Card
-        title="Webhooks"
+        id="webhooks"
+        title={t('Webhooks')}
         extra={
           <Button type="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
-            Add webhook
+            {t('Add webhook')}
           </Button>
         }
       >
@@ -452,6 +462,7 @@ function WebhooksCard() {
 }
 
 export function LedgerPage() {
+  const { t, locale } = useI18n();
   const { message } = App.useApp();
   const writable = canWrite(useSession());
   const plans = useApi(listPlans);
@@ -464,7 +475,7 @@ export function LedgerPage() {
   const removePlan = async (plan: Plan) => {
     try {
       await deletePlan(plan.id);
-      message.success(`Deleted ${plan.name}`);
+      message.success(t('Deleted {name}', { name: plan.name }));
     } catch (error) {
       message.error(errorMessage(error));
     }
@@ -473,23 +484,23 @@ export function LedgerPage() {
 
   const planColumns: TableProps<Plan>['columns'] = [
     {
-      title: 'Name',
+      title: t('Name'),
       dataIndex: 'name',
       render: (name: string, plan) => (
         <>
-          {name} {plan.is_free_plan && <Tag color="blue">Free</Tag>}
+          {name} {plan.is_free_plan && <Tag color="blue">{t('Free')}</Tag>}
         </>
       ),
     },
-    { title: 'Price', key: 'price', render: (_, plan) => formatMoney(plan.price_cents, plan.currency) },
-    { title: 'Duration', dataIndex: 'duration_days', render: (days: number) => `${days}d` },
+    { title: t('Price'), key: 'price', render: (_, plan) => formatMoney(plan.price_cents, plan.currency) },
+    { title: t('Duration'), dataIndex: 'duration_days', render: (days: number) => t('{days}d', { days }) },
     {
-      title: 'Traffic',
+      title: t('Traffic'),
       dataIndex: 'traffic_limit_bytes',
-      render: (bytes: number) => (bytes > 0 ? formatBytes(bytes) : 'unlimited'),
+      render: (bytes: number) => (bytes > 0 ? formatBytes(bytes) : t('unlimited')),
     },
     {
-      title: 'Speed tier',
+      title: t('Speed tier'),
       dataIndex: 'speed_tier_id',
       // Falls back to the ID, so that the plan stays readable if the tiers failed to load.
       render: (id: string) => (id ? (tiers.data?.find((tier) => tier.id === id)?.name ?? id) : '—'),
@@ -500,7 +511,7 @@ export function LedgerPage() {
       render: (_, plan) => (
         <DeleteButton
           name={plan.name}
-          description="Users and ledger entries stay as they are."
+          description={t('Users and ledger entries stay as they are.')}
           disabled={!writable}
           onConfirm={() => removePlan(plan)}
         />
@@ -509,47 +520,47 @@ export function LedgerPage() {
   ];
 
   const entryColumns: TableProps<LedgerEntry>['columns'] = [
-    { title: 'Date', dataIndex: 'created_at', render: (time: string) => new Date(time).toLocaleString() },
+    { title: t('Date'), dataIndex: 'created_at', render: (time: string) => new Date(time).toLocaleString(locale) },
     {
-      title: 'Kind',
+      title: t('Kind'),
       dataIndex: 'kind',
-      render: (kind: LedgerKind) => <Tag color={kind === 'income' ? 'success' : 'error'}>{kind}</Tag>,
+      render: (kind: LedgerKind) => <Tag color={kind === 'income' ? 'success' : 'error'}>{t(kind)}</Tag>,
     },
-    { title: 'Amount', key: 'amount', render: (_, entry) => formatMoney(entry.amount_cents, entry.currency) },
+    { title: t('Amount'), key: 'amount', render: (_, entry) => formatMoney(entry.amount_cents, entry.currency) },
     {
-      title: 'User',
+      title: t('User'),
       dataIndex: 'user_id',
       render: (id: string) => (id ? (users.data?.find((user) => user.id === id)?.username ?? id) : '—'),
     },
     {
-      title: 'Plan',
+      title: t('Plan'),
       dataIndex: 'plan_id',
       // The plan may have been deleted since.
-      render: (id: string) => (id ? (plans.data?.find((plan) => plan.id === id)?.name ?? 'deleted plan') : '—'),
+      render: (id: string) => (id ? (plans.data?.find((plan) => plan.id === id)?.name ?? t('deleted plan')) : '—'),
     },
-    { title: 'Note', dataIndex: 'note' },
+    { title: t('Note'), dataIndex: 'note' },
   ];
 
   return (
     <Flex vertical gap="middle">
-      <LoadError what="the ledger" error={ledger.error} onRetry={ledger.reload} />
-      <LoadError what="plans" error={plans.error} onRetry={plans.reload} />
-      <LoadError what="users" error={users.error} onRetry={users.reload} />
-      <LoadError what="speed tiers" error={tiers.error} onRetry={tiers.reload} />
+      <LoadError what={t('the ledger')} error={ledger.error} onRetry={ledger.reload} />
+      <LoadError what={t('plans')} error={plans.error} onRetry={plans.reload} />
+      <LoadError what={t('users')} error={users.error} onRetry={users.reload} />
+      <LoadError what={t('speed tiers')} error={tiers.error} onRetry={tiers.reload} />
       <Card
-        title="Income and expenses"
+        title={t('Income and expenses')}
         extra={
           <Button type="primary" icon={<PlusOutlined />} disabled={!writable} onClick={() => setAddingEntry(true)}>
-            Add entry
+            {t('Add entry')}
           </Button>
         }
       >
         <Flex vertical gap="middle">
           {ledger.data?.totals.map((total) => (
             <Flex key={total.currency} wrap gap="large">
-              <Statistic title={`Income (${total.currency})`} value={total.income_cents / 100} precision={2} />
-              <Statistic title={`Expenses (${total.currency})`} value={total.expense_cents / 100} precision={2} />
-              <Statistic title={`Net (${total.currency})`} value={total.net_cents / 100} precision={2} />
+              <Statistic title={t('Income ({currency})', { currency: total.currency })} value={total.income_cents / 100} precision={2} />
+              <Statistic title={t('Expenses ({currency})', { currency: total.currency })} value={total.expense_cents / 100} precision={2} />
+              <Statistic title={t('Net ({currency})', { currency: total.currency })} value={total.net_cents / 100} precision={2} />
             </Flex>
           ))}
           <Table<LedgerEntry>
@@ -562,10 +573,11 @@ export function LedgerPage() {
         </Flex>
       </Card>
       <Card
-        title="Plans"
+        id="plans"
+        title={t('Plans')}
         extra={
           <Button type="primary" icon={<PlusOutlined />} disabled={!writable} onClick={() => setAddingPlan(true)}>
-            Add plan
+            {t('Add plan')}
           </Button>
         }
       >

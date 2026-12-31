@@ -1,9 +1,10 @@
 // Subscriptions page: everything that shapes a subscription apart from the hosts,
-// i.e. the global settings, the routing presets and the squads that apply them.
+// i.e. the global settings and the routing presets. Squads, which apply the presets, have a page
+// of their own.
 //
 // Data flow: every change raises data_version on the server, which makes the
 // subscription cache stale. The page therefore reloads the settings after changing a
-// preset or squad, to show the current version.
+// preset, to show the current version.
 import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
 import {
   App,
@@ -27,20 +28,18 @@ import type { TableProps } from 'antd';
 import { useState } from 'react';
 import {
   createRoutingPreset,
-  createSquad,
   deleteRoutingPreset,
   errorMessage,
   getSubSettings,
   listRoutingPresets,
-  listSquads,
-  listUsers,
   updateRoutingPreset,
   updateSubSettings,
 } from '../api/client';
-import type { RoutingPreset, RoutingPresetInput, Squad, SubSettings } from '../api/client';
+import type { RoutingPreset, RoutingPresetInput, SubSettings } from '../api/client';
 import { LoadError } from '../components/LoadError';
 import { useApi } from '../hooks/useApi';
 import { canWrite, useSession } from '../hooks/useSession';
+import { useI18n } from '../i18n';
 import { MAX_NAME_LENGTH, httpsLinkRule, isDomainSuffix, nameRules } from '../validation';
 
 // Limits enforced by the API.
@@ -60,7 +59,8 @@ const NEW_PRESET: Partial<RoutingPresetInput> = {
 };
 
 function OnOff({ value }: { value: boolean }) {
-  return <Tag color={value ? 'success' : 'default'}>{value ? 'On' : 'Off'}</Tag>;
+  const { t } = useI18n();
+  return <Tag color={value ? 'success' : 'default'}>{value ? t('On') : t('Off')}</Tag>;
 }
 
 interface SettingsFormProps {
@@ -74,6 +74,7 @@ interface SettingsFormProps {
  * so a reload in the background cannot overwrite unsaved input.
  */
 function SettingsForm({ settings, writable, onSaved }: SettingsFormProps) {
+  const { t } = useI18n();
   const { message } = App.useApp();
   const [form] = Form.useForm<SubSettings>();
   const [saving, setSaving] = useState(false);
@@ -91,7 +92,7 @@ function SettingsForm({ settings, writable, onSaved }: SettingsFormProps) {
       });
       form.setFieldsValue(saved);
       onSaved(saved);
-      message.success('Settings saved');
+      message.success(t('Settings saved'));
     } catch (error) {
       message.error(errorMessage(error));
     } finally {
@@ -111,16 +112,16 @@ function SettingsForm({ settings, writable, onSaved }: SettingsFormProps) {
     >
       <Row gutter={16}>
         <Col xs={24} lg={12}>
-          <Form.Item name="profile_title" label="Profile title" rules={nameRules('Profile title')}>
+          <Form.Item name="profile_title" label={t('Profile title')} rules={nameRules(t, t('Profile title'))}>
             <Input autoComplete="off" maxLength={MAX_NAME_LENGTH} />
           </Form.Item>
         </Col>
         <Col xs={24} lg={12}>
           <Form.Item
             name="update_interval_hours"
-            label="Update interval (hours)"
-            extra="How often clients fetch the subscription again"
-            rules={[{ required: true, message: 'Update interval is required' }]}
+            label={t('Update interval (hours)')}
+            extra={t('How often clients fetch the subscription again')}
+            rules={[{ required: true, message: t('Update interval is required') }]}
           >
             <InputNumber
               min={1}
@@ -131,39 +132,39 @@ function SettingsForm({ settings, writable, onSaved }: SettingsFormProps) {
           </Form.Item>
         </Col>
         <Col xs={24} lg={12}>
-          <Form.Item name="support_url" label="Support URL" rules={[httpsLinkRule]}>
+          <Form.Item name="support_url" label={t('Support URL')} rules={[httpsLinkRule(t)]}>
             <Input autoComplete="off" placeholder="https://" />
           </Form.Item>
         </Col>
         <Col xs={24} lg={12}>
-          <Form.Item name="web_page_url" label="Web page URL" rules={[httpsLinkRule]}>
+          <Form.Item name="web_page_url" label={t('Web page URL')} rules={[httpsLinkRule(t)]}>
             <Input autoComplete="off" placeholder="https://" />
           </Form.Item>
         </Col>
       </Row>
       <Form.Item
         name="announce_text"
-        label="Announcement"
+        label={t('Announcement')}
         rules={[
-          { max: MAX_ANNOUNCE_LENGTH, message: `Use at most ${MAX_ANNOUNCE_LENGTH} characters` },
+          { max: MAX_ANNOUNCE_LENGTH, message: t('Use at most {max} characters', { max: MAX_ANNOUNCE_LENGTH }) },
         ]}
       >
         <Input.TextArea autoSize={{ minRows: 2, maxRows: 6 }} showCount />
       </Form.Item>
       <Form.Item
         name="shuffle_enabled"
-        label="Shuffle hosts"
-        extra="Varies the order of hosts between users to spread the load"
+        label={t('Shuffle hosts')}
+        extra={t('Varies the order of hosts between users to spread the load')}
         valuePropName="checked"
       >
         <Switch />
       </Form.Item>
       <Space>
         <Button type="primary" htmlType="submit" loading={saving}>
-          Save
+          {t('Save')}
         </Button>
         {/* Not resetFields: that would restore the values from when the page opened. */}
-        <Button onClick={() => form.setFieldsValue(settings)}>Discard changes</Button>
+        <Button onClick={() => form.setFieldsValue(settings)}>{t('Discard changes')}</Button>
       </Space>
     </Form>
   );
@@ -177,6 +178,7 @@ interface PresetModalProps {
 }
 
 function PresetModal({ preset, onClose, onSaved }: PresetModalProps) {
+  const { t } = useI18n();
   const { message } = App.useApp();
   const [form] = Form.useForm<RoutingPresetInput>();
   const [saving, setSaving] = useState(false);
@@ -188,7 +190,7 @@ function PresetModal({ preset, onClose, onSaved }: PresetModalProps) {
       const saved = preset
         ? await updateRoutingPreset(preset.id, body)
         : await createRoutingPreset(body);
-      message.success(`Saved ${saved.name}`);
+      message.success(t('Saved {name}', { name: saved.name }));
       onSaved();
     } catch (error) {
       message.error(errorMessage(error));
@@ -199,8 +201,8 @@ function PresetModal({ preset, onClose, onSaved }: PresetModalProps) {
   return (
     <Modal
       open
-      title={preset ? `Edit ${preset.name}` : 'Create routing preset'}
-      okText={preset ? 'Save' : 'Create'}
+      title={preset ? t('Edit {name}', { name: preset.name }) : t('Create routing preset')}
+      okText={preset ? t('Save') : t('Create')}
       confirmLoading={saving}
       onOk={() => form.submit()}
       onCancel={onClose}
@@ -212,29 +214,29 @@ function PresetModal({ preset, onClose, onSaved }: PresetModalProps) {
         initialValues={preset ?? NEW_PRESET}
         onFinish={(values) => void submit(values)}
       >
-        <Form.Item name="name" label="Name" rules={nameRules('Name')}>
+        <Form.Item name="name" label={t('Name')} rules={nameRules(t, t('Name'))}>
           <Input autoFocus autoComplete="off" />
         </Form.Item>
         <Form.Item
           name="block_quic_udp443"
-          label="Block QUIC (UDP 443)"
-          extra="Browsers then use TCP, which performs better inside the tunnel"
+          label={t('Block QUIC (UDP 443)')}
+          extra={t('Browsers then use TCP, which performs better inside the tunnel')}
           valuePropName="checked"
         >
           <Switch />
         </Form.Item>
         <Form.Item
           name="direct_local_default"
-          label="Local traffic direct"
-          extra="Keeps private networks and local names off the tunnel"
+          label={t('Local traffic direct')}
+          extra={t('Keeps private networks and local names off the tunnel')}
           valuePropName="checked"
         >
           <Switch />
         </Form.Item>
         <Form.Item
           name="bittorrent_direct"
-          label="BitTorrent direct"
-          extra="Sends BitTorrent outside the tunnel, which exposes the user's own IP address to peers"
+          label={t('BitTorrent direct')}
+          extra={t('Sends BitTorrent outside the tunnel, which exposes the user\'s own IP address to peers')}
           valuePropName="checked"
         >
           <Switch />
@@ -243,12 +245,12 @@ function PresetModal({ preset, onClose, onSaved }: PresetModalProps) {
             operation to list them. */}
         <Form.Item
           name="regional_profile"
-          label="Regional profile"
-          extra={`Name of a domain list configured on this panel, or "${NO_PROFILE}"`}
+          label={t('Regional profile')}
+          extra={t('Name of a domain list configured on this panel, or "{none}"', { none: NO_PROFILE })}
           rules={[
             {
               pattern: /^[a-z0-9][a-z0-9_-]{0,31}$/,
-              message: 'Use 1-32 characters of a-z, 0-9, "_" and "-"',
+              message: t('Use 1-32 characters of a-z, 0-9, "_" and "-"'),
             },
           ]}
         >
@@ -256,15 +258,15 @@ function PresetModal({ preset, onClose, onSaved }: PresetModalProps) {
         </Form.Item>
         <Form.Item
           name="custom_direct_domains"
-          label="Custom direct domains"
-          extra="Bypass the tunnel, including all subdomains. Separate several with commas or spaces."
+          label={t('Custom direct domains')}
+          extra={t('Bypass the tunnel, including all subdomains. Separate several with commas or spaces.')}
           rules={[
             {
               validator: async (_rule: unknown, domains: string[] | undefined) => {
                 const invalid = domains?.find((domain) => !isDomainSuffix(domain));
-                if (invalid !== undefined) throw new Error(`"${invalid}" is not a valid domain`);
+                if (invalid !== undefined) throw new Error(t('"{value}" is not a valid domain', { value: invalid }));
                 if (domains && domains.length > MAX_CUSTOM_DOMAINS) {
-                  throw new Error(`Use at most ${MAX_CUSTOM_DOMAINS} domains`);
+                  throw new Error(t('Use at most {max} domains', { max: MAX_CUSTOM_DOMAINS }));
                 }
               },
             },
@@ -282,134 +284,46 @@ function PresetModal({ preset, onClose, onSaved }: PresetModalProps) {
   );
 }
 
-interface SquadForm {
-  name: string;
-  routing_preset_id?: string;
-  is_default_free: boolean;
-  user_ids?: string[];
-}
-
-interface SquadModalProps {
-  presets: RoutingPreset[];
-  onClose: () => void;
-  onCreated: () => void;
-}
-
-function SquadModal({ presets, onClose, onCreated }: SquadModalProps) {
-  const { message } = App.useApp();
-  const [form] = Form.useForm<SquadForm>();
-  const [saving, setSaving] = useState(false);
-  // Loaded here and not by the page, as only this modal needs the user list.
-  const users = useApi(listUsers);
-
-  const submit = async (values: SquadForm) => {
-    setSaving(true);
-    try {
-      const squad = await createSquad({
-        name: values.name,
-        routing_preset_id: values.routing_preset_id ?? null,
-        is_default_free: values.is_default_free,
-        user_ids: values.user_ids ?? [],
-      });
-      message.success(`Created ${squad.name}`);
-      onCreated();
-    } catch (error) {
-      message.error(errorMessage(error));
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Modal
-      open
-      title="Create squad"
-      okText="Create"
-      confirmLoading={saving}
-      onOk={() => form.submit()}
-      onCancel={onClose}
-      maskClosable={false}
-    >
-      <LoadError what="users" error={users.error} onRetry={users.reload} />
-      <Form<SquadForm>
-        form={form}
-        layout="vertical"
-        initialValues={{ is_default_free: false }}
-        onFinish={(values) => void submit(values)}
-      >
-        <Form.Item name="name" label="Name" rules={nameRules('Name')}>
-          <Input autoFocus autoComplete="off" />
-        </Form.Item>
-        <Form.Item name="routing_preset_id" label="Routing preset">
-          <Select
-            allowClear
-            placeholder="Default policy"
-            options={presets.map(({ id, name }) => ({ value: id, label: name }))}
-          />
-        </Form.Item>
-        <Form.Item
-          name="user_ids"
-          label="Members"
-          extra="Choose them now: the members of a squad cannot be changed later"
-        >
-          <Select
-            mode="multiple"
-            allowClear
-            loading={users.loading}
-            showSearch={{ optionFilterProp: 'label' }}
-            options={users.data?.map(({ id, username }) => ({ value: id, label: username }))}
-          />
-        </Form.Item>
-        <Form.Item name="is_default_free" label="Default free squad" valuePropName="checked">
-          <Switch />
-        </Form.Item>
-      </Form>
-    </Modal>
-  );
-}
-
 export function SubscriptionsPage() {
+  const { t } = useI18n();
   const { message } = App.useApp();
   const settings = useApi(getSubSettings);
   const presets = useApi(listRoutingPresets);
-  const squads = useApi(listSquads);
   const writable = canWrite(useSession());
   const [editing, setEditing] = useState<{ preset?: RoutingPreset } | null>(null);
-  const [creatingSquad, setCreatingSquad] = useState(false);
 
   const removePreset = async (preset: RoutingPreset) => {
     try {
       await deleteRoutingPreset(preset.id);
-      message.success(`Deleted ${preset.name}`);
+      message.success(t('Deleted {name}', { name: preset.name }));
     } catch (error) {
       message.error(errorMessage(error));
     }
     // Also after a failure, as another admin may have deleted the preset already.
-    // The server detaches the preset from its squads, so those change as well.
     presets.reload();
-    squads.reload();
     settings.reload();
   };
 
   const presetColumns: TableProps<RoutingPreset>['columns'] = [
-    { title: 'Name', dataIndex: 'name' },
-    { title: 'Regional profile', dataIndex: 'regional_profile' },
+    { title: t('Name'), dataIndex: 'name' },
+    { title: t('Regional profile'), dataIndex: 'regional_profile' },
     {
-      title: 'Block QUIC (UDP 443)',
+      title: t('Block QUIC (UDP 443)'),
       dataIndex: 'block_quic_udp443',
       render: (value: boolean) => <OnOff value={value} />,
     },
     {
-      title: 'Local traffic direct',
+      title: t('Local traffic direct'),
       dataIndex: 'direct_local_default',
       render: (value: boolean) => <OnOff value={value} />,
     },
     {
-      title: 'BitTorrent direct',
+      title: t('BitTorrent direct'),
       dataIndex: 'bittorrent_direct',
       render: (value: boolean) => <OnOff value={value} />,
     },
     {
-      title: 'Custom direct domains',
+      title: t('Custom direct domains'),
       dataIndex: 'custom_direct_domains',
       // A preset may hold a thousand domains, which would stretch the table.
       ellipsis: true,
@@ -427,12 +341,12 @@ export function SubscriptionsPage() {
             disabled={!writable}
             onClick={() => setEditing({ preset })}
           >
-            Edit
+            {t('Edit')}
           </Button>
           <Popconfirm
-            title={`Delete ${preset.name}?`}
-            description="Squads using it return to the default policy."
-            okText="Delete"
+            title={t('Delete {name}?', { name: preset.name })}
+            description={t('Squads using it return to the default policy.')}
+            okText={t('Delete')}
             okButtonProps={{ danger: true }}
             disabled={!writable}
             onConfirm={() => removePreset(preset)}
@@ -442,7 +356,7 @@ export function SubscriptionsPage() {
               danger
               icon={<DeleteOutlined />}
               disabled={!writable}
-              aria-label={`Delete ${preset.name}`}
+              aria-label={t('Delete {name}', { name: preset.name })}
             />
           </Popconfirm>
         </Space>
@@ -450,31 +364,14 @@ export function SubscriptionsPage() {
     },
   ];
 
-  const squadColumns: TableProps<Squad>['columns'] = [
-    { title: 'Name', dataIndex: 'name' },
-    {
-      title: 'Routing preset',
-      dataIndex: 'routing_preset_id',
-      render: (id: string | null) =>
-        id ? (presets.data?.find((preset) => preset.id === id)?.name ?? id) : 'Default policy',
-    },
-    {
-      title: 'Default free squad',
-      dataIndex: 'is_default_free',
-      render: (value: boolean) => (value ? <Tag color="blue">Yes</Tag> : '—'),
-    },
-    { title: 'Members', dataIndex: 'member_count' },
-  ];
-
   return (
     <Flex vertical gap="middle">
-      <LoadError what="subscription settings" error={settings.error} onRetry={settings.reload} />
-      <LoadError what="routing presets" error={presets.error} onRetry={presets.reload} />
-      <LoadError what="squads" error={squads.error} onRetry={squads.reload} />
+      <LoadError what={t('subscription settings')} error={settings.error} onRetry={settings.reload} />
+      <LoadError what={t('routing presets')} error={presets.error} onRetry={presets.reload} />
 
       <Card
-        title="Subscription settings"
-        extra={settings.data && <Tag>Data version {settings.data.data_version}</Tag>}
+        title={t('Subscription settings')}
+        extra={settings.data && <Tag>{t('Data version {version}', { version: settings.data.data_version })}</Tag>}
         // Only for the first load: the placeholder replaces the form, and with it any
         // unsaved input.
         loading={settings.loading && !settings.data}
@@ -489,7 +386,8 @@ export function SubscriptionsPage() {
       </Card>
 
       <Card
-        title="Routing presets"
+        id="presets"
+        title={t('Routing presets')}
         extra={
           <Button
             type="primary"
@@ -497,7 +395,7 @@ export function SubscriptionsPage() {
             disabled={!writable}
             onClick={() => setEditing({})}
           >
-            Create preset
+            {t('Create preset')}
           </Button>
         }
       >
@@ -511,29 +409,6 @@ export function SubscriptionsPage() {
         />
       </Card>
 
-      <Card
-        title="Squads"
-        extra={
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            disabled={!writable}
-            onClick={() => setCreatingSquad(true)}
-          >
-            Create squad
-          </Button>
-        }
-      >
-        <Table<Squad>
-          rowKey="id"
-          columns={squadColumns}
-          dataSource={squads.data ?? []}
-          loading={squads.loading}
-          pagination={false}
-          scroll={{ x: 'max-content' }}
-        />
-      </Card>
-
       {editing && (
         <PresetModal
           preset={editing.preset}
@@ -541,17 +416,6 @@ export function SubscriptionsPage() {
           onSaved={() => {
             setEditing(null);
             presets.reload();
-            settings.reload();
-          }}
-        />
-      )}
-      {creatingSquad && (
-        <SquadModal
-          presets={presets.data ?? []}
-          onClose={() => setCreatingSquad(false)}
-          onCreated={() => {
-            setCreatingSquad(false);
-            squads.reload();
             settings.reload();
           }}
         />

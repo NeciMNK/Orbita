@@ -5,9 +5,11 @@ import type { ProtocolDriverInfo } from '../api/client';
 import { LoadError } from '../components/LoadError';
 import { SchemaProperties } from '../components/SchemaField';
 import { useApi } from '../hooks/useApi';
+import { useI18n } from '../i18n';
 import { previewValue, requiredDefaults } from '../schema/jsonSchema';
 
 function DriverForm({ driver }: { driver: ProtocolDriverInfo }) {
+  const { t, tx } = useI18n();
   const { message } = App.useApp();
   const schema = driver.settings_schema;
   const initialValues = useMemo(() => requiredDefaults(schema, schema), [schema]);
@@ -18,9 +20,9 @@ function DriverForm({ driver }: { driver: ProtocolDriverInfo }) {
   const validate = async () => {
     try {
       await form.validateFields();
-      message.success('No problems found');
+      message.success(t('No problems found'));
     } catch {
-      message.error('Some settings are missing or invalid');
+      message.error(t('Some settings are missing or invalid'));
     }
   };
 
@@ -28,7 +30,7 @@ function DriverForm({ driver }: { driver: ProtocolDriverInfo }) {
     <Row gutter={[16, 16]}>
       <Col xs={24} xl={14}>
         <Card
-          title={schema.title ?? driver.display_name}
+          title={tx(schema.title ?? driver.display_name)}
           extra={<Tag>{driver.runtime_kind}</Tag>}
         >
           <Form
@@ -41,17 +43,17 @@ function DriverForm({ driver }: { driver: ProtocolDriverInfo }) {
             <SchemaProperties schema={schema} root={schema} path={[]} value={values} required />
             <Flex gap="small">
               <Button type="primary" onClick={() => void validate()}>
-                Check settings
+                {t('Check settings')}
               </Button>
-              <Button onClick={() => form.resetFields()}>Reset</Button>
+              <Button onClick={() => form.resetFields()}>{t('Reset')}</Button>
             </Flex>
           </Form>
         </Card>
       </Col>
       <Col xs={24} xl={10}>
-        <Card title="Configuration preview">
+        <Card title={t('Configuration preview')}>
           <Typography.Paragraph type="secondary">
-            Nothing is saved. Secrets are masked, and the server may apply further checks.
+            {t('Nothing is saved. Secrets are masked, and the server may apply further checks.')}
           </Typography.Paragraph>
           <pre style={{ margin: 0, overflowX: 'auto' }}>
             {JSON.stringify(previewValue(schema, values, schema) ?? {}, null, 2)}
@@ -63,21 +65,22 @@ function DriverForm({ driver }: { driver: ProtocolDriverInfo }) {
 }
 
 export function ProtocolsPage() {
+  const { t, tx } = useI18n();
   const protocols = useApi(listProtocols);
   const drivers = protocols.data ?? [];
 
   return (
     <Flex vertical gap="middle">
-      <LoadError what="protocol drivers" error={protocols.error} onRetry={protocols.reload} />
+      <LoadError what={t('protocol drivers')} error={protocols.error} onRetry={protocols.reload} />
       {protocols.loading && <Spin />}
       {protocols.data && drivers.length === 0 && (
-        <Empty description="No protocol drivers are registered" />
+        <Empty description={t('No protocol drivers are registered')} />
       )}
       {drivers.length > 0 && (
         <Tabs
           items={drivers.map((driver) => ({
             key: driver.id,
-            label: driver.display_name,
+            label: tx(driver.display_name),
             children: <DriverForm driver={driver} />,
           }))}
         />

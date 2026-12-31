@@ -48,6 +48,8 @@ import type {
 import { LoadError } from '../components/LoadError';
 import { useApi } from '../hooks/useApi';
 import { canWrite, useSession } from '../hooks/useSession';
+import { useI18n } from '../i18n';
+import type { Translate } from '../i18n';
 import { nameRules } from '../validation';
 
 // Limits enforced by the API.
@@ -67,39 +69,40 @@ const STATUS_COLORS: Record<HomeNetworkStatus, string> = {
   offline: 'error',
 };
 
-function required(label: string) {
-  return [{ required: true, message: `${label} is required` }];
+function required(t: Translate, label: string) {
+  return [{ required: true, message: t('Required: {label}', { label }) }];
 }
 
 /** Parameters of the chosen tunnel. Fields of other types are not rendered and not sent. */
 function TunnelFields({ type }: { type: TunnelType }) {
+  const { t } = useI18n();
   switch (type) {
     case 'wireguard':
       return (
         <>
           <Form.Item
             name={['config', 'endpoint']}
-            label="Home endpoint"
-            extra="host:port that the node can reach"
-            rules={required('Endpoint')}
+            label={t('Home endpoint')}
+            extra={t('host:port that the node can reach')}
+            rules={required(t, t('Endpoint'))}
           >
             <Input autoComplete="off" placeholder="home.example.com:51820" />
           </Form.Item>
-          <Form.Item name={['config', 'peer_public_key']} label="Public key of the home router" rules={required('Public key')}>
+          <Form.Item name={['config', 'peer_public_key']} label={t('Public key of the home router')} rules={required(t, t('Public key'))}>
             <Input autoComplete="off" />
           </Form.Item>
           <Form.Item
             name={['config', 'addresses']}
-            label="Tunnel addresses of the node"
-            extra="In CIDR notation, for example 10.9.0.2/32"
-            rules={required('Tunnel address')}
+            label={t('Tunnel addresses of the node')}
+            extra={t('In CIDR notation, for example 10.9.0.2/32')}
+            rules={required(t, t('Tunnel address'))}
           >
             <Select mode="tags" open={false} tokenSeparators={[',', ' ']} maxCount={2} />
           </Form.Item>
-          <Form.Item name={['config', 'private_key']} label="Private key of the node" extra="Leave empty to generate one">
+          <Form.Item name={['config', 'private_key']} label={t('Private key of the node')} extra={t('Leave empty to generate one')}>
             <Input.Password autoComplete="new-password" />
           </Form.Item>
-          <Form.Item name={['config', 'preshared_key']} label="Preshared key" extra="Optional">
+          <Form.Item name={['config', 'preshared_key']} label={t('Preshared key')} extra={t('Optional')}>
             <Input.Password autoComplete="new-password" />
           </Form.Item>
         </>
@@ -107,10 +110,10 @@ function TunnelFields({ type }: { type: TunnelType }) {
     case 'openvpn':
       return (
         <>
-          <Form.Item name={['config', 'endpoint']} label="Server" extra="host:port" rules={required('Server')}>
+          <Form.Item name={['config', 'endpoint']} label={t('Server')} extra={t('host:port')} rules={required(t, t('Server'))}>
             <Input autoComplete="off" placeholder="home.example.com:1194" />
           </Form.Item>
-          <Form.Item name={['config', 'transport']} label="Transport" initialValue="udp">
+          <Form.Item name={['config', 'transport']} label={t('Transport')} initialValue="udp">
             <Radio.Group
               options={[
                 { value: 'udp', label: 'UDP' },
@@ -118,13 +121,13 @@ function TunnelFields({ type }: { type: TunnelType }) {
               ]}
             />
           </Form.Item>
-          <Form.Item name={['config', 'ca_pem']} label="CA certificate (PEM)" rules={required('CA certificate')}>
+          <Form.Item name={['config', 'ca_pem']} label={t('CA certificate (PEM)')} rules={required(t, t('CA certificate'))}>
             <Input.TextArea rows={3} />
           </Form.Item>
-          <Form.Item name={['config', 'client_cert_pem']} label="Client certificate (PEM)" rules={required('Client certificate')}>
+          <Form.Item name={['config', 'client_cert_pem']} label={t('Client certificate (PEM)')} rules={required(t, t('Client certificate'))}>
             <Input.TextArea rows={3} />
           </Form.Item>
-          <Form.Item name={['config', 'client_key_pem']} label="Client key (PEM)" rules={required('Client key')}>
+          <Form.Item name={['config', 'client_key_pem']} label={t('Client key (PEM)')} rules={required(t, t('Client key'))}>
             <Input.TextArea rows={3} />
           </Form.Item>
         </>
@@ -132,16 +135,16 @@ function TunnelFields({ type }: { type: TunnelType }) {
     case 'l2tp_ipsec':
       return (
         <>
-          <Form.Item name={['config', 'endpoint']} label="Server" extra="Host without a port" rules={required('Server')}>
+          <Form.Item name={['config', 'endpoint']} label={t('Server')} extra={t('Host without a port')} rules={required(t, t('Server'))}>
             <Input autoComplete="off" placeholder="home.example.com" />
           </Form.Item>
-          <Form.Item name={['config', 'username']} label="Username" rules={required('Username')}>
+          <Form.Item name={['config', 'username']} label={t('Username')} rules={required(t, t('Username'))}>
             <Input autoComplete="off" />
           </Form.Item>
-          <Form.Item name={['config', 'password']} label="Password" rules={required('Password')}>
+          <Form.Item name={['config', 'password']} label={t('Password')} rules={required(t, t('Password'))}>
             <Input.Password autoComplete="new-password" />
           </Form.Item>
-          <Form.Item name={['config', 'ipsec_psk']} label="IPsec preshared key" rules={required('Preshared key')}>
+          <Form.Item name={['config', 'ipsec_psk']} label={t('IPsec preshared key')} rules={required(t, t('Preshared key'))}>
             <Input.Password autoComplete="new-password" />
           </Form.Item>
         </>
@@ -156,6 +159,7 @@ interface NetworkModalProps {
 }
 
 function NetworkModal({ nodes, onClose, onCreated }: NetworkModalProps) {
+  const { t } = useI18n();
   const { message } = App.useApp();
   const [form] = Form.useForm<CreateHomeNetworkRequest>();
   const [saving, setSaving] = useState(false);
@@ -174,8 +178,8 @@ function NetworkModal({ nodes, onClose, onCreated }: NetworkModalProps) {
   return (
     <Modal
       open
-      title="Add home network"
-      okText="Add"
+      title={t('Add home network')}
+      okText={t('Add')}
       confirmLoading={saving}
       onOk={() => form.submit()}
       onCancel={onClose}
@@ -190,14 +194,14 @@ function NetworkModal({ nodes, onClose, onCreated }: NetworkModalProps) {
         initialValues={{ tunnel_type: 'wireguard' }}
         onFinish={(values) => void submit(values)}
       >
-        <Form.Item name="name" label="Name" rules={nameRules('Name')}>
+        <Form.Item name="name" label={t('Name')} rules={nameRules(t, t('Name'))}>
           <Input autoFocus autoComplete="off" />
         </Form.Item>
         <Form.Item
           name="node_id"
-          label="Gateway node"
-          extra="The tunnel ends here. Users reach the network while connected to this node."
-          rules={required('Gateway node')}
+          label={t('Gateway node')}
+          extra={t('The tunnel ends here. Users reach the network while connected to this node.')}
+          rules={required(t, t('Gateway node'))}
         >
           <Select
             options={nodes.map(({ id, name }) => ({ value: id, label: name }))}
@@ -206,13 +210,13 @@ function NetworkModal({ nodes, onClose, onCreated }: NetworkModalProps) {
         </Form.Item>
         <Form.Item
           name="subnets"
-          label="Subnets"
-          extra="Private networks in CIDR notation, for example 192.168.1.0/24"
-          rules={required('Subnet')}
+          label={t('Subnets')}
+          extra={t('Private networks in CIDR notation, for example 192.168.1.0/24')}
+          rules={required(t, t('Subnet'))}
         >
           <Select mode="tags" open={false} tokenSeparators={[',', ' ']} maxCount={MAX_SUBNETS} />
         </Form.Item>
-        <Form.Item name="tunnel_type" label="Tunnel">
+        <Form.Item name="tunnel_type" label={t('Tunnel')}>
           <Radio.Group options={Object.entries(TUNNEL_LABELS).map(([value, label]) => ({ value, label }))} />
         </Form.Item>
         {/* The key gives each type its own fields, so that no value moves to another type. */}
@@ -224,23 +228,24 @@ function NetworkModal({ nodes, onClose, onCreated }: NetworkModalProps) {
 
 /** Next steps after creating a network. This is the only time the files are available. */
 function CreatedModal({ network, onClose }: { network: CreatedHomeNetwork; onClose: () => void }) {
+  const { t } = useI18n();
   return (
     <Modal
       open
       width={720}
-      title={`${network.name} was added`}
+      title={t('{name} was added', { name: network.name })}
       onCancel={onClose}
       maskClosable={false}
       footer={
         <Button type="primary" onClick={onClose}>
-          Done
+          {t('Done')}
         </Button>
       }
     >
       <Flex vertical gap="middle">
         {network.config.public_key && (
           <div>
-            Enter this public key of the node in the home router:
+            {t('Enter this public key of the node in the home router:')}
             <Typography.Paragraph code copyable style={{ marginBottom: 0 }}>
               {network.config.public_key}
             </Typography.Paragraph>
@@ -250,8 +255,8 @@ function CreatedModal({ network, onClose }: { network: CreatedHomeNetwork; onClo
           <Alert
             type="warning"
             showIcon
-            title="Install these files on the node now"
-            description="The agent does not set up this tunnel. The files contain credentials, must be readable by root only, and are not shown again."
+            title={t('Install these files on the node now')}
+            description={t('The agent does not set up this tunnel. The files contain credentials, must be readable by root only, and are not shown again.')}
           />
         )}
         {network.files.map(({ path, content }) => (
@@ -262,7 +267,7 @@ function CreatedModal({ network, onClose }: { network: CreatedHomeNetwork; onClo
             <pre style={{ margin: '4px 0 0', padding: 8, overflow: 'auto', maxHeight: 200 }}>{content}</pre>
           </div>
         ))}
-        <span>Nobody can reach the network until you add access rules.</span>
+        <span>{t('Nobody can reach the network until you add access rules.')}</span>
       </Flex>
     </Modal>
   );
@@ -282,6 +287,7 @@ interface RulesDrawerProps {
 }
 
 function RulesDrawer({ network, users, squads, writable, onClose }: RulesDrawerProps) {
+  const { t } = useI18n();
   const { message } = App.useApp();
   const fetchRules = useCallback((signal: AbortSignal) => listAccessRules(network.id, signal), [network.id]);
   const rules = useApi(fetchRules);
@@ -298,7 +304,7 @@ function RulesDrawer({ network, users, squads, writable, onClose }: RulesDrawerP
     setSaving(true);
     try {
       await createAccessRule(network.id, values);
-      message.success('Access allowed');
+      message.success(t('Access allowed'));
       form.resetFields();
     } catch (error) {
       message.error(errorMessage(error));
@@ -311,7 +317,7 @@ function RulesDrawer({ network, users, squads, writable, onClose }: RulesDrawerP
   const revoke = async (rule: AccessRule) => {
     try {
       await deleteAccessRule(network.id, rule.id);
-      message.success('Access revoked');
+      message.success(t('Access revoked'));
     } catch (error) {
       message.error(errorMessage(error));
     }
@@ -320,25 +326,25 @@ function RulesDrawer({ network, users, squads, writable, onClose }: RulesDrawerP
 
   const columns: TableProps<AccessRule>['columns'] = [
     {
-      title: 'Who',
+      title: t('Who'),
       key: 'principal',
       render: (_, rule) => (
         <>
           <Tag color={rule.principal_type === 'squad' ? 'blue' : undefined}>
-            {rule.principal_type === 'squad' ? 'Squad' : 'User'}
+            {rule.principal_type === 'squad' ? t('Squad') : t('User')}
           </Tag>{' '}
           {principalName(rule)}
         </>
       ),
     },
-    { title: 'May reach', dataIndex: 'allowed_cidrs', render: (cidrs: string[]) => cidrs.join(', ') },
+    { title: t('May reach'), dataIndex: 'allowed_cidrs', render: (cidrs: string[]) => cidrs.join(', ') },
     {
       title: '',
       key: 'actions',
       render: (_, rule) => (
         <Popconfirm
-          title={`Revoke the access of ${principalName(rule)}?`}
-          okText="Revoke"
+          title={t('Revoke the access of {name}?', { name: principalName(rule) })}
+          okText={t('Revoke')}
           okButtonProps={{ danger: true }}
           disabled={!writable}
           onConfirm={() => revoke(rule)}
@@ -348,7 +354,7 @@ function RulesDrawer({ network, users, squads, writable, onClose }: RulesDrawerP
             danger
             icon={<DeleteOutlined />}
             disabled={!writable}
-            aria-label={`Revoke the access of ${principalName(rule)}`}
+            aria-label={t('Revoke the access of {name}', { name: principalName(rule) })}
           />
         </Popconfirm>
       ),
@@ -356,14 +362,14 @@ function RulesDrawer({ network, users, squads, writable, onClose }: RulesDrawerP
   ];
 
   return (
-    <Drawer open size="large" title={`Access to ${network.name}`} onClose={onClose}>
+    <Drawer open size="large" title={t('Access to {name}', { name: network.name })} onClose={onClose}>
       <Flex vertical gap="middle">
-        <LoadError what="access rules" error={rules.error} onRetry={rules.reload} />
+        <LoadError what={t('access rules')} error={rules.error} onRetry={rules.reload} />
         <Alert
           type="info"
           showIcon
-          title="Everybody without a rule is blocked"
-          description="Users must open home devices by IP address. Their routing preset must not keep local networks off the VPN, which the default preset does."
+          title={t('Everybody without a rule is blocked')}
+          description={t('Users must open home devices by IP address. Their routing preset must not keep local networks off the VPN, which the default preset does.')}
         />
         <Table<AccessRule>
           rowKey="id"
@@ -380,24 +386,24 @@ function RulesDrawer({ network, users, squads, writable, onClose }: RulesDrawerP
           initialValues={{ principal_type: 'user' }}
           onFinish={(values) => void submit(values)}
         >
-          <Form.Item name="principal_type" label="Allow">
+          <Form.Item name="principal_type" label={t('Allow')}>
             <Radio.Group
               options={[
-                { value: 'user', label: 'User' },
-                { value: 'squad', label: 'Squad' },
+                { value: 'user', label: t('User') },
+                { value: 'squad', label: t('Squad') },
               ]}
               // An ID of the other kind would be sent under the wrong type.
               onChange={() => form.setFieldValue('principal_id', undefined)}
             />
           </Form.Item>
-          <Form.Item name="principal_id" label={kind === 'user' ? 'User' : 'Squad'} rules={required('A selection')}>
+          <Form.Item name="principal_id" label={kind === 'user' ? t('User') : t('Squad')} rules={required(t, t('A selection'))}>
             <Select options={kind === 'user' ? users : squads} showSearch={{ optionFilterProp: 'label' }} />
           </Form.Item>
           <Form.Item
             name="allowed_cidrs"
-            label="Addresses"
-            extra={`Single addresses or networks within ${network.subnets.join(', ')}. Allow only what is needed.`}
-            rules={required('An address')}
+            label={t('Addresses')}
+            extra={t('Single addresses or networks within {subnets}. Allow only what is needed.', { subnets: network.subnets.join(', ') })}
+            rules={required(t, t('An address'))}
           >
             <Select
               mode="tags"
@@ -407,7 +413,7 @@ function RulesDrawer({ network, users, squads, writable, onClose }: RulesDrawerP
             />
           </Form.Item>
           <Button type="primary" htmlType="submit" loading={saving}>
-            Allow access
+            {t('Allow access')}
           </Button>
         </Form>
       </Flex>
@@ -416,6 +422,7 @@ function RulesDrawer({ network, users, squads, writable, onClose }: RulesDrawerP
 }
 
 export function HomeNetworksPage() {
+  const { t } = useI18n();
   const { message } = App.useApp();
   const writable = canWrite(useSession());
   const networks = useApi(listHomeNetworks);
@@ -429,7 +436,7 @@ export function HomeNetworksPage() {
   const remove = async (network: HomeNetwork) => {
     try {
       await deleteHomeNetwork(network.id);
-      message.success(`Deleted ${network.name}`);
+      message.success(t('Deleted {name}', { name: network.name }));
     } catch (error) {
       message.error(errorMessage(error));
     }
@@ -438,20 +445,20 @@ export function HomeNetworksPage() {
   };
 
   const columns: TableProps<HomeNetwork>['columns'] = [
-    { title: 'Name', dataIndex: 'name' },
+    { title: t('Name'), dataIndex: 'name' },
     {
-      title: 'Gateway node',
+      title: t('Gateway node'),
       dataIndex: 'node_id',
       render: (id: string) => nodes.data?.find((node) => node.id === id)?.name ?? id,
     },
-    { title: 'Tunnel', dataIndex: 'tunnel_type', render: (type: TunnelType) => TUNNEL_LABELS[type] },
-    { title: 'Interface', dataIndex: 'interface', render: (name: string) => name || '—' },
-    { title: 'Subnets', dataIndex: 'subnets', render: (subnets: string[]) => subnets.join(', ') },
+    { title: t('Tunnel'), dataIndex: 'tunnel_type', render: (type: TunnelType) => TUNNEL_LABELS[type] },
+    { title: t('Interface'), dataIndex: 'interface', render: (name: string) => name || '—' },
+    { title: t('Subnets'), dataIndex: 'subnets', render: (subnets: string[]) => subnets.join(', ') },
     {
       // Named after the node, because nobody reports the state of the tunnel itself.
-      title: 'Node status',
+      title: t('Node status'),
       dataIndex: 'status',
-      render: (status: HomeNetworkStatus) => <Tag color={STATUS_COLORS[status]}>{status}</Tag>,
+      render: (status: HomeNetworkStatus) => <Tag color={STATUS_COLORS[status]}>{t(status)}</Tag>,
     },
     {
       title: '',
@@ -459,12 +466,12 @@ export function HomeNetworksPage() {
       render: (_, network) => (
         <Flex gap="small">
           <Button size="small" icon={<SafetyOutlined />} onClick={() => setSelected(network)}>
-            Access
+            {t('Access')}
           </Button>
           <Popconfirm
-            title={`Delete ${network.name}?`}
-            description="Its access rules are deleted as well."
-            okText="Delete"
+            title={t('Delete {name}?', { name: network.name })}
+            description={t('Its access rules are deleted as well.')}
+            okText={t('Delete')}
             okButtonProps={{ danger: true }}
             disabled={!writable}
             onConfirm={() => remove(network)}
@@ -474,7 +481,7 @@ export function HomeNetworksPage() {
               danger
               icon={<DeleteOutlined />}
               disabled={!writable}
-              aria-label={`Delete ${network.name}`}
+              aria-label={t('Delete {name}', { name: network.name })}
             />
           </Popconfirm>
         </Flex>
@@ -484,12 +491,12 @@ export function HomeNetworksPage() {
 
   return (
     <Flex vertical gap="middle">
-      <LoadError what="home networks" error={networks.error} onRetry={networks.reload} />
-      <LoadError what="nodes" error={nodes.error} onRetry={nodes.reload} />
-      <LoadError what="users" error={users.error} onRetry={users.reload} />
-      <LoadError what="squads" error={squads.error} onRetry={squads.reload} />
+      <LoadError what={t('home networks')} error={networks.error} onRetry={networks.reload} />
+      <LoadError what={t('nodes')} error={nodes.error} onRetry={nodes.reload} />
+      <LoadError what={t('users')} error={users.error} onRetry={users.reload} />
+      <LoadError what={t('squads')} error={squads.error} onRetry={squads.reload} />
       <Card
-        title="Home networks"
+        title={t('Home networks')}
         extra={
           <Button
             type="primary"
@@ -497,7 +504,7 @@ export function HomeNetworksPage() {
             disabled={!writable || !nodes.data}
             onClick={() => setCreating(true)}
           >
-            Add home network
+            {t('Add home network')}
           </Button>
         }
       >

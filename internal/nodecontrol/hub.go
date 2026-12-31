@@ -368,14 +368,41 @@ func (h *Hub) Enroll(req JoinRequest) (JoinResponse, error) {
 	}, nil
 }
 
+// HasConfig reports whether this master has a desired config for the node. It has none for a
+// node that never joined, and for an adopted one, whose inbounds it does not know.
+func (h *Hub) HasConfig(nodeID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := h.nodes[nodeID]
+	return n != nil && n.config != nil
+}
+
+// RunsOnXray reports whether inbounds of the protocol can be passed to SetInbounds. The others
+// need a process of their own next to Xray.
+func (h *Hub) RunsOnXray(protocolID string) bool {
+	driver, ok := h.opts.Drivers.Get(protocolID)
+	return ok && driver.RuntimeKind() == protocol.RuntimeXrayNative
+}
+
+// CheckInbound returns the error with which SetInbounds would refuse the inbound on its own.
+func (h *Hub) CheckInbound(in NodeInbound) error {
+	_, err := renderXrayConfig(h.opts.Drivers, []NodeInbound{in}, Overlay{})
+	return err
+}
+
 // SetInbounds computes the desired Xray config of a node. The version changes
-// only if the rendered config does.
+// only if the rendered config does. It is cheap if nothing changed, so it may be called
+// periodically.
 func (h *Hub) SetInbounds(nodeID string, inbounds []NodeInbound) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	n := h.nodes[nodeID]
 	if n == nil {
 		return ErrNotFound
+	}
+	// Without a config, even equal inbounds have to be rendered for the first time.
+	if n.config != nil && reflect.DeepEqual(n.inbounds, inbounds) {
+		return nil
 	}
 	// Rendered under the lock, because the overlay could change in between.
 	config, err := renderXrayConfig(h.opts.Drivers, inbounds, n.overlay)

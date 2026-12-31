@@ -65,10 +65,21 @@ type Inbound struct {
 	RealityPublicKey  string          `json:"reality_public_key,omitempty"`
 	RealityShortIDs   []string        `json:"reality_short_ids,omitempty"`
 	// RealityFingerprint is the client TLS fingerprint; empty means "firefox".
-	RealityFingerprint string          `json:"reality_fingerprint,omitempty"`
-	SNIPool            []string        `json:"sni_pool,omitempty"`
-	Settings           json.RawMessage `json:"settings,omitempty"`
-	Enabled            bool            `json:"enabled,omitempty"`
+	RealityFingerprint string `json:"reality_fingerprint,omitempty"`
+	// RealitySpiderX is the path that Reality clients request first when they meet the real
+	// target instead of the proxy. Only clients use it; empty leaves the choice to them.
+	RealitySpiderX string `json:"reality_spider_x,omitempty"`
+	// Sniffing lets Xray recover domain names from the traffic of users; nil means off.
+	Sniffing *Sniffing       `json:"sniffing,omitempty"`
+	SNIPool  []string        `json:"sni_pool,omitempty"`
+	Settings json.RawMessage `json:"settings,omitempty"`
+	Enabled  bool            `json:"enabled,omitempty"`
+}
+
+// Sniffing selects the protocols in which Xray looks for the destination domain.
+type Sniffing struct {
+	Enabled      bool     `json:"enabled"`
+	DestOverride []string `json:"dest_override,omitempty"` // http, tls, quic or fakedns
 }
 
 // Host is a client-facing endpoint for an inbound.

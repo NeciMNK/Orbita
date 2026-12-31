@@ -19,6 +19,8 @@ COPY frontend/package.json frontend/package-lock.json ./
 # "ci" installs exactly the locked versions that passed the license check.
 RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
+# The API docs page of the UI imports it.
+COPY api/openapi.yaml /src/api/openapi.yaml
 RUN npm run build
 
 # --- Panel binary, cross-compiled for the target architecture. ---

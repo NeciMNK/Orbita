@@ -40,6 +40,9 @@ var fingerprints = []string{
 	"chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized",
 }
 
+// sniffers are the values that Xray accepts in sniffing.destOverride.
+var sniffers = []string{"http", "tls", "quic", "fakedns"}
+
 // defaultXPadding is the range an Xray XHTTP server accepts when unset.
 var defaultXPadding = intRange{From: 100, To: 1000}
 
@@ -187,6 +190,13 @@ func checkXrayInbound(in Inbound, protocolID string) (*xrayInbound, error) {
 	if !slices.Contains(fingerprints, x.RealityFingerprint) {
 		return nil, fmt.Errorf("reality_fingerprint: unknown fingerprint %q", x.RealityFingerprint)
 	}
+	if s := in.Sniffing; s != nil {
+		for i, name := range s.DestOverride {
+			if !slices.Contains(sniffers, name) {
+				return nil, fmt.Errorf("sniffing.dest_override[%d]: unknown protocol %q", i, name)
+			}
+		}
+	}
 	if err := decodeOptional(in.TransportParams, &x.transport); err != nil {
 		return nil, fmt.Errorf("transport_params: %w", err)
 	}
@@ -313,6 +323,9 @@ func (x *xrayInbound) checkReality() error {
 	if x.RealityXver < 0 || x.RealityXver > 2 {
 		return fmt.Errorf("reality_xver: %d is not in 0-2", x.RealityXver)
 	}
+	if x.RealitySpiderX != "" && !validHTTPPath(x.RealitySpiderX) {
+		return fmt.Errorf("reality_spider_x: %q is not a valid absolute path", x.RealitySpiderX)
+	}
 
 	// Error messages must not contain key material.
 	rawPrivate, err := base64.RawURLEncoding.DecodeString(x.RealityPrivateKey)
@@ -362,13 +375,17 @@ func (x *xrayInbound) alpn() []string {
 
 // renderServer renders the complete Xray inbound object.
 func (x *xrayInbound) renderServer(protocolID string, settings map[string]any) ([]byte, error) {
-	return json.Marshal(map[string]any{
+	inbound := map[string]any{
 		"tag":            x.Tag,
 		"port":           x.ListenPort,
 		"protocol":       protocolID,
 		"settings":       settings,
 		"streamSettings": x.serverStream(),
-	})
+	}
+	if s := x.Sniffing; s != nil && s.Enabled {
+		inbound["sniffing"] = map[string]any{"enabled": true, "destOverride": append([]string{}, s.DestOverride...)}
+	}
+	return json.Marshal(inbound)
 }
 
 func (x *xrayInbound) serverStream() map[string]any {
@@ -511,12 +528,16 @@ func (c *clientEndpoint) stream() map[string]any {
 
 	switch x.Security {
 	case securityReality:
-		stream["realitySettings"] = map[string]any{
+		reality := map[string]any{
 			"serverName":  c.sni,
 			"fingerprint": x.RealityFingerprint,
 			"publicKey":   x.RealityPublicKey,
 			"shortId":     c.shortID,
 		}
+		if x.RealitySpiderX != "" {
+			reality["spiderX"] = x.RealitySpiderX
+		}
+		stream["realitySettings"] = reality
 	case securityTLS:
 		stream["tlsSettings"] = map[string]any{
 			"serverName":  c.sni,
@@ -542,6 +563,9 @@ func (c *clientEndpoint) query() (url.Values, error) {
 	case securityReality:
 		q.Set("pbk", x.RealityPublicKey)
 		q.Set("sid", c.shortID)
+		if x.RealitySpiderX != "" {
+			q.Set("spx", x.RealitySpiderX)
+		}
 	case securityTLS:
 		q.Set("alpn", strings.Join(x.alpn(), ","))
 	}

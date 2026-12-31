@@ -4,12 +4,14 @@ import { Alert, Button, Card, Flex, Form, Input, Typography } from 'antd';
 import { useState } from 'react';
 import { errorMessage, login } from '../api/client';
 import type { LoginRequest, Session } from '../api/client';
+import { useI18n } from '../i18n';
 
 interface LoginPageProps {
   onLogin: (session: Session) => void;
 }
 
 export function LoginPage({ onLogin }: LoginPageProps) {
+  const { t } = useI18n();
   const [form] = Form.useForm<LoginRequest>();
   const [error, setError] = useState<string | undefined>(undefined);
   const [submitting, setSubmitting] = useState(false);
@@ -31,7 +33,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
     <Flex align="center" justify="center" style={{ minHeight: '100vh', padding: 16 }}>
       <Card style={{ width: '100%', maxWidth: 380 }}>
         <Typography.Title level={3} style={{ marginTop: 0 }}>
-          Orbita
+          {t('Orbita')}
         </Typography.Title>
         <Form<LoginRequest>
           form={form}
@@ -41,24 +43,24 @@ export function LoginPage({ onLogin }: LoginPageProps) {
         >
           <Form.Item
             name="username"
-            label="Username"
-            rules={[{ required: true, message: 'Username is required' }]}
+            label={t('Username')}
+            rules={[{ required: true, message: t('Username is required') }]}
           >
             <Input autoFocus autoComplete="username" />
           </Form.Item>
           <Form.Item
             name="password"
-            label="Password"
-            rules={[{ required: true, message: 'Password is required' }]}
+            label={t('Password')}
+            rules={[{ required: true, message: t('Password is required') }]}
           >
             <Input.Password autoComplete="current-password" />
           </Form.Item>
           {/* Always shown: the API does not reveal whether an account uses 2FA. */}
           <Form.Item
             name="totp_code"
-            label="Two-factor code"
-            extra="Only if two-factor authentication is enabled"
-            rules={[{ pattern: /^\d{6}$/, message: 'The code has 6 digits' }]}
+            label={t('Two-factor code')}
+            extra={t('Only if two-factor authentication is enabled')}
+            rules={[{ pattern: /^\d{6}$/, message: t('The code has 6 digits') }]}
           >
             <Input inputMode="numeric" maxLength={6} autoComplete="one-time-code" />
           </Form.Item>
@@ -66,7 +68,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
             <Alert type="error" showIcon title={error} style={{ marginBottom: 16 }} />
           )}
           <Button type="primary" htmlType="submit" block loading={submitting}>
-            Log in
+            {t('Log in')}
           </Button>
         </Form>
       </Card>

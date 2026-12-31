@@ -172,6 +172,43 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/User"
+  /users/{id}/traffic-history:
+    get:
+      summary: List the monthly traffic of a user, newest month first
+      operationId: getTrafficHistory
+      parameters:
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          description: Past months; the current one is only added when it ends or is reset
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/TrafficPeriod"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /traffic/reset-monthly:
+    post:
+      summary: Archive and zero the traffic counters of all users now (owner)
+      description: A second reset in the same month adds to the same period.
+      operationId: resetMonthlyTraffic
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      responses:
+        "200":
+          description: Archived month and number of users
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [period_ym, users]
+                properties:
+                  period_ym:
+                    type: string
+                  users:
+                    type: integer
   /users/{id}/extend:
     post:
       summary: Extend or adjust user subscription by N days
@@ -1804,6 +1841,27 @@ components:
           enum: [xray_native, sidecar_process, external_plugin]
         settings_schema:
           type: object
+    TrafficPeriod:
+      type: object
+      required: [period_ym, upload_bytes, download_bytes, total_bytes, archived_at]
+      properties:
+        period_ym:
+          type: string
+          pattern: "^[0-9]{4}-(0[1-9]|1[0-2])$"
+          description: Month in UTC
+        upload_bytes:
+          type: integer
+          format: int64
+        download_bytes:
+          type: integer
+          format: int64
+        total_bytes:
+          type: integer
+          format: int64
+          description: Higher than the sum of both for imported users, of whom only the total is known
+        archived_at:
+          type: string
+          format: date-time
     User:
       type: object
       required: [id, username, vless_uuid, sub_token, status, traffic_limit_bytes, traffic_used_bytes]

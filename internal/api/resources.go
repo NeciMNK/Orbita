@@ -457,10 +457,24 @@ func (req createHostRequest) host(registry *protocol.Registry) (Host, error) {
 	}
 	h.Inbound.NodeID = strings.ToLower(h.Inbound.NodeID)
 	// Some rules concern host and inbound together, such as TLS without an SNI pool,
-	// which needs a domain name. Rendering once finds them now, instead of silently
-	// leaving the host out of every subscription.
-	if _, err := driver.RenderClient(h.protocolHost(), protocol.UserCredential{UUID: placeholderUUID}, protocol.SubFormatXray); err != nil {
-		return Host{}, err
+	// which needs a domain name. Probe the first subscription format the driver supports
+	// so protocols that do not emit Xray JSON (Hysteria2, TUIC, AmneziaWG, MTProto,
+	// Tunnel) are validated against their own format rather than rejected as unsupported.
+	for _, format := range []protocol.SubFormat{
+		protocol.SubFormatXray,
+		protocol.SubFormatSingBox,
+		protocol.SubFormatClash,
+		protocol.SubFormatURI,
+		protocol.SubFormatWGConf,
+	} {
+		_, err := driver.RenderClient(h.protocolHost(), protocol.UserCredential{UUID: placeholderUUID}, format)
+		if errors.Is(err, protocol.ErrUnsupportedFormat) {
+			continue
+		}
+		if err != nil {
+			return Host{}, err
+		}
+		break
 	}
 	return h, nil
 }
@@ -519,14 +533,25 @@ func (s *server) createHost(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if err := s.checkInboundTag(host); err != nil {
+		s.writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	created, err := s.Store.CreateHost(host, s.actor(r))
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
+	s.reconcileNodes()
 	s.writeJSON(w, http.StatusCreated, newHostInfo(created))
 }
 
 func (s *server) deleteHost(w http.ResponseWriter, r *http.Request) {
-	s.deleteByID(w, r, s.Store.DeleteHost)
+	s.deleteByID(w, r, func(id string, actor Actor) error {
+		if err := s.Store.DeleteHost(id, actor); err != nil {
+			return err
+		}
+		s.reconcileNodes()
+		return nil
+	})
 }

@@ -21,12 +21,14 @@ import { LoadError } from '../components/LoadError';
 import { formatBytes } from '../format';
 import { useApi } from '../hooks/useApi';
 import { canWrite, isOwner, useSession } from '../hooks/useSession';
+import { useI18n } from '../i18n';
+import type { MessageKey } from '../i18n';
 
 const POLL_MS = 5000;
 /** Slower than the masters: backups are made once a day or by the button. */
 const BACKUP_POLL_MS = 30_000;
 
-const OFFSITE_TAGS: Record<OffsiteStatus, { label: string; color: string }> = {
+const OFFSITE_TAGS: Record<OffsiteStatus, { label: MessageKey; color: string }> = {
   disabled: { label: 'Not configured', color: 'default' },
   unknown: { label: 'Unknown', color: 'default' },
   pending: { label: 'Uploading', color: 'processing' },
@@ -34,13 +36,14 @@ const OFFSITE_TAGS: Record<OffsiteStatus, { label: string; color: string }> = {
   failed: { label: 'Failed, see the panel log', color: 'error' },
 };
 
-const ROLE_TAGS: Record<MasterRole, { label: string; color: string }> = {
+const ROLE_TAGS: Record<MasterRole, { label: MessageKey; color: string }> = {
   leader: { label: 'LEADER', color: 'green' },
   standby: { label: 'STANDBY', color: 'blue' },
   witness: { label: 'WITNESS', color: 'default' },
 };
 
 function BackupsCard() {
+  const { t, locale } = useI18n();
   const { message } = App.useApp();
   const writable = canWrite(useSession());
   const backups = useApi(listBackups, BACKUP_POLL_MS);
@@ -51,7 +54,7 @@ function BackupsCard() {
     setCreating(true);
     try {
       const created = await createBackup();
-      message.success(`Created ${created.id}`);
+      message.success(t('Created {name}', { name: created.id }));
     } catch (error) {
       message.error(errorMessage(error));
     } finally {
@@ -65,7 +68,12 @@ function BackupsCard() {
     try {
       const report = await verifyBackup(backup.id);
       message.success(
-        `The backup is intact: ${report.users} users, ${report.hosts} hosts, ${report.nodes} nodes, ${report.certificates} certificates`,
+        t('The backup is intact. Users: {users}, hosts: {hosts}, nodes: {nodes}, certificates: {certificates}', {
+          users: report.users,
+          hosts: report.hosts,
+          nodes: report.nodes,
+          certificates: report.certificates,
+        }),
       );
     } catch (error) {
       message.error(errorMessage(error));
@@ -78,30 +86,30 @@ function BackupsCard() {
 
   const columns: TableProps<Backup>['columns'] = [
     {
-      title: 'Backup',
+      title: t('Backup'),
       dataIndex: 'id',
       render: (id: string, { sha256 }) => (
-        <Tooltip title={sha256 ? `SHA-256: ${sha256}` : 'The checksum file is missing'}>{id}</Tooltip>
+        <Tooltip title={sha256 ? `SHA-256: ${sha256}` : t('The checksum file is missing')}>{id}</Tooltip>
       ),
     },
     {
-      title: 'Created at',
+      title: t('Created at'),
       dataIndex: 'created_at',
-      render: (at: string) => new Date(at).toLocaleString(),
+      render: (at: string) => new Date(at).toLocaleString(locale),
     },
-    { title: 'Size', dataIndex: 'size_bytes', render: (bytes: number) => formatBytes(bytes) },
+    { title: t('Size'), dataIndex: 'size_bytes', render: (bytes: number) => formatBytes(bytes) },
     {
-      title: 'Integrity',
+      title: t('Integrity'),
       dataIndex: 'verified',
       // Not verified does not mean damaged: the mark is lost when the panel restarts.
       render: (verified: boolean) => (
-        <Tag color={verified ? 'success' : 'default'}>{verified ? 'Verified' : 'Not verified'}</Tag>
+        <Tag color={verified ? 'success' : 'default'}>{verified ? t('Verified') : t('Not verified')}</Tag>
       ),
     },
     {
-      title: 'Off-site copy',
+      title: t('Off-site copy'),
       dataIndex: 'offsite',
-      render: (status: OffsiteStatus) => <Tag color={OFFSITE_TAGS[status].color}>{OFFSITE_TAGS[status].label}</Tag>,
+      render: (status: OffsiteStatus) => <Tag color={OFFSITE_TAGS[status].color}>{t(OFFSITE_TAGS[status].label)}</Tag>,
     },
     {
       title: '',
@@ -114,7 +122,7 @@ function BackupsCard() {
           disabled={verifyingId !== null}
           onClick={() => void verify(backup)}
         >
-          Verify
+          {t('Verify')}
         </Button>
       ),
     },
@@ -122,9 +130,10 @@ function BackupsCard() {
 
   return (
     <>
-      <LoadError what="backups" error={backups.error} onRetry={backups.reload} />
+      <LoadError what={t('backups')} error={backups.error} onRetry={backups.reload} />
       <Card
-        title="Backups & Recovery"
+        id="backups"
+        title={t('Backups & Recovery')}
         extra={
           <Button
             type="primary"
@@ -133,13 +142,12 @@ function BackupsCard() {
             disabled={!writable}
             onClick={() => void create()}
           >
-            Create Backup Now
+            {t('Create Backup Now')}
           </Button>
         }
       >
         <Typography.Paragraph type="secondary">
-          The panel saves its state every 24 hours in the backups folder of its data directory. The keys of the
-          cluster CA and of TLS certificates are not included and need a backup of their own.
+          {t('The panel saves its state every 24 hours in the backups folder of its data directory. The keys of the cluster CA and of TLS certificates are not included and need a backup of their own.')}
         </Typography.Paragraph>
         <Table<Backup>
           rowKey="id"
@@ -155,6 +163,7 @@ function BackupsCard() {
 }
 
 export function ClusterPage() {
+  const { t, locale } = useI18n();
   const { message } = App.useApp();
   const owner = isOwner(useSession());
   const masters = useApi(listMasters, POLL_MS);
@@ -164,7 +173,7 @@ export function ClusterPage() {
     setBusyId(master.id);
     try {
       const leader = await transferLeadership(master.id);
-      message.success(`${leader.name} is now the leader`);
+      message.success(t('{name} is now the leader', { name: leader.name }));
     } catch (error) {
       message.error(errorMessage(error));
     } finally {
@@ -175,36 +184,36 @@ export function ClusterPage() {
   };
 
   const columns: TableProps<MasterNode>['columns'] = [
-    { title: 'Name', dataIndex: 'name' },
-    { title: 'Address', dataIndex: 'address', render: (address: string) => address || '—' },
+    { title: t('Name'), dataIndex: 'name' },
+    { title: t('Address'), dataIndex: 'address', render: (address: string) => address || '—' },
     {
-      title: 'Priority',
+      title: t('Priority'),
       dataIndex: 'priority',
       // A witness never takes part in the election.
       render: (priority: number, master) => (master.role === 'witness' ? '—' : priority),
     },
     {
-      title: 'Role',
+      title: t('Role'),
       dataIndex: 'role',
-      render: (role: MasterRole) => <Tag color={ROLE_TAGS[role].color}>{ROLE_TAGS[role].label}</Tag>,
+      render: (role: MasterRole) => <Tag color={ROLE_TAGS[role].color}>{t(ROLE_TAGS[role].label)}</Tag>,
     },
     {
-      title: 'Health',
+      title: t('Health'),
       dataIndex: 'healthy',
       render: (healthy: boolean) => (
-        <Tag color={healthy ? 'success' : 'error'}>{healthy ? 'Healthy' : 'No heartbeat'}</Tag>
+        <Tag color={healthy ? 'success' : 'error'}>{healthy ? t('Healthy') : t('No heartbeat')}</Tag>
       ),
     },
     {
-      title: 'Patroni lag',
+      title: t('Patroni lag'),
       dataIndex: 'replication_lag_ms',
       // Only a replica can be behind.
-      render: (lag: number, master) => (master.role === 'standby' ? `${lag} ms` : '—'),
+      render: (lag: number, master) => (master.role === 'standby' ? t('{ms} ms', { ms: lag }) : '—'),
     },
     {
-      title: 'Last heartbeat',
+      title: t('Last heartbeat'),
       dataIndex: 'last_heartbeat_at',
-      render: (at: string | null) => (at ? new Date(at).toLocaleString() : 'Never'),
+      render: (at: string | null) => (at ? new Date(at).toLocaleString(locale) : t('Never')),
     },
     {
       title: '',
@@ -215,14 +224,14 @@ export function ClusterPage() {
         const disabled = !owner || !master.healthy || busyId !== null;
         return (
           <Popconfirm
-            title={`Make ${master.name} the leader?`}
-            description="It keeps leading regardless of priorities until it fails. The database primary does not change."
-            okText="Transfer"
+            title={t('Make {name} the leader?', { name: master.name })}
+            description={t('It keeps leading regardless of priorities until it fails. The database primary does not change.')}
+            okText={t('Transfer')}
             disabled={disabled}
             onConfirm={() => transfer(master)}
           >
             <Button size="small" icon={<SwapOutlined />} disabled={disabled} loading={busyId === master.id}>
-              Transfer leadership
+              {t('Transfer leadership')}
             </Button>
           </Popconfirm>
         );
@@ -232,8 +241,8 @@ export function ClusterPage() {
 
   return (
     <Flex vertical gap="middle">
-      <LoadError what="masters" error={masters.error} onRetry={masters.reload} />
-      <Card title="Masters">
+      <LoadError what={t('masters')} error={masters.error} onRetry={masters.reload} />
+      <Card title={t('Masters')}>
         <Table<MasterNode>
           rowKey="id"
           columns={columns}

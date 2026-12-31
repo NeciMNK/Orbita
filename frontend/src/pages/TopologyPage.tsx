@@ -19,6 +19,8 @@ import { LoadError } from '../components/LoadError';
 import { NodeStatusDot, ROLE_LABELS, STATUS_COLORS, statusLabel } from '../components/NodeStatusDot';
 import { formatBytes, formatPercent } from '../format';
 import { useTopology } from '../hooks/useTopology';
+import { useI18n } from '../i18n';
+import type { MessageKey } from '../i18n';
 
 const MASTER = { width: 280, height: 124 };
 const NODE = { width: 220, height: 112 };
@@ -46,7 +48,7 @@ type RouteKind = 'cascade' | 'relay';
  * Appearance per kind of route. The colors differ from the status colors. The depth of
  * the arc differs too, so two routes between the same nodes do not cover each other.
  */
-const ROUTES: Record<RouteKind, { label: string; color: string; depth: number }> = {
+const ROUTES: Record<RouteKind, { label: MessageKey; color: string; depth: number }> = {
   cascade: { label: 'Cascade', color: '#b37feb', depth: 60 },
   relay: { label: 'Allowlist relay', color: '#69b1ff', depth: 36 },
 };
@@ -163,12 +165,13 @@ function Block({ at, size, label, selected, onSelect, children }: BlockProps) {
 }
 
 function MasterBlock({ master, ...block }: { master: TopologyMaster } & Omit<BlockProps, 'size' | 'label' | 'children'>) {
+  const { t, tx } = useI18n();
   const online = master.status === 'online';
   const color = online ? STATUS_COLORS.online : STATUS_COLORS.offline;
   return (
-    <Block {...block} size={MASTER} label={`Master ${master.name}, ${master.status}`}>
+    <Block {...block} size={MASTER} label={`${t('Master')} ${master.name}, ${tx(master.status)}`}>
       <text x={16} y={28} fontSize={11} letterSpacing={1} fill={COLORS.muted}>
-        MASTER
+        {t('Master').toUpperCase()}
       </text>
       <text x={16} y={50} fontSize={16} fontWeight={600} fill={COLORS.text}>
         {shorten(master.name, 26)}
@@ -176,7 +179,7 @@ function MasterBlock({ master, ...block }: { master: TopologyMaster } & Omit<Blo
       <rect x={MASTER.width - 92} y={14} width={76} height={20} rx={10} fill="none" stroke={color} />
       <circle cx={MASTER.width - 80} cy={24} r={4} fill={color} />
       <text x={MASTER.width - 71} y={28} fontSize={10} fontWeight={600} fill={COLORS.text}>
-        {master.status.toUpperCase()}
+        {tx(master.status).toUpperCase()}
       </text>
       <Bar x={16} y={76} width={MASTER.width - 32} label="CPU" percent={master.cpu_percent} />
       <Bar x={16} y={100} width={MASTER.width - 32} label="RAM" percent={master.ram_percent} />
@@ -222,19 +225,20 @@ interface NodeBlockProps extends Omit<BlockProps, 'size' | 'label' | 'children'>
   warp: TopologyWarp | undefined;
 }
 
-function aiText(aiExit: TopologyAIExit): string {
+function aiText(aiExit: TopologyAIExit): MessageKey {
   return aiExit.active ? 'active AI exit' : 'standby AI exit';
 }
 
-function warpText(warp: TopologyWarp): string {
+function warpText(warp: TopologyWarp): MessageKey {
   return warp.mode === 'all' ? 'WARP for all traffic' : 'WARP for selected domains';
 }
 
 function NodeBlock({ node, aiExit, warp, ...block }: NodeBlockProps) {
-  const status = statusLabel(node.status, node.enrolled);
+  const { t } = useI18n();
+  const status = t(statusLabel(node.status, node.enrolled));
   const offline = node.status === 'offline';
   // The label spells out the badges, whose fill alone tells active from standby.
-  const label = [`Node ${node.name}`, status, aiExit && aiText(aiExit), warp && warpText(warp)]
+  const label = [`${t('Node')} ${node.name}`, status, aiExit && t(aiText(aiExit)), warp && t(warpText(warp))]
     .filter(Boolean)
     .join(', ');
   const right = NODE.width - 14;
@@ -267,18 +271,18 @@ function NodeBlock({ node, aiExit, warp, ...block }: NodeBlockProps) {
         {node.country_code}
       </text>
       <text x={14} y={52} fontSize={11} fill={COLORS.muted}>
-        {status} · {ROLE_LABELS[node.role]}
+        {status} · {t(ROLE_LABELS[node.role])}
       </text>
       <Bar
         x={14}
         y={72}
         width={NODE.width - 28}
-        label="Load"
+        label={t('Load')}
         percent={offline ? undefined : node.load_score * 100}
       />
       <text x={14} y={98} fontSize={11} fill={COLORS.muted}>
         {/* Short enough to leave room for both badges. */}
-        {offline ? 'No current data' : `${node.online_users} online`}
+        {offline ? t('No current data') : t('{count} online', { count: node.online_users })}
       </text>
     </Block>
   );
@@ -324,6 +328,7 @@ interface RouteLinesProps {
 
 /** Arrows from the entry or relay node to the exit node. */
 function RouteLines({ kind, routes, corners }: RouteLinesProps) {
+  const { t } = useI18n();
   const { label, color, depth } = ROUTES[kind];
   const markerId = `arrow-${kind}`;
   return (
@@ -350,7 +355,7 @@ function RouteLines({ kind, routes, corners }: RouteLinesProps) {
             strokeDasharray={offline ? '5 6' : undefined}
             markerEnd={`url(#${markerId})`}
           >
-            <title>{`${label} ${route.name}: ${route.status}`}</title>
+            <title>{`${t(label)} ${route.name}: ${t(route.status)}`}</title>
           </path>
         );
       })}
@@ -360,10 +365,11 @@ function RouteLines({ kind, routes, corners }: RouteLinesProps) {
 
 /** Explains the arrows and badges, but only those that occur. */
 function Legend({ snapshot }: { snapshot: TopologySnapshot }) {
+  const { t } = useI18n();
   const line = (kind: RouteKind) => (
     <Flex key={kind} align="center" gap={6}>
       <span aria-hidden style={{ width: 20, height: 2, background: ROUTES[kind].color }} />
-      <Typography.Text type="secondary">{ROUTES[kind].label}</Typography.Text>
+      <Typography.Text type="secondary">{t(ROUTES[kind].label)}</Typography.Text>
     </Flex>
   );
   return (
@@ -372,12 +378,12 @@ function Legend({ snapshot }: { snapshot: TopologySnapshot }) {
       {snapshot.relay_links.length > 0 && line('relay')}
       {snapshot.ai_exits.length > 0 && (
         <Typography.Text type="secondary">
-          <span style={{ color: COLORS.ai }}>AI</span>: exit for AI domains, filled if active
+          <span style={{ color: COLORS.ai }}>AI</span>: {t('exit for AI domains, filled if active')}
         </Typography.Text>
       )}
       {snapshot.warp_nodes.length > 0 && (
         <Typography.Text type="secondary">
-          <span style={{ color: COLORS.warp }}>WARP</span>: filled if used for all traffic
+          <span style={{ color: COLORS.warp }}>WARP</span>: {t('filled if used for all traffic')}
         </Typography.Text>
       )}
     </Flex>
@@ -391,6 +397,7 @@ interface DiagramProps {
 }
 
 function Diagram({ snapshot, selectedId, onSelect }: DiagramProps) {
+  const { t } = useI18n();
   const { ref, width: available } = useWidth();
   // Narrower screens scroll instead of cutting off the master block.
   const width = Math.max(available, MASTER.width + 2 * PADDING);
@@ -419,7 +426,7 @@ function Diagram({ snapshot, selectedId, onSelect }: DiagramProps) {
   return (
     <div ref={ref} style={{ overflowX: 'auto', background: COLORS.background, borderRadius: 12 }}>
       {available > 0 && (
-        <svg width={width} height={height} role="group" aria-label="Cluster topology" style={{ display: 'block' }}>
+        <svg width={width} height={height} role="group" aria-label={t('Cluster topology')} style={{ display: 'block' }}>
           {/* Links come first, so that the cards cover them. */}
           {links.map((link) => {
             const start = starts.get(link.source);
@@ -469,14 +476,15 @@ function Diagram({ snapshot, selectedId, onSelect }: DiagramProps) {
 }
 
 function NodeDetails({ node, snapshot }: { node: ClusterNode; snapshot: TopologySnapshot }) {
+  const { t, locale } = useI18n();
   const current = (text: string) => (node.status === 'offline' ? '—' : text);
   const nameOf = (id: string) => snapshot.nodes.find((other) => other.id === id)?.name ?? id;
   const aiExit = snapshot.ai_exits.find(({ node_id }) => node_id === node.id);
   const warp = snapshot.warp_nodes.find(({ node_id }) => node_id === node.id);
   const homes = snapshot.home_networks.filter(({ node_id }) => node_id === node.id);
   const routes = [
-    ...snapshot.cascade_links.map((route) => ({ ...route, kind: ROUTES.cascade.label })),
-    ...snapshot.relay_links.map((route) => ({ ...route, kind: ROUTES.relay.label })),
+    ...snapshot.cascade_links.map((route) => ({ ...route, kind: t(ROUTES.cascade.label) })),
+    ...snapshot.relay_links.map((route) => ({ ...route, kind: t(ROUTES.relay.label) })),
   ].filter(({ source, target }) => source === node.id || target === node.id);
   return (
     <Descriptions
@@ -485,19 +493,19 @@ function NodeDetails({ node, snapshot }: { node: ClusterNode; snapshot: Topology
       items={[
         {
           key: 'status',
-          label: 'Status',
+          label: t('Status'),
           children: <NodeStatusDot status={node.status} enrolled={node.enrolled} />,
         },
-        { key: 'role', label: 'Role', children: ROLE_LABELS[node.role] },
-        { key: 'country', label: 'Country', children: node.country_code || '—' },
-        { key: 'address', label: 'Address', children: node.address || '—' },
-        ...(aiExit ? [{ key: 'ai', label: 'AI domains', children: aiText(aiExit) }] : []),
-        ...(warp ? [{ key: 'warp', label: 'WARP', children: warpText(warp) }] : []),
+        { key: 'role', label: t('Role'), children: t(ROLE_LABELS[node.role]) },
+        { key: 'country', label: t('Country'), children: node.country_code || '—' },
+        { key: 'address', label: t('Address'), children: node.address || '—' },
+        ...(aiExit ? [{ key: 'ai', label: t('AI domains'), children: t(aiText(aiExit)) }] : []),
+        ...(warp ? [{ key: 'warp', label: 'WARP', children: t(warpText(warp)) }] : []),
         ...(homes.length > 0
           ? [
               {
                 key: 'homes',
-                label: 'Home networks',
+                label: t('Home networks'),
                 children: homes.map(({ name, subnets }) => `${name} (${subnets.join(', ')})`).join('; '),
               },
             ]
@@ -506,7 +514,7 @@ function NodeDetails({ node, snapshot }: { node: ClusterNode; snapshot: Topology
           ? [
               {
                 key: 'routes',
-                label: 'Routes',
+                label: t('Routes'),
                 children: (
                   <Flex vertical>
                     {routes.map((route) => (
@@ -521,32 +529,32 @@ function NodeDetails({ node, snapshot }: { node: ClusterNode; snapshot: Topology
           : []),
         { key: 'cpu', label: 'CPU', children: current(formatPercent(node.cpu_percent)) },
         { key: 'ram', label: 'RAM', children: current(formatPercent(node.ram_percent)) },
-        { key: 'load', label: 'Load score', children: current(node.load_score.toFixed(2)) },
-        { key: 'users', label: 'Users online', children: current(String(node.online_users)) },
+        { key: 'load', label: t('Load score'), children: current(node.load_score.toFixed(2)) },
+        { key: 'users', label: t('Users online'), children: current(String(node.online_users)) },
         {
           key: 'traffic',
-          label: 'Traffic',
+          label: t('Traffic'),
           children: `↑ ${formatBytes(node.uplink_bytes)} / ↓ ${formatBytes(node.downlink_bytes)}`,
         },
         {
           key: 'config',
-          label: 'Config',
-          children: `v${node.applied_config_version} applied, v${node.desired_config_version} desired`,
+          label: t('Config'),
+          children: t('v{applied} applied, v{desired} desired', { applied: node.applied_config_version, desired: node.desired_config_version }),
         },
         ...(node.config_error
           ? [
               {
                 key: 'error',
-                label: 'Config error',
+                label: t('Config error'),
                 children: <Typography.Text type="danger">{node.config_error}</Typography.Text>,
               },
             ]
           : []),
-        { key: 'version', label: 'Agent', children: node.agent_version || '—' },
+        { key: 'version', label: t('Agent'), children: node.agent_version || '—' },
         {
           key: 'seen',
-          label: 'Last seen',
-          children: node.last_seen_at ? new Date(node.last_seen_at).toLocaleString() : 'Never',
+          label: t('Last seen'),
+          children: node.last_seen_at ? new Date(node.last_seen_at).toLocaleString(locale) : t('Never'),
         },
       ]}
     />
@@ -554,17 +562,18 @@ function NodeDetails({ node, snapshot }: { node: ClusterNode; snapshot: Topology
 }
 
 function MasterDetails({ master, snapshot }: { master: TopologyMaster; snapshot: TopologySnapshot }) {
+  const { t, tx } = useI18n();
   const election = snapshot.cluster_masters.find(({ id }) => id === master.id);
   return (
     <Descriptions
       column={1}
       size="small"
       items={[
-        { key: 'status', label: 'Status', children: master.status },
+        { key: 'status', label: t('Status'), children: tx(master.status) },
         ...(election
-          ? [{ key: 'role', label: 'Role', children: `${election.role}, priority ${election.priority}` }]
+          ? [{ key: 'role', label: t('Role'), children: t('{role}, priority {priority}', { role: t(election.role), priority: election.priority }) }]
           : []),
-        { key: 'version', label: 'Version', children: master.version || '—' },
+        { key: 'version', label: t('Version'), children: master.version || '—' },
         { key: 'cpu', label: 'CPU', children: formatPercent(master.cpu_percent) },
         { key: 'ram', label: 'RAM', children: formatPercent(master.ram_percent) },
       ]}
@@ -573,6 +582,7 @@ function MasterDetails({ master, snapshot }: { master: TopologyMaster; snapshot:
 }
 
 export function TopologyPage() {
+  const { t, locale } = useI18n();
   const { data, error, live } = useTopology();
   // Keep only the ID, so that the open drawer shows live values.
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -582,16 +592,16 @@ export function TopologyPage() {
   return (
     <Flex vertical gap="middle">
       {/* The hook retries by itself; the button is for the impatient. */}
-      <LoadError what="the topology" error={error} onRetry={() => window.location.reload()} />
+      <LoadError what={t('the topology')} error={error} onRetry={() => window.location.reload()} />
       <Card
-        title="Cluster topology"
+        title={t('Cluster topology')}
         extra={
           data && (
             <Flex align="center" gap="small">
               <Typography.Text type="secondary">
-                {new Date(data.generated_at).toLocaleTimeString()}
+                {new Date(data.generated_at).toLocaleTimeString(locale)}
               </Typography.Text>
-              <Tag color={live ? 'success' : 'warning'}>{live ? 'Live' : 'Polling'}</Tag>
+              <Tag color={live ? 'success' : 'warning'}>{live ? t('Live') : t('Polling')}</Tag>
             </Flex>
           )
         }
@@ -601,7 +611,7 @@ export function TopologyPage() {
             <Diagram snapshot={data} selectedId={selectedId} onSelect={setSelectedId} />
             <Legend snapshot={data} />
             {data.nodes.length === 0 && (
-              <Empty description="No nodes yet. Add the first one on the Nodes page." />
+              <Empty description={t('No nodes yet. Add the first one on the Nodes page.')} />
             )}
           </Flex>
         ) : (

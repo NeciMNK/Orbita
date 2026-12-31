@@ -1,20 +1,28 @@
-// Application shell: resolves the session, then shows either the login page or
-// the navigation with the selected page. The session state follows the API: any
-// 401 response returns the user to the login page.
+// Application shell: resolves the session, then shows either the login page or the navigation
+// with the selected page. The session state follows the API: any 401 response returns the user to
+// the login page. The language wraps everything, so that the login page and the components of Ant
+// Design follow it as well.
 import {
   ApartmentOutlined,
   ApiOutlined,
   AuditOutlined,
+  BarChartOutlined,
   CloudServerOutlined,
   ClusterOutlined,
   DashboardOutlined,
+  FileTextOutlined,
   GlobalOutlined,
   HomeOutlined,
   LinkOutlined,
   LogoutOutlined,
+  MenuFoldOutlined,
   NodeIndexOutlined,
+  PushpinOutlined,
+  ReadOutlined,
   SafetyCertificateOutlined,
+  SearchOutlined,
   TeamOutlined,
+  UserOutlined,
   WalletOutlined,
 } from '@ant-design/icons';
 import {
@@ -24,17 +32,27 @@ import {
   Flex,
   Layout,
   Menu,
+  Segmented,
   Spin,
   Tag,
+  Tooltip,
   Typography,
   theme,
 } from 'antd';
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import enUS from 'antd/locale/en_US';
+import ruRU from 'antd/locale/ru_RU';
+import { useCallback, useEffect, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import { ApiError, errorMessage, getMe, logout, setUnauthorizedHandler } from './api/client';
 import type { Session } from './api/client';
+import { CommandPalette } from './components/CommandPalette';
+import type { PaletteItem } from './components/CommandPalette';
 import { LoadError } from './components/LoadError';
+import { navigate, useHash } from './hooks/useHash';
 import { SessionContext, canWrite } from './hooks/useSession';
+import { I18nProvider, useI18n } from './i18n';
+import type { Lang, MessageKey } from './i18n';
+import { ApiDocsPage } from './pages/ApiDocsPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { CertificatesPage } from './pages/CertificatesPage';
 import { ClusterPage } from './pages/ClusterPage';
@@ -46,58 +64,126 @@ import { LoginPage } from './pages/LoginPage';
 import { NodesPage } from './pages/NodesPage';
 import { ProtocolsPage } from './pages/ProtocolsPage';
 import { RoutingPage } from './pages/RoutingPage';
+import { SquadsPage } from './pages/SquadsPage';
 import { SubscriptionsPage } from './pages/SubscriptionsPage';
 import { TopologyPage } from './pages/TopologyPage';
+import { TrafficHistoryPage } from './pages/TrafficHistoryPage';
 import { UsersPage } from './pages/UsersPage';
+import { XrayConfigPage } from './pages/XrayConfigPage';
+
+const COLLAPSED_KEY = 'orbita_sidebar_collapsed';
 
 interface Page {
   key: string;
-  label: string;
+  label: MessageKey;
   icon: ReactNode;
   component: ComponentType;
   /** Hidden from viewers, for whom the API would answer 403. */
   privileged?: boolean;
+  /**
+   * Settings on the page that the quick search offers. A section is either the ID of an element,
+   * to which the shell scrolls, or a tab that the page opens itself.
+   */
+  settings?: { label: MessageKey; section: string }[];
 }
 
 const PAGES: Page[] = [
   { key: 'dashboard', label: 'Dashboard', icon: <DashboardOutlined />, component: DashboardPage },
-  { key: 'users', label: 'Users', icon: <TeamOutlined />, component: UsersPage },
-  { key: 'ledger', label: 'Billing', icon: <WalletOutlined />, component: LedgerPage },
-  { key: 'nodes', label: 'Nodes', icon: <CloudServerOutlined />, component: NodesPage },
-  { key: 'hosts', label: 'Hosts', icon: <GlobalOutlined />, component: HostsPage },
-  { key: 'routing', label: 'Routing', icon: <NodeIndexOutlined />, component: RoutingPage },
-  { key: 'home-networks', label: 'Home networks', icon: <HomeOutlined />, component: HomeNetworksPage },
-  { key: 'topology', label: 'Topology', icon: <ApartmentOutlined />, component: TopologyPage },
-  { key: 'cluster', label: 'Cluster', icon: <ClusterOutlined />, component: ClusterPage },
-  {
-    key: 'certificates',
-    label: 'Certificates',
-    icon: <SafetyCertificateOutlined />,
-    component: CertificatesPage,
-  },
-  { key: 'protocols', label: 'Protocols', icon: <ApiOutlined />, component: ProtocolsPage },
+  { key: 'hosts', label: 'Hosts & Inbounds', icon: <GlobalOutlined />, component: HostsPage },
+  { key: 'users', label: 'Users', icon: <UserOutlined />, component: UsersPage },
+  { key: 'squads', label: 'Squads', icon: <TeamOutlined />, component: SquadsPage },
   {
     key: 'subscriptions',
     label: 'Subscriptions',
     icon: <LinkOutlined />,
     component: SubscriptionsPage,
+    settings: [{ label: 'Routing presets', section: 'presets' }],
+  },
+  {
+    key: 'ledger',
+    label: 'Ledger',
+    icon: <WalletOutlined />,
+    component: LedgerPage,
+    settings: [
+      { label: 'Plans', section: 'plans' },
+      { label: 'Webhooks', section: 'webhooks' },
+    ],
+  },
+  { key: 'traffic-history', label: 'Traffic History', icon: <BarChartOutlined />, component: TrafficHistoryPage },
+  { key: 'nodes', label: 'Nodes', icon: <CloudServerOutlined />, component: NodesPage },
+  { key: 'topology', label: 'Topology', icon: <ApartmentOutlined />, component: TopologyPage },
+  {
+    key: 'routing',
+    label: 'Routing',
+    icon: <NodeIndexOutlined />,
+    component: RoutingPage,
+    settings: [
+      { label: 'Cascades', section: 'cascades' },
+      { label: 'AI Domains', section: 'ai-domains' },
+      { label: 'Speed Tiers', section: 'speed-tiers' },
+      { label: 'WARP per node', section: 'warp' },
+    ],
+  },
+  { key: 'home-networks', label: 'Home networks', icon: <HomeOutlined />, component: HomeNetworksPage },
+  {
+    key: 'certificates',
+    label: 'Certificates & Edge Proxy',
+    icon: <SafetyCertificateOutlined />,
+    component: CertificatesPage,
+    settings: [
+      { label: 'Edge Proxy (Ports 443 / 80)', section: 'edge-proxy' },
+      { label: 'Panel outbound proxy', section: 'outbound-proxy' },
+    ],
+  },
+  { key: 'xray-config', label: 'Xray Config', icon: <FileTextOutlined />, component: XrayConfigPage },
+  { key: 'protocols', label: 'Protocols', icon: <ApiOutlined />, component: ProtocolsPage },
+  {
+    key: 'cluster',
+    label: 'Cluster & Backups',
+    icon: <ClusterOutlined />,
+    component: ClusterPage,
+    settings: [{ label: 'Backups & Recovery', section: 'backups' }],
   },
   {
     key: 'audit-logs',
-    label: 'Audit log',
+    label: 'Audit Logs',
     icon: <AuditOutlined />,
     component: AuditLogsPage,
     privileged: true,
   },
+  { key: 'api-docs', label: 'API Docs', icon: <ReadOutlined />, component: ApiDocsPage },
 ];
 
-function subscribeToHash(onChange: () => void) {
-  window.addEventListener('hashchange', onChange);
-  return () => window.removeEventListener('hashchange', onChange);
+// Browsers may block storage. The sidebar then simply starts expanded.
+function storedCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
 }
 
-function readHash() {
-  return window.location.hash;
+function storeCollapsed(collapsed: boolean): void {
+  try {
+    window.localStorage.setItem(COLLAPSED_KEY, collapsed ? '1' : '0');
+  } catch {
+    // The choice then lasts until the page is reloaded.
+  }
+}
+
+function LanguageSwitcher() {
+  const { t, lang, setLang } = useI18n();
+  return (
+    <Segmented<Lang>
+      aria-label={t('Language')}
+      value={lang}
+      onChange={setLang}
+      options={[
+        { value: 'ru', label: 'RU' },
+        { value: 'en', label: 'EN' },
+      ]}
+    />
+  );
 }
 
 interface ShellProps {
@@ -106,13 +192,46 @@ interface ShellProps {
 }
 
 function Shell({ session, onLoggedOut }: ShellProps) {
+  const { t, tx } = useI18n();
   const { message } = AntApp.useApp();
   const [loggingOut, setLoggingOut] = useState(false);
-  // The page lives in the URL hash, so reload and the back button work.
-  const hash = useSyncExternalStore(subscribeToHash, readHash);
+  const [collapsed, setCollapsed] = useState(storedCollapsed);
+  const [searching, setSearching] = useState(false);
+  const hash = useHash();
   const pages = PAGES.filter((item) => !item.privileged || canWrite(session));
-  const page = pages.find(({ key }) => hash === `#${key}`) ?? pages[0];
+  const page = pages.find(({ key }) => hash.page === key) ?? pages[0];
   const PageComponent = page.component;
+
+  useEffect(() => {
+    const handleKey = (event: KeyboardEvent) => {
+      // The code names the physical key: with a Russian layout, "key" would be a Cyrillic letter.
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.code === 'KeyK') {
+        event.preventDefault(); // browsers would focus their own search bar
+        setSearching((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, []);
+
+  useEffect(() => {
+    if (hash.section) document.getElementById(hash.section)?.scrollIntoView();
+  }, [hash.page, hash.section]);
+
+  const toggleSidebar = () => {
+    storeCollapsed(!collapsed);
+    setCollapsed(!collapsed);
+  };
+
+  const paletteItems: PaletteItem[] = pages.flatMap(({ key, label, icon, settings = [] }) => [
+    { target: key, label, icon },
+    ...settings.map((setting) => ({
+      target: `${key}/${setting.section}`,
+      label: setting.label,
+      parent: label,
+      icon,
+    })),
+  ]);
 
   const handleLogout = async () => {
     setLoggingOut(true);
@@ -127,47 +246,91 @@ function Shell({ session, onLoggedOut }: ShellProps) {
     }
   };
 
+  const toggleLabel = collapsed ? t('Pin the sidebar open') : t('Collapse the sidebar');
+
   return (
     <Layout style={{ minHeight: '100vh' }}>
-      <Layout.Sider breakpoint="lg" collapsible>
-        <Typography.Title level={4} ellipsis style={{ margin: 0, padding: 16 }}>
-          Orbita
-        </Typography.Title>
+      <Layout.Sider
+        width={270}
+        collapsed={collapsed}
+        breakpoint="lg"
+        // Not stored: a narrow window must not change the choice for wide ones.
+        onBreakpoint={(narrow) => setCollapsed(narrow || storedCollapsed())}
+        style={{ position: 'sticky', top: 0, height: '100vh', overflowY: 'auto' }}
+      >
+        <Flex align="center" justify={collapsed ? 'center' : 'space-between'} style={{ padding: 16 }}>
+          {!collapsed && (
+            <Typography.Title level={4} style={{ margin: 0 }}>
+              {t('Orbita')}
+            </Typography.Title>
+          )}
+          <Tooltip title={toggleLabel} placement="right">
+            <Button
+              type="text"
+              icon={collapsed ? <PushpinOutlined /> : <MenuFoldOutlined />}
+              aria-label={toggleLabel}
+              aria-expanded={!collapsed}
+              onClick={toggleSidebar}
+            />
+          </Tooltip>
+        </Flex>
+        <div style={{ padding: '0 12px 12px' }}>
+          <Button
+            block
+            icon={<SearchOutlined />}
+            aria-label={t('Quick search')}
+            aria-keyshortcuts="Control+K Meta+K"
+            onClick={() => setSearching(true)}
+          >
+            {!collapsed && (
+              <Flex justify="space-between" style={{ flex: 1 }}>
+                <span>{t('Search...')}</span>
+                <Typography.Text type="secondary">Ctrl+K</Typography.Text>
+              </Flex>
+            )}
+          </Button>
+        </div>
         <Menu
           theme="dark"
           mode="inline"
           selectedKeys={[page.key]}
-          items={pages.map(({ key, label, icon }) => ({ key, label, icon }))}
-          onClick={({ key }) => {
-            window.location.hash = key;
-          }}
+          items={pages.map(({ key, label, icon }) => ({ key, label: t(label), icon }))}
+          onClick={({ key }) => navigate(key)}
         />
       </Layout.Sider>
       <Layout.Content style={{ padding: 24, minWidth: 0 }}>
         <Flex wrap align="center" justify="space-between" gap="small" style={{ marginBottom: 16 }}>
           <Typography.Title level={3} style={{ margin: 0 }}>
-            {page.label}
+            {t(page.label)}
           </Typography.Title>
           <Flex align="center" gap="small">
+            <LanguageSwitcher />
             <Typography.Text>{session.username}</Typography.Text>
-            <Tag>{session.role}</Tag>
-            <Button
-              icon={<LogoutOutlined />}
-              loading={loggingOut}
-              onClick={() => void handleLogout()}
-            >
-              Log out
+            <Tag>{tx(session.role)}</Tag>
+            <Button icon={<LogoutOutlined />} loading={loggingOut} onClick={() => void handleLogout()}>
+              {t('Log out')}
             </Button>
           </Flex>
         </Flex>
         <PageComponent />
       </Layout.Content>
+      {searching && (
+        <CommandPalette
+          items={paletteItems}
+          onClose={() => setSearching(false)}
+          onSelect={(target) => {
+            setSearching(false);
+            navigate(target);
+          }}
+        />
+      )}
     </Layout>
   );
 }
 
 /** Chooses between loading state, login page and shell. */
 function SessionGate() {
+  const { t } = useI18n();
   // undefined: not known yet; null: logged out.
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -203,7 +366,14 @@ function SessionGate() {
     );
   }
   if (session === null) {
-    return <LoginPage onLogin={setSession} />;
+    return (
+      <>
+        <div style={{ position: 'absolute', top: 16, right: 16 }}>
+          <LanguageSwitcher />
+        </div>
+        <LoginPage onLogin={setSession} />
+      </>
+    );
   }
   return (
     <Flex align="center" justify="center" style={{ minHeight: '100vh', padding: 16 }}>
@@ -211,7 +381,7 @@ function SessionGate() {
         <Spin size="large" />
       ) : (
         <LoadError
-          what="the session"
+          what={t('the session')}
           error={error}
           onRetry={() => {
             setError(undefined);
@@ -223,9 +393,11 @@ function SessionGate() {
   );
 }
 
-export function App() {
+/** Applies the theme, and the language to the texts that Ant Design brings itself. */
+function LocalizedApp() {
+  const { lang } = useI18n();
   return (
-    <ConfigProvider theme={{ algorithm: theme.darkAlgorithm }}>
+    <ConfigProvider locale={lang === 'ru' ? ruRU : enUS} theme={{ algorithm: theme.darkAlgorithm }}>
       <AntApp>
         {/* Layout supplies the dark page background for all three states. */}
         <Layout style={{ minHeight: '100vh' }}>
@@ -233,5 +405,13 @@ export function App() {
         </Layout>
       </AntApp>
     </ConfigProvider>
+  );
+}
+
+export function App() {
+  return (
+    <I18nProvider>
+      <LocalizedApp />
+    </I18nProvider>
   );
 }
