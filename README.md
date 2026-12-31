@@ -4,6 +4,39 @@
 
 It combines an out-of-the-box single-binary master (`panel`) and thin stateless node agent (`agent`) architecture with a pluggable protocol driver SDK (`ProtocolDriver`), PostgreSQL 17 storage, OpenAPI-first REST API, and a modern React 19 + Ant Design 6 web UI.
 
+## Quick Install (1 Command)
+
+In a root shell (`sudo -i`) on a Linux server with systemd (amd64 or arm64):
+
+```bash
+bash <(curl -Ls https://raw.githubusercontent.com/NeciMNK/Orbita/main/deploy/install.sh)
+```
+
+The installer asks what the server should be: **master panel**, **standby master**, **proxy node** or **L4 relay**. For a master it asks for ports, admin account, two-factor login, node address and HTTPS mode, verifies the downloads with SHA-256, starts the panel and prints the URL and credentials.
+
+> The panel still keeps users, hosts and settings in memory, so every restart, update or password reset deletes them. Do not use it in production yet.
+
+Then manage the panel with the `orbita` command:
+
+```text
+  1) Status & health                    6) Cluster status
+  2) Start / restart / stop             7) Back up CA & configuration
+  3) Live logs                          8) Update Orbita
+  4) Reset admin password               9) Uninstall Orbita
+  5) Change panel / subscription ports  0) Exit
+```
+
+Every entry is also a direct command, for example `orbita status`, `orbita restart` or `orbita logs`; see `orbita help`.
+
+For automation, pass everything as flags (`--help` lists them). Without a password in `ORBITA_ADMIN_PASS` or `--admin-pass-file`, one is generated and printed:
+
+```bash
+bash deploy/install.sh --role master --non-interactive \
+  --master-address panel.example.com --public-url https://panel.example.com
+```
+
+`--local-bin <dir>` and `--local-dist <dir>` install your own build instead of a release. A relay also needs the checksum of `realm`, see [`deploy/wl-relay`](deploy/wl-relay/README.md).
+
 ## Key Capabilities
 
 - **Master + Thin Agent Architecture:** `panel` stores state in PostgreSQL 17, serves the admin UI, REST API, webhooks, and isolated subscription server. `agent` is a stateless Go binary that connects outbound to the master over **gRPC + mTLS** and applies versioned desired state.
@@ -21,7 +54,7 @@ orbita/
 │   ├── panel/           # Master control plane binary
 │   └── agent/           # Thin node agent binary
 ├── db/queries/          # sqlc SQL queries
-├── deploy/              # Reverse-proxy & stateless relay deployment templates
+├── deploy/              # Installer, management menu & deployment templates
 ├── docs/                # Architecture roadmap & blueprints
 ├── frontend/            # React 19 + TypeScript + Ant Design 6 + Vite
 ├── internal/
