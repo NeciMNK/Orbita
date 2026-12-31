@@ -473,6 +473,7 @@ function NodeDetails({ node, snapshot }: { node: ClusterNode; snapshot: Topology
   const nameOf = (id: string) => snapshot.nodes.find((other) => other.id === id)?.name ?? id;
   const aiExit = snapshot.ai_exits.find(({ node_id }) => node_id === node.id);
   const warp = snapshot.warp_nodes.find(({ node_id }) => node_id === node.id);
+  const homes = snapshot.home_networks.filter(({ node_id }) => node_id === node.id);
   const routes = [
     ...snapshot.cascade_links.map((route) => ({ ...route, kind: ROUTES.cascade.label })),
     ...snapshot.relay_links.map((route) => ({ ...route, kind: ROUTES.relay.label })),
@@ -492,6 +493,15 @@ function NodeDetails({ node, snapshot }: { node: ClusterNode; snapshot: Topology
         { key: 'address', label: 'Address', children: node.address || '—' },
         ...(aiExit ? [{ key: 'ai', label: 'AI domains', children: aiText(aiExit) }] : []),
         ...(warp ? [{ key: 'warp', label: 'WARP', children: warpText(warp) }] : []),
+        ...(homes.length > 0
+          ? [
+              {
+                key: 'homes',
+                label: 'Home networks',
+                children: homes.map(({ name, subnets }) => `${name} (${subnets.join(', ')})`).join('; '),
+              },
+            ]
+          : []),
         ...(routes.length > 0
           ? [
               {
@@ -543,13 +553,17 @@ function NodeDetails({ node, snapshot }: { node: ClusterNode; snapshot: Topology
   );
 }
 
-function MasterDetails({ master }: { master: TopologyMaster }) {
+function MasterDetails({ master, snapshot }: { master: TopologyMaster; snapshot: TopologySnapshot }) {
+  const election = snapshot.cluster_masters.find(({ id }) => id === master.id);
   return (
     <Descriptions
       column={1}
       size="small"
       items={[
         { key: 'status', label: 'Status', children: master.status },
+        ...(election
+          ? [{ key: 'role', label: 'Role', children: `${election.role}, priority ${election.priority}` }]
+          : []),
         { key: 'version', label: 'Version', children: master.version || '—' },
         { key: 'cpu', label: 'CPU', children: formatPercent(master.cpu_percent) },
         { key: 'ram', label: 'RAM', children: formatPercent(master.ram_percent) },
@@ -606,7 +620,7 @@ export function TopologyPage() {
         mask={false}
       >
         {node && data && <NodeDetails node={node} snapshot={data} />}
-        {master && <MasterDetails master={master} />}
+        {master && data && <MasterDetails master={master} snapshot={data} />}
       </Drawer>
     </Flex>
   );

@@ -11,12 +11,53 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/NeciMNK/orbita/internal/auth"
+	"github.com/NeciMNK/orbita/internal/cluster"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 )
+
+// TestClusterStatusWithoutPanel covers the fallback to the local configuration.
+func TestClusterStatusWithoutPanel(t *testing.T) {
+	t.Setenv("PANEL_LISTEN_ADDR", freeAddr(t)) // nobody listens there
+	t.Setenv("NODE_NAME", "m2")
+	t.Setenv("ORBITA_MASTER_PRIORITY", "20")
+	for _, password := range []string{"", "correct horse battery"} {
+		t.Setenv("ORBITA_ADMIN_PASS", password)
+		var out bytes.Buffer
+		if err := clusterStatus(context.Background(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if text := out.String(); !strings.Contains(text, "m2, priority 20") || !strings.Contains(text, "unavailable") ||
+			password != "" && strings.Contains(text, password) {
+			t.Errorf("unexpected output: %s", text)
+		}
+	}
+}
+
+func TestLocalPanelURL(t *testing.T) {
+	for addr, want := range map[string]string{
+		":8080": "http://127.0.0.1:8080/api/v1", "0.0.0.0:80": "http://127.0.0.1:80/api/v1", "[::]:80": "http://127.0.0.1:80/api/v1",
+		"[::1]:80": "http://[::1]:80/api/v1", "192.0.2.1:80": "http://192.0.2.1:80/api/v1",
+	} {
+		if got, err := localPanelURL(addr); err != nil || got != want {
+			t.Errorf("%s: got %s (%v), want %s", addr, got, err, want)
+		}
+	}
+}
+
+func TestUnknownCommand(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	for _, args := range [][]string{{"cluster"}, {"cluster", "stats"}, {"status"}} {
+		if err := dispatch(context.Background(), args, logger); err == nil || !strings.Contains(err.Error(), "usage") {
+			t.Errorf("%v: got %v", args, err)
+		}
+	}
+}
 
 // idleXray accepts every config without starting a process.
 type idleXray struct{ running bool }
@@ -72,6 +113,7 @@ func TestNodeJoinsRunningPanel(t *testing.T) {
 		"SUB_LISTEN_ADDR": subAddr, "ORBITA_SUB_PUBLIC_URL": "", "ORBITA_REGIONAL_PROFILES": "", "DATABASE_URL": "", "NODE_NAME": "m1", "ORBITA_PUBLIC_URL": "",
 		"ORBITA_DATA_DIR": filepath.Join(t.TempDir(), "panel"), "ORBITA_ADMIN_USER": "", "ORBITA_ADMIN_PASS": password,
 		"ORBITA_ADMIN_TOTP_SECRET": "", "ORBITA_TRUSTED_PROXIES": "", "ORBITA_INSECURE_COOKIES": "true",
+		"ORBITA_MASTER_PRIORITY": "10",
 	} {
 		t.Setenv(key, value)
 	}
@@ -158,6 +200,14 @@ func TestNodeJoinsRunningPanel(t *testing.T) {
 	}
 	if topology.Masters[0].Name != "m1" || topology.Nodes[0].AppliedConfigVersion != 1 {
 		t.Errorf("unexpected topology: %+v", topology)
+	}
+
+	if m := topology.ClusterMasters; len(m) != 1 || m[0].ID != topology.Masters[0].ID || m[0].Role != cluster.RoleLeader || m[0].Priority != 10 {
+		t.Errorf("unexpected cluster masters: %+v", m)
+	}
+	var status bytes.Buffer
+	if err := clusterStatus(ctx, &status); err != nil || !regexp.MustCompile(`m1 +leader +10 +true`).MatchString(status.String()) {
+		t.Errorf("unexpected cluster status (%v):\n%s", err, status.String())
 	}
 
 	checkSubscriptionListener(t, subAddr, func(body, out any) { call("POST", "/users", body, out) })

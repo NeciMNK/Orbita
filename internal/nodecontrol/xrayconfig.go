@@ -36,7 +36,11 @@ type NodeInbound struct {
 type Overlay struct {
 	Inbounds  []NodeInbound // service inbounds for other nodes
 	Outbounds []json.RawMessage
-	Rules     []json.RawMessage // in order of precedence
+	// HomeRules come before the rule that blocks private networks and are the only way
+	// around it. They must be limited to certain users and addresses and end with a block of
+	// their own; only homenet.CompileAccessRules may produce them.
+	HomeRules []json.RawMessage
+	Rules     []json.RawMessage // in order of precedence, after the block
 	Balancers []json.RawMessage
 	// Observatory measures the outbounds of the balancers; nil if not needed.
 	Observatory json.RawMessage
@@ -72,8 +76,13 @@ func renderXrayConfig(drivers *protocol.Registry, inbounds []NodeInbound, overla
 	for _, o := range overlay.Outbounds {
 		outbounds = append(outbounds, o)
 	}
-	// Blocking comes first, so that no rule of the overlay can open the local networks.
-	rules := []any{map[string]any{"type": "field", "ip": blockedNetworks, "outboundTag": "block"}}
+	// Blocking comes before the ordinary rules, so that none of them can open the local
+	// networks. Only the access rules for home networks precede it.
+	rules := make([]any, 0, len(overlay.HomeRules)+1+len(overlay.Rules))
+	for _, r := range overlay.HomeRules {
+		rules = append(rules, r)
+	}
+	rules = append(rules, map[string]any{"type": "field", "ip": blockedNetworks, "outboundTag": "block"})
 	for _, r := range overlay.Rules {
 		rules = append(rules, r)
 	}

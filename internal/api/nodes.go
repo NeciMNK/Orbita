@@ -134,7 +134,7 @@ func (s *server) getInstallScript(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *server) getTopology(w http.ResponseWriter, _ *http.Request) {
-	s.writeJSON(w, http.StatusOK, s.Routing.Topology())
+	s.writeJSON(w, http.StatusOK, s.topology())
 }
 
 // streamTopology sends a snapshot every topologyInterval as server-sent events.
@@ -155,7 +155,7 @@ func (s *server) streamTopology(w http.ResponseWriter, r *http.Request) {
 	ticker := time.NewTicker(topologyInterval)
 	defer ticker.Stop()
 	for {
-		data, err := json.Marshal(s.Routing.Topology())
+		data, err := json.Marshal(s.topology())
 		if err != nil {
 			s.Logger.Error("encode topology", "error", err)
 			return

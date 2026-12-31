@@ -27,6 +27,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/NeciMNK/orbita/internal/auth"
+	"github.com/NeciMNK/orbita/internal/cluster"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 	"github.com/NeciMNK/orbita/internal/ports"
 	"github.com/NeciMNK/orbita/internal/protocol"
@@ -55,6 +56,8 @@ type Options struct {
 	// is nil, one without a loop is created, which reacts to API changes but not to
 	// changes of the node health.
 	Routing *RoutingService
+	// Cluster may be nil; the cluster routes then do not exist. The caller runs its loop.
+	Cluster *cluster.Coordinator
 	// Profiles are the regional domain lists that routing presets may refer to.
 	Profiles routingpreset.Profiles
 	Logger   *slog.Logger // defaults to slog.Default()
@@ -154,6 +157,16 @@ func NewHandler(opts Options) http.Handler {
 		mux.HandleFunc("GET "+installScriptPath, s.getInstallScript)
 		mux.Handle("GET /api/v1/topology", require(auth.PermRead, s.getTopology))
 		mux.Handle("GET /api/v1/topology/stream", require(auth.PermRead, s.streamTopology))
+		mux.Handle("GET /api/v1/home-networks", require(auth.PermRead, s.listHomeNetworks))
+		mux.Handle("POST /api/v1/home-networks", require(auth.PermWrite, s.createHomeNetwork))
+		mux.Handle("DELETE /api/v1/home-networks/{id}", require(auth.PermWrite, s.deleteHomeNetwork))
+		mux.Handle("GET /api/v1/home-networks/{id}/rules", require(auth.PermRead, s.listAccessRules))
+		mux.Handle("POST /api/v1/home-networks/{id}/rules", require(auth.PermWrite, s.createAccessRule))
+		mux.Handle("DELETE /api/v1/home-networks/{id}/rules/{rule_id}", require(auth.PermWrite, s.deleteAccessRule))
+	}
+	if opts.Cluster != nil {
+		mux.Handle("GET /api/v1/cluster/masters", require(auth.PermRead, s.listMasters))
+		mux.Handle("POST /api/v1/cluster/transfer", require(auth.PermCluster, s.transferLeadership))
 	}
 	return mux
 }

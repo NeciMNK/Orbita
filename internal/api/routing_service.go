@@ -1,6 +1,6 @@
 package api
 
-// This file connects the store, internal/routing and the node hub.
+// This file connects the store, internal/routing, internal/homenet and the node hub.
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/NeciMNK/orbita/internal/homenet"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 	"github.com/NeciMNK/orbita/internal/ports"
 	"github.com/NeciMNK/orbita/internal/routing"
@@ -69,10 +70,17 @@ func (r *RoutingService) Reconcile() {
 		return
 	}
 	state.ActiveAIExit = r.failover.Evaluate(state.AI, nodes)
+	home := r.store.homeState()
 	for _, n := range nodes {
+		access, err := homenet.CompileAccessRules(home, n.ID)
+		if err != nil {
+			// Fail closed: access is empty now, so the node blocks all home networks. Keeping
+			// the previous rules could preserve access that was just revoked.
+			r.logger.Error("compile home network access, denying all", "node_id", n.ID, "error", err)
+		}
 		config, err := routing.Compile(state, n.ID)
 		if err == nil {
-			err = r.hub.SetOverlay(n.ID, newOverlay(config))
+			err = r.hub.SetOverlay(n.ID, newOverlay(config, access))
 		}
 		if err != nil {
 			r.logger.Error("assign routing to node", "node_id", n.ID, "error", err)
@@ -96,9 +104,10 @@ func (r *RoutingService) nodes() []routing.Node {
 
 // newOverlay converts between the packages, which do not know each other. An empty
 // config yields the zero Overlay.
-func newOverlay(c routing.NodeConfig) nodecontrol.Overlay {
+func newOverlay(c routing.NodeConfig, access homenet.NodeAccess) nodecontrol.Overlay {
 	overlay := nodecontrol.Overlay{
-		Outbounds: c.Outbounds, Rules: c.Rules, Balancers: c.Balancers, Observatory: c.Observatory,
+		Outbounds: append(c.Outbounds, access.Outbounds...), HomeRules: access.Rules,
+		Rules: c.Rules, Balancers: c.Balancers, Observatory: c.Observatory,
 	}
 	for _, in := range c.Inbounds {
 		overlay.Inbounds = append(overlay.Inbounds, nodecontrol.NodeInbound{Inbound: in.Inbound, Users: in.Users})
@@ -141,6 +150,11 @@ func (r *RoutingService) Topology() nodecontrol.TopologySnapshot {
 	active := r.failover.Active()
 	for _, id := range r.store.AIDomains().Candidates(r.nodes()) {
 		snapshot.AIExits = append(snapshot.AIExits, nodecontrol.TopologyAIExit{NodeID: id, Active: id == active})
+	}
+	for _, n := range r.homeNetworks() {
+		snapshot.HomeNetworks = append(snapshot.HomeNetworks, nodecontrol.TopologyHomeNetwork{
+			ID: n.ID, Name: n.Name, NodeID: n.NodeID, TunnelType: string(n.TunnelType), Subnets: n.Subnets, Status: string(n.Status),
+		})
 	}
 	return snapshot
 }

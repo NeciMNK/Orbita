@@ -6,6 +6,8 @@
 // a TLS proxy) and, if MASTER_ENDPOINTS is set, the mTLS listener to which node
 // agents connect. Subscriptions have their own port, so that it can be published
 // through a CDN without exposing the admin API.
+//
+// "panel cluster status" prints the masters of the cluster instead (see cluster.go).
 package main
 
 import (
@@ -21,11 +23,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
 	"github.com/NeciMNK/orbita/internal/api"
 	"github.com/NeciMNK/orbita/internal/auth"
+	"github.com/NeciMNK/orbita/internal/cluster"
 	"github.com/NeciMNK/orbita/internal/config"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 	"github.com/NeciMNK/orbita/internal/pki"
@@ -48,11 +52,23 @@ func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, logger); err != nil {
+	if err := dispatch(ctx, os.Args[1:], logger); err != nil {
 		logger.Error("panel stopped", "error", err)
 		stop()
 		os.Exit(1)
 	}
+}
+
+// dispatch selects the subcommand; without one the panel starts. Unknown arguments are
+// an error, so that a typing mistake does not start a second panel.
+func dispatch(ctx context.Context, args []string, logger *slog.Logger) error {
+	switch {
+	case len(args) == 0:
+		return run(ctx, logger)
+	case slices.Equal(args, []string{"cluster", "status"}):
+		return clusterStatus(ctx, os.Stdout)
+	}
+	return errors.New("usage: panel [cluster status]")
 }
 
 // bootstrapOwner creates the first admin from the environment. Without a
@@ -137,6 +153,16 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	routes := api.NewRoutingService(store, hub, nil, logger)
 	go routes.Run(ctx)
 
+	// Masters do not exchange heartbeats yet, so this panel only knows itself and leads. No
+	// background work depends on the leadership so far.
+	masters := cluster.NewCoordinator(cluster.Options{Logger: logger})
+	if err := masters.Register(cluster.MasterNode{
+		ID: hub.MasterID(), Name: cfg.NodeName, Address: cfg.PublicURL, Priority: cfg.MasterPriority,
+	}); err != nil {
+		return err
+	}
+	go masters.Run(ctx, hub.MasterID())
+
 	// Assigned only on success, so that the interface stays nil without a token. The API
 	// then answers relay IP swaps with 503.
 	var dns ports.DNSProvider
@@ -169,6 +195,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			InsecureCookies: cfg.InsecureCookies,
 			Nodes:           hub,
 			Routing:         routes,
+			Cluster:         masters,
 			Profiles:        profiles,
 			PublicURL:      cfg.PublicURL,
 			Shutdown:        ctx.Done(),

@@ -26,6 +26,9 @@ const (
 	defaultXrayBin = "xray"
 
 	defaultPluginsDir = "plugins.d"
+
+	defaultMasterPriority = "100" // leaves room on both sides
+	maxMasterPriority     = 10_000
 )
 
 // Config is the configuration shared by the panel and agent binaries.
@@ -60,6 +63,9 @@ type Config struct {
 	RegionalProfiles string
 	// PluginsDir (ORBITA_PLUGINS_DIR) holds the manifests of external protocol plugins.
 	PluginsDir string
+	// MasterPriority (ORBITA_MASTER_PRIORITY) ranks this master in the leader election; the
+	// lowest number is preferred.
+	MasterPriority int
 	// CloudflareAPIToken (ORBITA_CLOUDFLARE_API_TOKEN) enables relay IP swaps through
 	// Cloudflare DNS. It is a credential, never log it.
 	CloudflareAPIToken string
@@ -160,6 +166,10 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 		return Config{}, errors.New("ORBITA_INSECURE_COOKIES: must be true or false")
 	}
 	cfg.InsecureCookies = insecure
+	cfg.MasterPriority, err = strconv.Atoi(get("ORBITA_MASTER_PRIORITY", defaultMasterPriority))
+	if err != nil || cfg.MasterPriority < 0 || cfg.MasterPriority > maxMasterPriority {
+		return Config{}, fmt.Errorf("ORBITA_MASTER_PRIORITY: must be a number from 0 to %d", maxMasterPriority)
+	}
 	if cfg.NodeName == "" {
 		name, err := hostname()
 		if err != nil {

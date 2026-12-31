@@ -1,0 +1,49 @@
+# keepalived configuration for one of two masters. See README.md.
+#
+# Copy it to /etc/keepalived/keepalived.conf on both masters and change every line marked
+# CHANGE. The witness does not run keepalived. All addresses are examples from
+# documentation ranges.
+
+global_defs {
+    router_id master-1                      # CHANGE: unique per master
+    # Refuse to run check scripts that others than root could modify.
+    enable_script_security
+    script_user nobody
+}
+
+# The floating address follows the database: Patroni answers 200 on /primary only on the
+# current primary. keepalived must not hold an election of its own, or panel and database
+# could end up on different masters.
+vrrp_script patroni_primary {
+    script "/usr/bin/curl --silent --fail --output /dev/null --max-time 2 http://127.0.0.1:8008/primary"
+    interval 2
+    timeout 3
+    fall 2                                  # give up the address after 4 seconds
+    rise 2
+}
+
+vrrp_instance orbita {
+    # Both start as BACKUP, so a booting master never claims the address before its check.
+    state BACKUP
+    interface eth0                          # CHANGE: network interface
+    virtual_router_id 51                    # CHANGE if used by others in this network
+    priority 150                            # CHANGE: 150 on the preferred master, 100 on the other
+    advert_int 1
+
+    # Unicast works where the network drops multicast. VRRP has no real authentication:
+    # allow protocol 112 only between the two masters.
+    unicast_src_ip 192.0.2.11               # CHANGE: address of this master
+    unicast_peer {
+        192.0.2.12                          # CHANGE: address of the other master
+    }
+
+    virtual_ipaddress {
+        192.0.2.10/24                       # CHANGE: floating address
+    }
+
+    # Without weight, a failing check puts the instance into FAULT, which releases the
+    # address whatever the priority.
+    track_script {
+        patroni_primary
+    }
+}

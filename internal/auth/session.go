@@ -35,15 +35,18 @@ const (
 	PermRead  Permission = iota + 1 // view resources and manage the own session
 	PermWrite                       // change resources
 	PermAudit                       // read the audit log
+	PermCluster                     // change which master leads
 )
 
 // Can reports whether the role grants a permission. Unknown roles and
 // permissions are denied.
 //
-// Owner and operator are equal today; they will differ once admin accounts can
-// be managed through the API.
+// Operators manage everything that users see. Moving the leadership can interrupt the
+// panel for all admins, so it is reserved for owners.
 func (r Role) Can(p Permission) bool {
 	switch p {
+	case PermCluster:
+		return r == RoleOwner
 	case PermRead:
 		return r == RoleOwner || r == RoleOperator || r == RoleViewer
 	case PermWrite, PermAudit:

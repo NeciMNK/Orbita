@@ -6,8 +6,10 @@ import {
   ApiOutlined,
   AuditOutlined,
   CloudServerOutlined,
+  ClusterOutlined,
   DashboardOutlined,
   GlobalOutlined,
+  HomeOutlined,
   LinkOutlined,
   LogoutOutlined,
   NodeIndexOutlined,
@@ -32,7 +34,9 @@ import type { Session } from './api/client';
 import { LoadError } from './components/LoadError';
 import { SessionContext, canWrite } from './hooks/useSession';
 import { AuditLogsPage } from './pages/AuditLogsPage';
+import { ClusterPage } from './pages/ClusterPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { HomeNetworksPage } from './pages/HomeNetworksPage';
 import { HostsPage } from './pages/HostsPage';
 import { LoginPage } from './pages/LoginPage';
 import { NodesPage } from './pages/NodesPage';
@@ -57,7 +61,9 @@ const PAGES: Page[] = [
   { key: 'nodes', label: 'Nodes', icon: <CloudServerOutlined />, component: NodesPage },
   { key: 'hosts', label: 'Hosts', icon: <GlobalOutlined />, component: HostsPage },
   { key: 'routing', label: 'Routing', icon: <NodeIndexOutlined />, component: RoutingPage },
+  { key: 'home-networks', label: 'Home networks', icon: <HomeOutlined />, component: HomeNetworksPage },
   { key: 'topology', label: 'Topology', icon: <ApartmentOutlined />, component: TopologyPage },
+  { key: 'cluster', label: 'Cluster', icon: <ClusterOutlined />, component: ClusterPage },
   { key: 'protocols', label: 'Protocols', icon: <ApiOutlined />, component: ProtocolsPage },
   {
     key: 'subscriptions',

@@ -15,6 +15,11 @@ export function useSession(): Session {
   return session;
 }
 
+/** Whether the admin may change which master leads. */
+export function isOwner(session: Session): boolean {
+  return session.role === 'owner';
+}
+
 /** Whether the admin may change resources and read the audit log. */
 export function canWrite(session: Session): boolean {
   return session.role === 'owner' || session.role === 'operator';

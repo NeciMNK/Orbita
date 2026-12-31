@@ -22,6 +22,7 @@ func TestLoadDefaults(t *testing.T) {
 	want := Config{
 		PanelListenAddr: "127.0.0.1:8080", SubListenAddr: "127.0.0.1:8081", NodeListenAddr: ":8443",
 		NodeName: "os-host", DataDir: "data", XrayBin: "xray", PluginsDir: "plugins.d",
+		MasterPriority: 100,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
@@ -45,6 +46,7 @@ func TestLoadValues(t *testing.T) {
 		"ORBITA_PLUGINS_DIR":       "/etc/orbita/plugins.d",
 
 		"ORBITA_CLOUDFLARE_API_TOKEN": "cf-token",
+		"ORBITA_MASTER_PRIORITY":      "10",
 
 		"ORBITA_ADMIN_USER":        "root",
 		"ORBITA_ADMIN_PASS":        " spaces are kept ",
@@ -71,6 +73,7 @@ func TestLoadValues(t *testing.T) {
 		PluginsDir:       "/etc/orbita/plugins.d",
 
 		CloudflareAPIToken: "cf-token",
+		MasterPriority:     10,
 
 		AdminUser:       "root",
 		AdminPass:       " spaces are kept ",
@@ -103,6 +106,8 @@ func TestLoadRejects(t *testing.T) {
 		{"ORBITA_TRUSTED_PROXIES", "proxy.example.com"},
 		{"ORBITA_TRUSTED_PROXIES", "10.0.0.0/99"},
 		{"ORBITA_INSECURE_COOKIES", "maybe"},
+		{"ORBITA_MASTER_PRIORITY", "high"},
+		{"ORBITA_MASTER_PRIORITY", "-1"},
 	}
 	for _, tt := range tests {
 		_, err := loadFrom(map[string]string{tt.key: tt.value})

@@ -14,6 +14,8 @@ package nodecontrol
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/NeciMNK/orbita/internal/cluster"
 )
 
 const (
@@ -205,9 +207,20 @@ type TopologyWarp struct {
 	Mode   string `json:"mode"` // "all" or "domains"
 }
 
+// TopologyHomeNetwork is a private network behind a node. It carries no tunnel
+// parameters, because every viewer can read the topology.
+type TopologyHomeNetwork struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	NodeID     string   `json:"node_id"`
+	TunnelType string   `json:"tunnel_type"`
+	Subnets    []string `json:"subnets"`
+	Status     string   `json:"status"` // of the gateway node, see homenet.Status
+}
+
 // TopologySnapshot is the state of the whole cluster at one moment. The hub fills in
-// the control plane; internal/api adds the routing, which the hub does not know. The
-// lists are never null in JSON.
+// the control plane; internal/api adds the routing, the home networks and the election,
+// which the hub does not know. The lists are never null in JSON.
 type TopologySnapshot struct {
 	GeneratedAt  time.Time        `json:"generated_at"`
 	Masters      []TopologyMaster `json:"masters"`
@@ -217,6 +230,11 @@ type TopologySnapshot struct {
 	RelayLinks   []TopologyRoute  `json:"relay_links"`
 	AIExits      []TopologyAIExit `json:"ai_exits"`
 	WarpNodes    []TopologyWarp   `json:"warp_nodes"`
+
+	HomeNetworks []TopologyHomeNetwork `json:"home_networks"`
+	// ClusterMasters is the election state. Masters above has the load of this panel; the
+	// entries of both lists share their IDs.
+	ClusterMasters []cluster.MasterNode `json:"cluster_masters"`
 }
 
 // WorseStatus returns the worse of two states, for links that need both ends.

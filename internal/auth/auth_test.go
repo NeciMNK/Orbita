@@ -293,14 +293,14 @@ func TestCSRF(t *testing.T) {
 func TestRBACMatrix(t *testing.T) {
 	const ok, no = http.StatusOK, http.StatusForbidden
 	tests := []struct {
-		role               Role
-		read, write, audit int
+		role                        Role
+		read, write, audit, cluster int
 	}{
-		{RoleOwner, ok, ok, ok},
-		{RoleOperator, ok, ok, ok},
-		{RoleViewer, ok, no, no},
-		{"", no, no, no},
-		{"root", no, no, no},
+		{RoleOwner, ok, ok, ok, ok},
+		{RoleOperator, ok, ok, ok, no},
+		{RoleViewer, ok, no, no, no},
+		{"", no, no, no, no},
+		{"root", no, no, no, no},
 	}
 	g := newGuardTest()
 	for _, tt := range tests {
@@ -312,7 +312,7 @@ func TestRBACMatrix(t *testing.T) {
 			want   int
 		}{
 			{PermRead, "GET", tt.read}, {PermWrite, "POST", tt.write},
-			{PermAudit, "GET", tt.audit}, {Permission(0), "GET", no},
+			{PermAudit, "GET", tt.audit}, {PermCluster, "POST", tt.cluster}, {Permission(0), "GET", no},
 		} {
 			if got := g.status(check.perm, check.method, token, csrf, csrf); got != check.want {
 				t.Errorf("role %q, permission %d: got %d, want %d", tt.role, check.perm, got, check.want)

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/NeciMNK/orbita/internal/homenet"
 	"github.com/NeciMNK/orbita/internal/ports"
 	"github.com/NeciMNK/orbita/internal/protocol"
 	"github.com/NeciMNK/orbita/internal/routing"
@@ -165,6 +166,9 @@ type MemoryStore struct {
 	aiDomains    routing.AIDomainConfig
 	warp         map[string]routing.WarpConfig // by node ID; contains private keys
 	speedTiers   []shaper.SpeedTier
+
+	homeNetworks []homenet.HomeNetwork // in creation order; contains credentials
+	accessRules  []homenet.AccessRule  // in creation order
 }
 
 var _ ports.CacheInvalidator = (*MemoryStore)(nil)

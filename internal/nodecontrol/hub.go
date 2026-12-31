@@ -20,6 +20,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/NeciMNK/orbita/internal/cluster"
 	"github.com/NeciMNK/orbita/internal/pki"
 	"github.com/NeciMNK/orbita/internal/protocol"
 )
@@ -575,8 +576,13 @@ func (h *Hub) Topology() TopologySnapshot {
 		// Empty instead of nil, so that they are never null in JSON.
 		CascadeLinks: []TopologyRoute{}, RelayLinks: []TopologyRoute{},
 		AIExits: []TopologyAIExit{}, WarpNodes: []TopologyWarp{},
+		HomeNetworks: []TopologyHomeNetwork{}, ClusterMasters: []cluster.MasterNode{},
 	}
 }
+
+// MasterID returns the ID of this master in the topology. It is random and changes with
+// every start.
+func (h *Hub) MasterID() string { return h.masterID }
 
 // truncate shortens s to at most limit bytes of valid UTF-8.
 func truncate(s string, limit int) string {

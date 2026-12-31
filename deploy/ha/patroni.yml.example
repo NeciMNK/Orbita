@@ -1,0 +1,94 @@
+# Patroni configuration for one of two PostgreSQL masters. See README.md.
+#
+# Copy it to /etc/patroni/patroni.yml on both masters and change every line marked
+# CHANGE. All addresses are examples from documentation ranges.
+#
+# Passwords do not belong in this file. Set them in the environment of the service:
+#   PATRONI_SUPERUSER_PASSWORD, PATRONI_REPLICATION_PASSWORD, PATRONI_RESTAPI_PASSWORD
+
+scope: orbita
+namespace: /patroni/
+name: master-1                              # CHANGE: unique per master
+
+restapi:
+  listen: 0.0.0.0:8008
+  connect_address: 192.0.2.11:8008          # CHANGE: address of this master
+  # Protects switchover, restart and other changes. Reading the role needs no login, so
+  # limit the port to the cluster members with a firewall.
+  authentication:
+    username: patroni
+
+etcd3:
+  # All three members, including the witness: a majority of two must agree on the leader.
+  hosts:
+    - 192.0.2.11:2379                       # CHANGE
+    - 192.0.2.12:2379                       # CHANGE
+    - 192.0.2.13:2379                       # CHANGE: witness
+  # Whoever can write to etcd decides which database is the primary, hence mutual TLS.
+  protocol: https
+  cacert: /etc/patroni/tls/etcd-ca.crt
+  cert: /etc/patroni/tls/etcd-client.crt
+  key: /etc/patroni/tls/etcd-client.key
+
+bootstrap:
+  # Applied once, when the cluster is created. Later: patronictl edit-config
+  dcs:
+    # Failover starts about 20 seconds after the primary has disappeared. Patroni requires
+    # loop_wait + 2 * retry_timeout <= ttl.
+    ttl: 20
+    loop_wait: 5
+    retry_timeout: 5
+    # A replica further behind (in bytes) is not promoted.
+    maximum_lag_on_failover: 1048576
+    # A transaction counts as committed once the replica has it, so a failover loses none.
+    # Without a replica, the primary continues alone.
+    synchronous_mode: true
+    postgresql:
+      use_pg_rewind: true                   # lets a former primary rejoin without a full copy
+      use_slots: true
+      parameters:
+        wal_level: replica
+        hot_standby: "on"
+        max_wal_senders: 5
+        max_replication_slots: 5
+        wal_log_hints: "on"
+        password_encryption: scram-sha-256
+  initdb:
+    - encoding: UTF8
+    - data-checksums
+
+postgresql:
+  listen: 0.0.0.0:5432
+  connect_address: 192.0.2.11:5432          # CHANGE: address of this master
+  data_dir: /var/lib/postgresql/17/main
+  bin_dir: /usr/lib/postgresql/17/bin
+  authentication:
+    superuser:
+      username: postgres
+    replication:
+      username: replicator
+      sslmode: require
+  parameters:
+    ssl: "on"
+    ssl_cert_file: /etc/patroni/tls/postgres.crt
+    ssl_key_file: /etc/patroni/tls/postgres.key
+  # Only the two masters may connect, and only encrypted.
+  pg_hba:
+    - local   all         all                       peer
+    - host    all         all        127.0.0.1/32   scram-sha-256
+    - hostssl all         all        192.0.2.11/32  scram-sha-256   # CHANGE
+    - hostssl all         all        192.0.2.12/32  scram-sha-256   # CHANGE
+    - hostssl replication replicator 192.0.2.11/32  scram-sha-256   # CHANGE
+    - hostssl replication replicator 192.0.2.12/32  scram-sha-256   # CHANGE
+
+# Restarts the machine if Patroni hangs while it is primary, so that a second primary
+# cannot appear next to it. Needs write access to /dev/watchdog.
+watchdog:
+  mode: automatic
+  device: /dev/watchdog
+  safety_margin: 5
+
+tags:
+  # Unlike ORBITA_MASTER_PRIORITY, the HIGHER number is preferred. It decides elections
+  # between equally recent replicas but never replaces a working primary.
+  failover_priority: 2                      # CHANGE: 2 on the preferred master, 1 on the other

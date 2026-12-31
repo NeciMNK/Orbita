@@ -27,8 +27,10 @@ orbita/
 ├── internal/
 │   ├── api/             # HTTP router, handlers & access policy
 │   ├── auth/            # Password hashing, TOTP, sessions, CSRF, rate limiting & RBAC
+│   ├── cluster/         # Leader election among masters
 │   ├── config/          # Environment & file configuration
 │   ├── db/              # sqlc-generated PostgreSQL access layer
+│   ├── homenet/         # Home networks, access rules & tunnel configuration
 │   ├── nodecontrol/     # Master-side node hub & node-side sync agent
 │   ├── pki/             # Cluster CA & mTLS configuration
 │   ├── ports/           # Cross-package interfaces (DNS, Notifier, Cache, Metrics)
@@ -73,6 +75,18 @@ Install relays with [`deploy/wl-relay`](deploy/wl-relay/README.md). Publish the 
 | Variable | Meaning |
 | --- | --- |
 | `ORBITA_CLOUDFLARE_API_TOKEN` | API token that may edit DNS records in the relay zones. Without it, `swap-relay-ip` answers 503 |
+
+## Home Networks
+
+A home network connects a private LAN to a node through WireGuard, OpenVPN or L2TP/IPsec. Nobody can reach it until an access rule allows a user or squad. See [`spec/features/home-networks-and-ha.md`](spec/features/home-networks-and-ha.md).
+
+## Multiple Masters
+
+Templates for two masters and a witness are in [`deploy/ha`](deploy/ha/README.md), together with the current limits. `panel cluster status` prints the masters; it reads the same environment variables as the panel and needs `ORBITA_ADMIN_PASS`.
+
+| Variable | Meaning |
+| --- | --- |
+| `ORBITA_MASTER_PRIORITY` | Rank in the leader election from 0 to 10000, default `100`. The lowest number is preferred |
 
 ## Protocol Plugins
 
