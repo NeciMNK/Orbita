@@ -45,7 +45,7 @@ func (s *server) importUsers(mode importer.Mode) http.HandlerFunc {
 // can take an identifier between the check and the insertion.
 func (s *MemoryStore) ImportUsers(b importer.Bundle, mode importer.Mode, actor Actor) (importer.Report, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	report, err := importer.Run(newImportTarget(s), b, mode)
 	if err == nil && mode == importer.ModeApply {
 		s.changed("user.import", "user", "", actor, map[string]any{

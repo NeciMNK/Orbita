@@ -77,13 +77,16 @@ export interface SubSettings {
   shuffle_enabled: boolean;
   /** Raised by the server on every change of subscription data; read-only. */
   data_version: number;
+  /** Files of the certificate issued with apply_to_sub, or empty; read-only. */
+  tls_cert_path: string;
+  tls_key_path: string;
 }
 
 /** A preset without its ID, which the server assigns or takes from the path. */
 export type RoutingPresetInput = Omit<RoutingPreset, 'id'>;
 
 /** A PUT replaces all settings, so every field is mandatory here. */
-export type SubSettingsInput = Required<Omit<SubSettings, 'data_version'>>;
+export type SubSettingsInput = Required<Omit<SubSettings, 'data_version' | 'tls_cert_path' | 'tls_key_path'>>;
 
 export interface Squad {
   id: string;
@@ -235,6 +238,48 @@ export interface JoinToken {
   token: string;
   expires_at: string;
   install_command: string;
+}
+
+/** Everything needed to put a new server in the place of a lost node. */
+export interface NodeRestoreBundle {
+  generated_at: string;
+  node: Required<NodeSpec> & { id: string };
+  identity: {
+    common_name: string;
+    /** Null if the node has never joined. */
+    cert_issued_at: string | null;
+    /** Fingerprint of the cluster CA certificate. */
+    ca_sha256: string;
+  };
+  /** The master sends the config itself after the node has joined. */
+  config: { version: number; sha256: string; size_bytes: number };
+  master_endpoints: string[];
+  /** Contains a single-use token and is shown once. */
+  rejoin_command: string;
+  expires_at: string;
+}
+
+export type OffsiteStatus = 'disabled' | 'unknown' | 'pending' | 'uploaded' | 'failed';
+
+export interface Backup {
+  /** Also the file name on the server. */
+  id: string;
+  created_at: string;
+  size_bytes: number;
+  sha256: string;
+  /** Whether the latest verification since the start of the panel succeeded. */
+  verified: boolean;
+  offsite: OffsiteStatus;
+}
+
+export interface BackupReport {
+  id: string;
+  schema_version: number;
+  sha256: string;
+  users: number;
+  hosts: number;
+  nodes: number;
+  certificates: number;
 }
 
 export interface TopologyMaster {
@@ -559,6 +604,8 @@ export interface Certificate {
   /** Paths on the server. */
   cert_path: string;
   key_path: string;
+  /** Whether the subscription server uses the certificate after every success. */
+  apply_to_sub: boolean;
   created_at: string;
 }
 
@@ -570,6 +617,8 @@ export interface CreateCertificateRequest {
   email?: string;
   staging?: boolean;
   auto_renew?: boolean;
+  /** Not possible together with staging. */
+  apply_to_sub?: boolean;
 }
 
 export interface ProxyConfig {
@@ -757,6 +806,25 @@ export function createNode(body: NodeSpec): Promise<ClusterNode> {
 
 export function createJoinToken(body: CreateJoinTokenRequest): Promise<JoinToken> {
   return post<JoinToken>('/nodes/join-tokens', body);
+}
+
+/** Describes a node and creates a command that joins its replacement. Owners only. */
+export function createRestoreBundle(id: string): Promise<NodeRestoreBundle> {
+  return post<NodeRestoreBundle>(`/nodes/${encodeURIComponent(id)}/restore-bundle`, {});
+}
+
+/** Newest first. */
+export function listBackups(signal?: AbortSignal): Promise<Backup[]> {
+  return get<Backup[]>('/backups', signal);
+}
+
+export function createBackup(): Promise<Backup> {
+  return post<Backup>('/backups', {});
+}
+
+/** Checks a backup on the server. A damaged one is reported as an error. */
+export function verifyBackup(id: string): Promise<BackupReport> {
+  return post<BackupReport>(`/backups/${encodeURIComponent(id)}/verify`, {});
 }
 
 export function getTopology(signal?: AbortSignal): Promise<TopologySnapshot> {

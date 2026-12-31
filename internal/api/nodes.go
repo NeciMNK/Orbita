@@ -81,10 +81,15 @@ func (s *server) createJoinToken(w http.ResponseWriter, r *http.Request) {
 	s.Store.recordNode("node.join_token", nodeID, s.actor(r),
 		map[string]any{"name": req.Name, "expires_at": token.ExpiresAt})
 	s.writeJSON(w, http.StatusCreated, joinTokenResponse{
-		JoinToken: token,
-		InstallCommand: fmt.Sprintf("curl -fsSL '%s%s' | sudo bash -s -- --join '%s' --master '%s'",
-			panelURL, installScriptPath, token.Token, panelURL),
+		JoinToken: token, InstallCommand: installCommand(panelURL, token.Token),
 	})
+}
+
+// installCommand returns the shell command that joins a server. Both arguments must be free
+// of quotes, which panelURL and the encoding of tokens guarantee.
+func installCommand(panelURL, token string) string {
+	return fmt.Sprintf("curl -fsSL '%s%s' | sudo bash -s -- --join '%s' --master '%s'",
+		panelURL, installScriptPath, token, panelURL)
 }
 
 // hostPattern contains no character with a meaning in a shell.
@@ -208,16 +213,19 @@ func (s *server) writeNodeError(w http.ResponseWriter, err error) {
 // recordNode writes an audit entry for a node operation.
 func (s *MemoryStore) recordNode(action, nodeID string, actor Actor, payload map[string]any) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	s.record(action, "node", nodeID, actor, payload)
 }
 
 // AddTraffic adds the traffic reported by a node to the users, identified by
 // their ID. It is a nodecontrol.TrafficSink; the hub has removed duplicates.
 // Unknown users are skipped, because a user may be gone before the last report.
+// It must not store the change itself: the hub calls it with its lock held, which
+// collecting the state needs too.
 func (s *MemoryStore) AddTraffic(traffic []nodecontrol.UserTraffic) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlockDeferred()
+	s.MarkDirty()
 	// Index once: searching for every entry would be quadratic.
 	byID := make(map[string]*User, len(s.users))
 	for _, u := range s.users {

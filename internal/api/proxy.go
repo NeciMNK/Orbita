@@ -42,7 +42,7 @@ func (s *server) updateProxy(w http.ResponseWriter, r *http.Request) {
 // recordProxy writes the audit entry for a change of the outbound proxy.
 func (s *MemoryStore) recordProxy(redacted netproxy.Config, actor Actor) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	s.record("settings.proxy.update", "settings", "proxy", actor, map[string]any{
 		"enabled": redacted.Enabled, "url": redacted.URL, "no_proxy": redacted.NoProxy,
 	})

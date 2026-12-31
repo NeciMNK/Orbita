@@ -135,7 +135,7 @@ func (s *server) deleteWebhook(w http.ResponseWriter, r *http.Request) {
 // recordWebhook writes an audit entry for a change of the webhooks.
 func (s *MemoryStore) recordWebhook(action, id string, actor Actor, payload map[string]any) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	s.record(action, "webhook", id, actor, payload)
 }
 
@@ -151,7 +151,7 @@ func (s *MemoryStore) LedgerSummary(limit int) ([]billing.LedgerEntry, []billing
 func (s *MemoryStore) CreatePlan(p billing.Plan, actor Actor) (billing.Plan, error) {
 	p.ID, p.SpeedTierID = newUUID(), strings.ToLower(p.SpeedTierID)
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	if p.SpeedTierID != "" &&
 		!slices.ContainsFunc(s.speedTiers, func(t shaper.SpeedTier) bool { return t.ID == p.SpeedTierID }) {
 		return billing.Plan{}, fmt.Errorf("%w: speed_tier_id does not exist", errInvalidReference)
@@ -167,7 +167,7 @@ func (s *MemoryStore) CreatePlan(p billing.Plan, actor Actor) (billing.Plan, err
 // DeletePlan removes a plan. Users who got it and ledger entries stay as they are.
 func (s *MemoryStore) DeletePlan(id string, actor Actor) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	plan, err := s.ledger.DeletePlan(id)
 	if err != nil {
 		return err
@@ -181,7 +181,7 @@ func (s *MemoryStore) DeletePlan(id string, actor Actor) error {
 // belong to an extension that was made already.
 func (s *MemoryStore) CreateLedgerEntry(e billing.LedgerEntry, actor Actor) (billing.LedgerEntry, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	var user *User
 	if e.UserID != "" {
 		if user = s.find(e.UserID); user == nil {

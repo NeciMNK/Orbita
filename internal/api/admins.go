@@ -83,9 +83,10 @@ func (s *MemoryStore) consumeTOTPStep(adminID string, step int64) bool {
 	return false
 }
 
-// recordAuth writes an audit entry for a login or logout of an admin account.
+// recordAuth writes an audit entry for a login or logout of an admin account. It is stored
+// a moment later, because failed logins need no account.
 func (s *MemoryStore) recordAuth(action, adminID string, actor Actor) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlockDeferred()
 	s.record(action, "admin", adminID, actor, nil)
 }

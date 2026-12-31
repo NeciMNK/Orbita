@@ -6,9 +6,10 @@
 // applies the desired state through xrayproc.Manager and reports back. Nodes
 // only make outbound connections, so they need no open control port.
 //
-// Boundaries: Hub keeps its state in memory until PostgreSQL arrives. It neither
-// authenticates admins nor knows users; internal/api does the former and
-// receives traffic through TrafficSink. Certificates come from internal/pki.
+// Boundaries: Hub keeps its state in memory and does no disk access; internal/api
+// stores it through Export and Restore. The hub neither authenticates admins nor
+// knows users; internal/api does the former and receives traffic through
+// TrafficSink. Certificates come from internal/pki.
 package nodecontrol
 
 import (
@@ -70,8 +71,8 @@ type NodeSpec struct {
 	CountryCode string   `json:"country_code"` // ISO 3166-1 alpha-2, may be empty
 	Role        NodeRole `json:"role"`         // empty means RoleDirect
 	// DailyEgressAlertGB is the daily outgoing traffic of a relay node above which the
-	// operator is alerted; 0 means never. It is not part of the node certificate and
-	// thus lost when the panel restarts, like the address.
+	// operator is alerted; 0 means never. Like the address, it is not part of the node
+	// certificate, so a master that adopts an unknown node does not learn it.
 	DailyEgressAlertGB int `json:"daily_egress_alert_gb"`
 }
 

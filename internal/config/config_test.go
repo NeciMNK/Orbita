@@ -23,7 +23,7 @@ func TestLoadDefaults(t *testing.T) {
 	want := Config{
 		PanelListenAddr: "127.0.0.1:8080", SubListenAddr: "127.0.0.1:8081", NodeListenAddr: ":8443",
 		NodeName: "os-host", DataDir: "data", XrayBin: "xray", PluginsDir: "plugins.d",
-		MasterPriority: 100,
+		MasterPriority: 100, BackupKeep: 14,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
@@ -51,6 +51,13 @@ func TestLoadValues(t *testing.T) {
 		"ORBITA_OUTBOUND_PROXY":       "socks5h://127.0.0.1:1080",
 		"ORBITA_OUTBOUND_NO_PROXY":    "lan.example.com, 100.64.0.0/10,",
 		"ORBITA_MASTER_PRIORITY":      "10",
+
+		"ORBITA_SUB_TLS_LISTEN_ADDR":     ":9444",
+		"ORBITA_BACKUP_KEEP":             "3",
+		"ORBITA_BACKUP_COMMAND":          "/usr/local/bin/copy --to x",
+		"ORBITA_BACKUP_SFTP_URL":         "sftp://u@backup.example.com/srv",
+		"ORBITA_BACKUP_SFTP_KEY":         "/etc/orbita/backup.key",
+		"ORBITA_BACKUP_SFTP_KNOWN_HOSTS": "/etc/orbita/known_hosts",
 
 		"ORBITA_ADMIN_USER":        "root",
 		"ORBITA_ADMIN_PASS":        " spaces are kept ",
@@ -86,6 +93,10 @@ func TestLoadValues(t *testing.T) {
 		OutboundProxy:       "socks5h://127.0.0.1:1080",
 		OutboundNoProxy:     []string{"lan.example.com", "100.64.0.0/10"},
 		MasterPriority:      10,
+
+		SubTLSListenAddr: ":9444", BackupKeep: 3, BackupCommand: "/usr/local/bin/copy --to x",
+		BackupSFTPURL: "sftp://u@backup.example.com/srv", BackupSFTPKey: "/etc/orbita/backup.key",
+		BackupSFTPKnownHosts: "/etc/orbita/known_hosts",
 
 		AdminUser:       "root",
 		AdminPass:       " spaces are kept ",
@@ -123,6 +134,10 @@ func TestLoadRejects(t *testing.T) {
 		{"ORBITA_INSECURE_COOKIES", "maybe"},
 		{"ORBITA_MASTER_PRIORITY", "high"},
 		{"ORBITA_MASTER_PRIORITY", "-1"},
+		{"ORBITA_SUB_TLS_LISTEN_ADDR", "8444"},
+		{"ORBITA_SUB_TLS_LISTEN_ADDR", "127.0.0.1:8081"}, // same as the subscription default
+		{"ORBITA_BACKUP_KEEP", "0"},
+		{"ORBITA_BACKUP_KEEP", "many"},
 		{"ORBITA_TG_ADMIN_IDS", "alice"},
 		{"ORBITA_TG_ADMIN_IDS", "-100123"},
 		{"ORBITA_TG_PROXY", "127.0.0.1:1080"},

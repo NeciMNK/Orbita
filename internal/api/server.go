@@ -28,6 +28,7 @@ import (
 
 	"github.com/NeciMNK/orbita/internal/acme"
 	"github.com/NeciMNK/orbita/internal/auth"
+	"github.com/NeciMNK/orbita/internal/backup"
 	"github.com/NeciMNK/orbita/internal/billing"
 	"github.com/NeciMNK/orbita/internal/cluster"
 	"github.com/NeciMNK/orbita/internal/importer"
@@ -71,6 +72,9 @@ type Options struct {
 	Certificates *acme.Manager
 	// Proxy may be nil; the routes for the outbound proxy then do not exist.
 	Proxy *netproxy.Manager
+	// Backups may be nil; the backup routes then do not exist. The caller runs its schedule
+	// and closes it.
+	Backups *backup.Manager
 	// Profiles are the regional domain lists that routing presets may refer to.
 	Profiles routingpreset.Profiles
 	Logger   *slog.Logger // defaults to slog.Default()
@@ -178,6 +182,7 @@ func NewHandler(opts Options) http.Handler {
 		mux.Handle("GET /api/v1/nodes", require(auth.PermRead, s.listNodes))
 		mux.Handle("POST /api/v1/nodes", require(auth.PermWrite, s.createNode))
 		mux.Handle("POST /api/v1/nodes/join-tokens", require(auth.PermWrite, s.createJoinToken))
+		mux.Handle("POST /api/v1/nodes/{id}/restore-bundle", require(auth.PermRestoreNode, s.createRestoreBundle))
 		// Called by new servers, which have no session.
 		mux.HandleFunc("POST /api/v1/nodes/join", s.joinNode)
 		mux.HandleFunc("GET "+installScriptPath, s.getInstallScript)
@@ -203,6 +208,11 @@ func NewHandler(opts Options) http.Handler {
 		mux.Handle("POST /api/v1/certificates", require(auth.PermWrite, s.createCertificate))
 		mux.Handle("POST /api/v1/certificates/{id}/renew", require(auth.PermWrite, s.renewCertificate))
 		mux.Handle("DELETE /api/v1/certificates/{id}", require(auth.PermDeleteCertificate, s.deleteCertificate))
+	}
+	if opts.Backups != nil {
+		mux.Handle("GET /api/v1/backups", require(auth.PermRead, s.listBackups))
+		mux.Handle("POST /api/v1/backups", require(auth.PermWrite, s.createBackup))
+		mux.Handle("POST /api/v1/backups/{id}/verify", require(auth.PermRead, s.verifyBackup))
 	}
 	return mux
 }
@@ -433,7 +443,7 @@ func (s *server) requireJSON(w http.ResponseWriter, r *http.Request) bool {
 func (s *server) writeStoreError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errNotFound), errors.Is(err, billing.ErrPlanNotFound), errors.Is(err, webhooks.ErrNotFound),
-		errors.Is(err, acme.ErrNotFound):
+		errors.Is(err, acme.ErrNotFound), errors.Is(err, backup.ErrNotFound):
 		s.writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, errConflict), errors.Is(err, billing.ErrNameTaken), errors.Is(err, webhooks.ErrTooMany),
 		errors.Is(err, acme.ErrBusy), errors.Is(err, acme.ErrTooMany):
@@ -441,6 +451,8 @@ func (s *server) writeStoreError(w http.ResponseWriter, err error) {
 	case errors.Is(err, errInvalidReference), errors.Is(err, billing.ErrInvalid), errors.Is(err, webhooks.ErrInvalid),
 		errors.Is(err, importer.ErrInvalidBundle), errors.Is(err, acme.ErrInvalid), errors.Is(err, netproxy.ErrInvalid):
 		s.writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, backup.ErrCorrupt):
+		s.writeError(w, http.StatusUnprocessableEntity, err.Error())
 	default:
 		s.Logger.Error("store operation failed", "error", err)
 		s.writeError(w, http.StatusInternalServerError, "internal error")

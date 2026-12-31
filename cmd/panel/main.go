@@ -1,10 +1,11 @@
 // Command panel is the Orbita master control plane.
 //
-// It loads the configuration from the environment, creates the initial owner
-// admin and the cluster CA, and serves up to three listeners until it receives
-// SIGINT or SIGTERM: the REST API and the user subscriptions (each plain HTTP behind
-// a TLS proxy) and, if MASTER_ENDPOINTS is set, the mTLS listener to which node
-// agents connect. Subscriptions have their own port, so that it can be published
+// It loads the configuration from the environment and the state from the data directory,
+// creates the initial owner admin and the cluster CA, and serves up to four listeners until
+// it receives SIGINT or SIGTERM: the REST API and the user subscriptions (each plain HTTP
+// behind a TLS proxy), if MASTER_ENDPOINTS is set, the mTLS listener to which node agents
+// connect, and if ORBITA_SUB_TLS_LISTEN_ADDR is set, subscriptions over HTTPS with an issued
+// certificate. Subscriptions have their own port, so that it can be published
 // through a CDN without exposing the admin API. Optionally, the API listener also serves
 // the web UI (see static.go), and a Telegram bot runs in the background.
 //
@@ -31,6 +32,7 @@ import (
 	"github.com/NeciMNK/orbita/internal/acme"
 	"github.com/NeciMNK/orbita/internal/api"
 	"github.com/NeciMNK/orbita/internal/auth"
+	"github.com/NeciMNK/orbita/internal/backup"
 	"github.com/NeciMNK/orbita/internal/cluster"
 	"github.com/NeciMNK/orbita/internal/config"
 	"github.com/NeciMNK/orbita/internal/netproxy"
@@ -126,9 +128,13 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		}
 	}
 
-	logger.Warn("using the in-memory store: all data is lost on restart",
-		"database_url_ignored", cfg.DatabaseURL != "")
+	if cfg.DatabaseURL != "" {
+		logger.Warn("DATABASE_URL is ignored: this version keeps its state in the data directory")
+	}
 	store := api.NewMemoryStore()
+	// The first defer runs last: requests and certificate orders that end during the shutdown
+	// are then part of the file. Errors are logged by the store.
+	defer func() { _ = store.Flush() }()
 	// Create the owner before listening, so the panel is never up without one.
 	if err := bootstrapOwner(store, cfg, logger); err != nil {
 		return fmt.Errorf("create initial admin: %w", err)
@@ -152,7 +158,6 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	hooks := webhooks.NewDispatcher(webhooks.Options{Logger: logger})
 	defer hooks.Close()
 	store.OnEvent(hooks.Publish)
-	go store.WatchLifecycle(ctx)
 
 	ca, err := pki.LoadOrCreateCA(filepath.Join(cfg.DataDir, "pki"), "Orbita Cluster CA")
 	if err != nil {
@@ -165,15 +170,11 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		MasterName:      cfg.NodeName,
 		Version:         version,
 		Traffic:         store.AddTraffic,
+		Changed:         store.MarkDirty,
 	})
 	if err != nil {
 		return err
 	}
-
-	// There is no notification channel yet, so routing events such as ai_outage are only
-	// logged. The loop holds no resources and ends with ctx.
-	routes := api.NewRoutingService(store, hub, nil, logger)
-	go routes.Run(ctx)
 
 	// Masters do not exchange heartbeats yet, so this panel only knows itself and leads. No
 	// background work depends on the leadership so far.
@@ -197,13 +198,49 @@ func run(ctx context.Context, logger *slog.Logger) error {
 
 	certificates, err := acme.New(ctx, acme.Options{
 		DataDir: cfg.DataDir, Client: outbound.Client(0), DNSAPIToken: cfg.ACMECloudflareToken,
-		PropagationDelay: acme.DefaultPropagationDelay, Logger: logger,
+		PropagationDelay: acme.DefaultPropagationDelay, Logger: logger, OnSubCertificate: store.ApplySubTLS,
 	})
 	if err != nil {
 		return err
 	}
 	// Waits until canceled orders have removed their DNS records.
 	defer certificates.Close()
+
+	// Before any loop or listener starts, so that nothing can see or change an empty state.
+	if err := store.OpenState(api.StateOptions{
+		Dir: cfg.DataDir, Nodes: hub, Webhooks: hooks, Certificates: certificates, Proxy: outbound, Logger: logger,
+	}); err != nil {
+		return err
+	}
+	logger.Info("state loaded", "dir", cfg.DataDir, "users", len(store.ListUsers()), "nodes", len(hub.Nodes()))
+	for _, c := range certificates.List() {
+		// Repeats what a crash may have prevented, and follows a data directory that was moved.
+		if c.ApplyToSub && c.NotAfter != nil {
+			store.ApplySubTLS(c)
+		}
+	}
+	go store.RunPersistence(ctx)
+	go store.WatchLifecycle(ctx)
+
+	// There is no notification channel yet, so routing events such as ai_outage are only
+	// logged. The loop holds no resources and ends with ctx.
+	routes := api.NewRoutingService(store, hub, nil, logger)
+	go routes.Run(ctx)
+
+	uploader, err := backup.NewUploader(backup.UploaderConfig{
+		Command: cfg.BackupCommand, SFTPURL: cfg.BackupSFTPURL, SFTPKeyFile: cfg.BackupSFTPKey, SFTPKnownHosts: cfg.BackupSFTPKnownHosts,
+	})
+	if err != nil {
+		return err
+	}
+	backups, err := backup.New(backup.Options{
+		Dir: filepath.Join(cfg.DataDir, "backups"), Source: store.MarshalState, Check: api.CheckState,
+		Keep: cfg.BackupKeep, Uploader: uploader, Logger: logger,
+	})
+	if err != nil {
+		return err
+	}
+	defer backups.Close() // cancels an upload
 
 	// Assigned only on success, so that the interface stays nil without a token. The API
 	// then answers relay IP swaps with 503.
@@ -257,6 +294,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			Webhooks:        hooks,
 			Certificates:    certificates,
 			Proxy:           outbound,
+			Backups:         backups,
 		})),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -279,7 +317,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		MaxHeaderBytes:    16 << 10,
 	}
 	// Buffered for all servers, so that no goroutine blocks after run returns.
-	serveErr := make(chan error, 3)
+	serveErr := make(chan error, 4)
 	servers := []*http.Server{server, subServer}
 	if len(cfg.MasterEndpoints) == 0 {
 		// Without endpoints no node could ever join, so do not open the port.
@@ -295,12 +333,26 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		go func() { serveErr <- nodeServer.Serve(nodeListener) }()
 		logger.Info("node listener started", "addr", nodeListener.Addr().String(), "endpoints", cfg.MasterEndpoints)
 	}
+	if cfg.SubTLSListenAddr != "" {
+		tlsListener, err := net.Listen("tcp", cfg.SubTLSListenAddr)
+		if err != nil {
+			_ = listener.Close()
+			_ = subListener.Close()
+			return fmt.Errorf("subscription TLS listener: %w", err)
+		}
+		subTLS := newSubTLSServer(subServer, store, logger)
+		servers = append(servers, subTLS)
+		go func() { serveErr <- subTLS.ServeTLS(tlsListener, "", "") }()
+		logger.Info("subscription TLS listener started", "addr", tlsListener.Addr().String(),
+			"certificate_assigned", store.SubSettings().TLSCertPath != "")
+	}
 	if bot != nil {
 		go bot.Run(ctx) // holds no resources and ends with ctx
 		logger.Info("Telegram bot started", "admins", len(cfg.TGAdminIDs), "proxy", cfg.TGProxy != nil)
 	}
 	// Started only now, so that a panel which fails to start orders no certificates.
 	go certificates.Run(ctx)
+	go backups.Run(ctx)
 	go func() { serveErr <- subServer.Serve(subListener) }()
 	go func() { serveErr <- server.Serve(listener) }()
 	logger.Info("panel started", "version", version, "addr", listener.Addr().String(),
@@ -326,6 +378,23 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		}
 	}
 	return nil
+}
+
+// newSubTLSServer returns the HTTPS variant of the subscription server with the same handler
+// and limits. The certificate is chosen for each connection, so one that is issued later
+// needs no restart; until then handshakes fail.
+func newSubTLSServer(plain *http.Server, store *api.MemoryStore, logger *slog.Logger) *http.Server {
+	return &http.Server{
+		Handler:           plain.Handler,
+		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: api.NewSubTLS(store, logger).GetCertificate},
+		ReadHeaderTimeout: plain.ReadHeaderTimeout,
+		ReadTimeout:       plain.ReadTimeout,
+		WriteTimeout:      plain.WriteTimeout,
+		IdleTimeout:       plain.IdleTimeout,
+		MaxHeaderBytes:    plain.MaxHeaderBytes,
+		// The port is public and scanners cause handshake errors all the time.
+		ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelDebug),
+	}
 }
 
 // listenPlain opens a plain HTTP listener and warns if it is reachable from outside.

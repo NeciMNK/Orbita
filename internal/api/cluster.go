@@ -44,7 +44,7 @@ func (s *server) transferLeadership(w http.ResponseWriter, r *http.Request) {
 // recordTransfer writes the audit entry for a completed transfer of the leadership.
 func (s *MemoryStore) recordTransfer(leader cluster.MasterNode, stepDown bool, actor Actor) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	s.record("cluster.transfer", "master", leader.ID, actor, map[string]any{"name": leader.Name, "step_down": stepDown})
 }
 

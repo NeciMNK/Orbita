@@ -86,6 +86,9 @@ func (r *RoutingService) Reconcile() {
 			r.logger.Error("assign routing to node", "node_id", n.ID, "error", err)
 		}
 	}
+	// Soon, and not with the next tick: if a crash took the config version back, a node could
+	// get a different config under a version that it already runs, and would ignore it.
+	_ = r.store.Flush() // logged there
 }
 
 // nodes returns the nodes in the form that internal/routing uses.

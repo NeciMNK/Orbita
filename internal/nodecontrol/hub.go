@@ -76,6 +76,9 @@ type HubOptions struct {
 	MasterName      string
 	Version         string
 	Traffic         TrafficSink // optional
+	// Changed is called after every change that should survive a restart, with the lock of
+	// the hub held. Like Traffic, it must be fast and must not call the hub. Optional.
+	Changed func()
 }
 
 // nodeState is the hub's record of one node, guarded by Hub.mu.
@@ -99,6 +102,9 @@ type nodeState struct {
 	// set on its own, while the config is always rendered from both.
 	inbounds []NodeInbound
 	overlay  Overlay
+	// restored is set until the first SetOverlay after Restore. The config may still contain
+	// an overlay that is not in the field above.
+	restored bool
 
 	lastSeen  time.Time // zero means never
 	heartbeat HeartbeatReport
@@ -120,9 +126,10 @@ type pendingToken struct {
 	spec      NodeSpec // create a new one
 }
 
-// Hub is the master-side registry of nodes. It is safe for concurrent use. Its
-// state is lost on restart: nodes then reappear as soon as they report in, open
-// join tokens become invalid, and configs must be set again.
+// Hub is the master-side registry of nodes. It is safe for concurrent use. It keeps its
+// state in memory; the caller stores it with Export and Restore. Without that, nodes
+// reappear after a restart as soon as they report in, but their configs must be set again.
+// Open join tokens always become invalid.
 type Hub struct {
 	opts     HubOptions
 	masterID string
@@ -223,7 +230,9 @@ func (h *Hub) RegisterNode(spec NodeSpec) (Node, error) {
 	if h.nameTaken(spec.Name) {
 		return Node{}, ErrNameTaken
 	}
-	return h.view(h.addNode(newUUID(), spec)), nil
+	n := h.addNode(newUUID(), spec)
+	h.changed()
+	return h.view(n), nil
 }
 
 // CreateJoinToken issues a single-use token. With a nodeID it enrolls that
@@ -325,6 +334,7 @@ func (h *Hub) Enroll(req JoinRequest) (JoinResponse, error) {
 	delete(h.tokens, key)
 	n.certIssued = cert.NotBefore
 	n.heartbeat.AgentVersion = truncate(req.AgentVersion, maxVersionLength)
+	h.changed()
 	return JoinResponse{
 		NodeID:          id,
 		NodeName:        spec.Name,
@@ -350,6 +360,7 @@ func (h *Hub) SetInbounds(nodeID string, inbounds []NodeInbound) error {
 	}
 	n.inbounds = slices.Clone(inbounds)
 	n.setConfig(config)
+	h.changed()
 	return nil
 }
 
@@ -366,7 +377,9 @@ func (h *Hub) SetOverlay(nodeID string, overlay Overlay) error {
 	if n == nil {
 		return ErrNotFound
 	}
-	if reflect.DeepEqual(n.overlay, overlay) {
+	// The shortcut is wrong for a restored node: an empty overlay would equal the unset
+	// field, while the restored config still contains the routing from before the restart.
+	if !n.restored && reflect.DeepEqual(n.overlay, overlay) {
 		return nil
 	}
 	// Render even if the result is not used yet, so that an invalid overlay is never
@@ -375,10 +388,11 @@ func (h *Hub) SetOverlay(nodeID string, overlay Overlay) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	n.overlay = overlay
+	n.overlay, n.restored = overlay, false
 	if n.config != nil {
 		n.setConfig(config)
 	}
+	h.changed()
 	return nil
 }
 
@@ -391,7 +405,7 @@ func (h *Hub) authenticate(cert *x509.Certificate) (*nodeState, error) {
 	}
 	n := h.nodes[identity.ID]
 	if n == nil {
-		// Either this master was restarted or the node joined through another one.
+		// Either this master has lost its state or the node joined through another one.
 		// The CA signature vouches for the identity, so take the node over. It has
 		// no config here and therefore keeps the one it runs.
 		spec, err := NodeSpec{
@@ -407,11 +421,15 @@ func (h *Hub) authenticate(cert *x509.Certificate) (*nodeState, error) {
 			spec.Name = string(runes[:min(len(runes), 50)]) + "-" + identity.ID[:min(len(identity.ID), 8)]
 		}
 		n = h.addNode(identity.ID, spec)
+		h.changed()
 	}
 	if cert.NotBefore.Before(n.certIssued) {
 		return nil, fmt.Errorf("%w: a newer certificate was issued", ErrIdentityRejected)
 	}
-	n.certIssued = cert.NotBefore
+	if !cert.NotBefore.Equal(n.certIssued) {
+		n.certIssued = cert.NotBefore
+		h.changed()
+	}
 	return n, nil
 }
 
@@ -445,6 +463,7 @@ func (h *Hub) Sync(cert *x509.Certificate, report HeartbeatReport) (DesiredState
 		if n.config != nil {
 			n.version++
 		}
+		h.changed()
 	}
 	state := DesiredState{ConfigVersion: n.version}
 	if report.AppliedConfigVersion != n.version {
@@ -505,6 +524,7 @@ func (h *Hub) RecordTraffic(cert *x509.Certificate, report TrafficReport) (Traff
 	if h.opts.Traffic != nil && len(report.Users) > 0 {
 		h.opts.Traffic(report.Users)
 	}
+	h.changed()
 	return TrafficAck{}, nil
 }
 

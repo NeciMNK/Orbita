@@ -2,7 +2,7 @@
 
 Templates for a PostgreSQL cluster that survives the loss of any single machine.
 
-> **Current limits.** The panel still keeps its data in memory and ignores `DATABASE_URL`, and panels do not exchange heartbeats yet. This setup therefore replicates the database and moves the address, but a panel that takes over starts without the users, nodes and settings of the other one. Do not rely on it for the panel until the PostgreSQL store is available.
+> **Current limits.** The panel keeps its data in `state.json` on its own disk and ignores `DATABASE_URL`, and panels do not exchange heartbeats yet. This setup therefore replicates the database and moves the address, but a panel that takes over starts without the users, nodes and settings of the other one. Do not rely on it for the panel until the PostgreSQL store is available.
 
 ```text
               floating IP or DNS name

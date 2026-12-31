@@ -106,6 +106,8 @@ func TestCertificates(t *testing.T) {
 	operator.want("POST", path, `{"domains":["example.com"],"dns_zone_id":"x","cloudflare_api_token":"hunter2"}`, http.StatusBadRequest)
 	operator.want("POST", path, `{"domains":["example.com"],"dns_zone_id":"`+zoneID+`"}`, http.StatusBadRequest) // no token
 
+	operator.want("POST", path, strings.Replace(body, "{", `{"apply_to_sub":true,"staging":true,`, 1), http.StatusBadRequest)
+
 	rec := operator.want("POST", path, body, http.StatusAccepted)
 	if strings.Contains(rec.Body.String(), "hunter2") {
 		t.Errorf("the response contains the token: %s", rec.Body)
@@ -135,13 +137,27 @@ func TestCertificates(t *testing.T) {
 
 	item := path + "/" + created.ID
 	viewer.want("POST", item+"/renew", `{}`, http.StatusForbidden)
-	operator.want("POST", item+"/renew", `{}`, http.StatusAccepted)
+	operator.want("POST", item+"/renew", `{"apply_to_sub":true}`, http.StatusAccepted)
 	waitFailed()
+	if list := decode[[]acme.Certificate](t, viewer.want("GET", path, "", http.StatusOK)); !list[0].ApplyToSub || a.store.SubSettings().TLSCertPath != "" {
+		t.Errorf("a failed certificate was applied, or the wish was forgotten: %+v", list)
+	}
+	// Taking the certificate away works even though the order fails.
+	a.store.ApplySubTLS(created)
+	operator.want("POST", item+"/renew", `{"apply_to_sub":false}`, http.StatusAccepted)
+	if got := a.store.SubSettings().TLSCertPath; got != "" {
+		t.Errorf("the certificate is still in use: %s", got)
+	}
+	waitFailed()
+	a.store.ApplySubTLS(created) // to be cleared by the deletion
 	operator.want("POST", path+"/cert-unknown/renew", `{}`, http.StatusNotFound)
 	operator.want("DELETE", item, "", http.StatusForbidden)
 	owner.want("DELETE", item, "", http.StatusOK)
 	owner.want("DELETE", item, "", http.StatusNotFound)
-	if got := a.auditActions("certificate.", "hunter2"); got != "certificate.create certificate.renew certificate.delete" {
+	if got := a.store.SubSettings().TLSCertPath; got != "" {
+		t.Errorf("a deleted certificate is still in use: %s", got)
+	}
+	if got := a.auditActions("certificate.", "hunter2"); got != "certificate.create certificate.renew certificate.renew certificate.delete" {
 		t.Errorf("unexpected audit entries: %s", got)
 	}
 }

@@ -76,7 +76,7 @@ func (b *TelegramBackend) sender(telegramID int64) (*User, error) {
 func (b *TelegramBackend) Start(_ context.Context, telegramID int64, code string) (tgbot.Account, bool, error) {
 	s := b.store
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	if u, err := b.sender(telegramID); err == nil {
 		return b.account(u), false, nil // the code stays valid for somebody else
 	}
@@ -141,7 +141,7 @@ func (b *TelegramBackend) Status(_ context.Context, telegramID int64) (tgbot.Acc
 func (b *TelegramBackend) Credit(_ context.Context, telegramID int64) (tgbot.Account, error) {
 	s := b.store
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	u, err := b.sender(telegramID)
 	if err != nil {
 		return tgbot.Account{}, err
@@ -171,7 +171,7 @@ func (b *TelegramBackend) Credit(_ context.Context, telegramID int64) (tgbot.Acc
 func (b *TelegramBackend) Extend(_ context.Context, adminID int64, username string, days int) (tgbot.Account, error) {
 	s := b.store
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	i := slices.IndexFunc(s.users, func(u *User) bool { return u.Username == username })
 	if i < 0 {
 		return tgbot.Account{}, tgbot.UserError("There is no user with this name.")
@@ -184,7 +184,7 @@ func (b *TelegramBackend) Extend(_ context.Context, adminID int64, username stri
 func (b *TelegramBackend) Invite(_ context.Context, telegramID int64) (string, time.Time, error) {
 	s := b.store
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	u, err := b.sender(telegramID)
 	if err != nil {
 		return "", time.Time{}, err

@@ -563,6 +563,93 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /nodes/{id}/restore-bundle:
+    post:
+      summary: Describe a lost node and create the command that joins its replacement (owner)
+      description: |
+        The replacement keeps the ID, the settings and the config of the node. The bundle
+        contains no private key. It contains no config either, only its hash, because the
+        config includes credentials and the master sends it to the node after joining.
+      operationId: createRestoreBundle
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "201":
+          description: The bundle, whose command is shown only once
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NodeRestoreBundle"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Too many join tokens are open
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: MASTER_ENDPOINTS is not configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /backups:
+    get:
+      summary: List backups of the panel state, newest first
+      operationId: listBackups
+      responses:
+        "200":
+          description: Backup list without contents
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Backup"
+    post:
+      summary: Create and verify a backup now (owner and operator)
+      description: The oldest backups beyond the limit of ORBITA_BACKUP_KEEP are removed.
+      operationId: createBackup
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      responses:
+        "201":
+          description: Created backup
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Backup"
+  /backups/{id}/verify:
+    post:
+      summary: Check the integrity of a backup and count its contents
+      operationId: verifyBackup
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^orbita-backup-[0-9]{8}-[0-9]{6}\\.json$"
+      responses:
+        "200":
+          description: The backup is intact
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BackupReport"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: The backup is damaged; the message says why
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /nodes/join:
     post:
       summary: Exchange a join token for a node certificate
@@ -1093,6 +1180,18 @@ paths:
       parameters:
         - $ref: "#/components/parameters/CSRFToken"
         - $ref: "#/components/parameters/CertificateID"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                apply_to_sub:
+                  type: boolean
+                  description: |
+                    Changes `apply_to_sub` of the certificate; left out, it stays as it is.
+                    False takes effect at once, true after the renewal has succeeded.
       responses:
         "202":
           description: Renewal started
@@ -1377,6 +1476,100 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
   schemas:
+    Backup:
+      type: object
+      required: [id, created_at, size_bytes, sha256, verified, offsite]
+      properties:
+        id:
+          type: string
+          description: Also the file name in the backups directory
+        created_at:
+          type: string
+          format: date-time
+        size_bytes:
+          type: integer
+          format: int64
+        sha256:
+          type: string
+          description: Checksum recorded at creation; empty if the record is missing
+        verified:
+          type: boolean
+          description: Whether the latest verification since the start of the panel succeeded
+        offsite:
+          type: string
+          enum: [disabled, unknown, pending, uploaded, failed]
+          description: State of the off-site copy; `unknown` after a restart of the panel
+    BackupReport:
+      type: object
+      required: [id, schema_version, sha256, users, hosts, nodes, certificates]
+      properties:
+        id:
+          type: string
+        schema_version:
+          type: integer
+        sha256:
+          type: string
+        users:
+          type: integer
+        hosts:
+          type: integer
+        nodes:
+          type: integer
+        certificates:
+          type: integer
+    NodeRestoreBundle:
+      type: object
+      required: [generated_at, node, identity, config, master_endpoints, rejoin_command, expires_at]
+      properties:
+        generated_at:
+          type: string
+          format: date-time
+        node:
+          allOf:
+            - type: object
+              required: [id]
+              properties:
+                id:
+                  type: string
+                  format: uuid
+            - $ref: "#/components/schemas/NodeSpec"
+        identity:
+          type: object
+          required: [common_name, cert_issued_at, ca_sha256]
+          properties:
+            common_name:
+              type: string
+              description: Common name of the client certificate
+            cert_issued_at:
+              type: [string, "null"]
+              format: date-time
+              description: Null if the node has never joined
+            ca_sha256:
+              type: string
+              description: Fingerprint of the cluster CA certificate
+        config:
+          type: object
+          required: [version, sha256, size_bytes]
+          properties:
+            version:
+              type: integer
+              format: int64
+            sha256:
+              type: string
+              description: Empty if this master has no config for the node
+            size_bytes:
+              type: integer
+        master_endpoints:
+          type: array
+          items:
+            type: string
+        rejoin_command:
+          type: string
+          description: Shell command with a single-use join token, to be run as root
+        expires_at:
+          type: string
+          format: date-time
+          description: Until when the command works
     Error:
       type: object
       required: [error]
@@ -2214,9 +2407,16 @@ components:
         auto_renew:
           type: boolean
           default: true
+        apply_to_sub:
+          type: boolean
+          default: false
+          description: |
+            Use the certificate for the HTTPS listener of the subscription server once it is
+            issued. Only one certificate can have this role; the latest success takes it over.
+            Not possible together with `staging`.
     Certificate:
       type: object
-      required: [id, domains, provider, dns_zone_id, email, staging, auto_renew, status, not_before, not_after, last_error, cert_path, key_path, created_at]
+      required: [id, domains, provider, dns_zone_id, email, staging, auto_renew, status, not_before, not_after, last_error, cert_path, key_path, apply_to_sub, created_at]
       properties:
         id:
           type: string
@@ -2258,6 +2458,9 @@ components:
         key_path:
           type: string
           description: File with the private key on the server
+        apply_to_sub:
+          type: boolean
+          description: Whether the subscription server uses the certificate after every success
         created_at:
           type: string
           format: date-time
@@ -2782,7 +2985,7 @@ components:
           type: boolean
     SubSettings:
       type: object
-      required: [profile_title, update_interval_hours, shuffle_enabled, data_version]
+      required: [profile_title, update_interval_hours, shuffle_enabled, data_version, tls_cert_path, tls_key_path]
       properties:
         profile_title:
           type: string
@@ -2799,3 +3002,10 @@ components:
         data_version:
           type: integer
           format: int64
+        tls_cert_path:
+          type: string
+          readOnly: true
+          description: Certificate chain of the HTTPS listener; set by `apply_to_sub`, may be empty
+        tls_key_path:
+          type: string
+          readOnly: true

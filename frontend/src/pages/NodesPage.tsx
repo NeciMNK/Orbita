@@ -1,16 +1,17 @@
-// Nodes page: the table of all nodes and the "Add node" flow. The flow only
-// creates a join token; the node appears once its server has run the command.
+// Nodes page: the table of all nodes, the "Add node" flow and the restore bundle for a lost
+// node. Both flows only create a join token; the node appears once its server has run the
+// command.
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
-import { Alert, App, Button, Card, Flex, Form, Input, Modal, Progress, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
+import { Alert, App, Button, Card, Descriptions, Flex, Form, Input, Modal, Popconfirm, Progress, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import type { TableProps } from 'antd';
 import { useState } from 'react';
-import { createJoinToken, errorMessage, listNodes } from '../api/client';
-import type { ClusterNode, CreateJoinTokenRequest, JoinToken, NodeRole } from '../api/client';
+import { createJoinToken, createRestoreBundle, errorMessage, listNodes } from '../api/client';
+import type { ClusterNode, CreateJoinTokenRequest, JoinToken, NodeRestoreBundle, NodeRole } from '../api/client';
 import { LoadError } from '../components/LoadError';
 import { NodeStatusDot, ROLE_LABELS } from '../components/NodeStatusDot';
 import { formatPercent } from '../format';
 import { useApi } from '../hooks/useApi';
-import { canWrite, useSession } from '../hooks/useSession';
+import { canWrite, isOwner, useSession } from '../hooks/useSession';
 
 const POLL_MS = 5_000;
 const MAX_NAME_LENGTH = 64; // enforced by the API
@@ -160,6 +161,70 @@ function JoinModal({ node, onClose }: JoinModalProps) {
   );
 }
 
+function RestoreModal({ bundle, onClose }: { bundle: NodeRestoreBundle; onClose: () => void }) {
+  const { node, identity, config } = bundle;
+  return (
+    <Modal
+      open
+      title={`Restore ${node.name}`}
+      width={720}
+      footer={
+        <Button type="primary" onClick={onClose}>
+          Done
+        </Button>
+      }
+      onCancel={onClose}
+      // A stray click must not discard the token, which cannot be shown again.
+      maskClosable={false}
+    >
+      <Flex vertical gap="middle">
+        <Typography.Text>
+          Run this command as root on the replacement server. It takes over the ID, settings and config of the
+          lost node.
+        </Typography.Text>
+        <Typography.Paragraph
+          code
+          copyable={{ text: bundle.rejoin_command }}
+          style={{ margin: 0, wordBreak: 'break-all' }}
+        >
+          {bundle.rejoin_command}
+        </Typography.Paragraph>
+        <Alert
+          type="warning"
+          showIcon
+          title="The command contains a secret token"
+          description={`It works once, until ${new Date(bundle.expires_at).toLocaleString()}, and is not shown again. The certificate of the old server stops working as soon as the new one has joined.`}
+        />
+        <Descriptions
+          size="small"
+          column={1}
+          bordered
+          items={[
+            { key: 'id', label: 'Node ID', children: node.id },
+            { key: 'address', label: 'Address', children: node.address || '—' },
+            { key: 'masters', label: 'Masters', children: bundle.master_endpoints.join(', ') },
+            { key: 'config', label: 'Config version', children: config.version },
+            {
+              key: 'certificate',
+              label: 'Last certificate',
+              children: identity.cert_issued_at ? new Date(identity.cert_issued_at).toLocaleString() : 'Never joined',
+            },
+            {
+              key: 'ca',
+              label: 'Cluster CA (SHA-256)',
+              children: <span style={{ wordBreak: 'break-all' }}>{identity.ca_sha256}</span>,
+            },
+          ]}
+        />
+        {/* The address is not detected: clients would keep connecting to the lost server. */}
+        <Typography.Text type="secondary">
+          If the new server has another IP address, update the DNS records and hosts that point to the old one.
+        </Typography.Text>
+      </Flex>
+    </Modal>
+  );
+}
+
 function Usage({ node, percent }: { node: ClusterNode; percent: number }) {
   // An offline node has no current values; 0% would look like an idle one.
   if (node.status === 'offline') return <>—</>;
@@ -196,8 +261,24 @@ function ConfigVersion({ node }: { node: ClusterNode }) {
 
 export function NodesPage() {
   const nodes = useApi(listNodes, POLL_MS);
-  const writable = canWrite(useSession());
+  const { message } = App.useApp();
+  const session = useSession();
+  const writable = canWrite(session);
+  const owner = isOwner(session);
   const [joining, setJoining] = useState<{ node?: ClusterNode } | null>(null);
+  const [bundle, setBundle] = useState<NodeRestoreBundle | null>(null);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
+
+  const restore = async (node: ClusterNode) => {
+    setRestoringId(node.id);
+    try {
+      setBundle(await createRestoreBundle(node.id));
+    } catch (error) {
+      message.error(errorMessage(error));
+    } finally {
+      setRestoringId(null);
+    }
+  };
 
   const columns: TableProps<ClusterNode>['columns'] = [
     {
@@ -249,9 +330,22 @@ export function NodesPage() {
       title: '',
       key: 'actions',
       render: (_, node) => (
-        <Button size="small" disabled={!writable} onClick={() => setJoining({ node })}>
-          Join command
-        </Button>
+        <Space>
+          <Button size="small" disabled={!writable} onClick={() => setJoining({ node })}>
+            Join command
+          </Button>
+          <Popconfirm
+            title={`Create a restore bundle for ${node.name}?`}
+            description="Use it to replace a lost server. Whoever runs its command takes the place of this node."
+            okText="Create"
+            disabled={!owner || restoringId !== null}
+            onConfirm={() => restore(node)}
+          >
+            <Button size="small" disabled={!owner || restoringId !== null} loading={restoringId === node.id}>
+              Restore Bundle
+            </Button>
+          </Popconfirm>
+        </Space>
       ),
     },
   ];
@@ -285,6 +379,15 @@ export function NodesPage() {
           scroll={{ x: 'max-content' }}
         />
       </Card>
+      {bundle && (
+        <RestoreModal
+          bundle={bundle}
+          onClose={() => {
+            setBundle(null);
+            nodes.reload();
+          }}
+        />
+      )}
       {joining && (
         <JoinModal
           node={joining.node}

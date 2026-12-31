@@ -27,11 +27,13 @@ func (s *MemoryStore) changed(action, resourceType, resourceID string, actor Act
 }
 
 // UpdateSubSettings replaces the settings. The data version in the argument is
-// ignored: it only ever counts up.
+// ignored: it only ever counts up. So are the TLS files, which only follow
+// certificates: a free choice would let operators probe files of the server.
 func (s *MemoryStore) UpdateSubSettings(settings SubSettings, actor Actor) SubSettings {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	settings.DataVersion = s.settings.DataVersion
+	settings.TLSCertPath, settings.TLSKeyPath = s.settings.TLSCertPath, s.settings.TLSKeyPath
 	s.settings = settings
 	s.changed("sub_settings.update", "sub_settings", "", actor, map[string]any{"profile_title": settings.ProfileTitle})
 	return s.settings
@@ -60,7 +62,7 @@ func (s *MemoryStore) presetNameTaken(name, exceptID string) bool {
 // validates nor audits; requests go through CreateRoutingPreset.
 func (s *MemoryStore) AddRoutingPreset(p RoutingPreset) string {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	return s.insertPreset(p).ID
 }
 
@@ -68,6 +70,7 @@ func (s *MemoryStore) AddRoutingPreset(p RoutingPreset) string {
 func (s *MemoryStore) insertPreset(p RoutingPreset) RoutingPreset {
 	p.ID = newUUID()
 	p.CustomDirectDomains = append([]string{}, p.CustomDirectDomains...) // never null in JSON
+	s.touch()
 	s.presets = append(s.presets, p)
 	return p
 }
@@ -75,7 +78,7 @@ func (s *MemoryStore) insertPreset(p RoutingPreset) RoutingPreset {
 // CreateRoutingPreset adds a normalized preset with a unique name.
 func (s *MemoryStore) CreateRoutingPreset(p RoutingPreset, actor Actor) (RoutingPreset, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	if s.presetNameTaken(p.Name, "") {
 		return RoutingPreset{}, fmt.Errorf("routing preset name %w", errConflict)
 	}
@@ -87,7 +90,7 @@ func (s *MemoryStore) CreateRoutingPreset(p RoutingPreset, actor Actor) (Routing
 // UpdateRoutingPreset replaces the preset with the ID in p by the normalized p.
 func (s *MemoryStore) UpdateRoutingPreset(p RoutingPreset, actor Actor) (RoutingPreset, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	i := s.presetIndex(p.ID)
 	if i < 0 {
 		return RoutingPreset{}, fmt.Errorf("routing preset %w", errNotFound)
@@ -104,7 +107,7 @@ func (s *MemoryStore) UpdateRoutingPreset(p RoutingPreset, actor Actor) (Routing
 // policy, like ON DELETE SET NULL in the database schema.
 func (s *MemoryStore) DeleteRoutingPreset(id string, actor Actor) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	i := s.presetIndex(id)
 	if i < 0 {
 		return fmt.Errorf("routing preset %w", errNotFound)
@@ -149,6 +152,7 @@ func (s *MemoryStore) insertSquad(squad Squad, userIDs []string) (Squad, error) 
 	if squad.Name == "" {
 		squad.Name = "squad-" + squad.ID
 	}
+	s.touch()
 	s.squads = append(s.squads, &squad)
 	return squad, nil
 }
@@ -157,7 +161,7 @@ func (s *MemoryStore) insertSquad(squad Squad, userIDs []string) (Squad, error) 
 // It does not audit; requests go through CreateSquad.
 func (s *MemoryStore) AddSquad(userIDs ...string) (string, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	squad, err := s.insertSquad(Squad{}, userIDs)
 	return squad.ID, err
 }
@@ -165,7 +169,7 @@ func (s *MemoryStore) AddSquad(userIDs ...string) (string, error) {
 // CreateSquad adds a squad with a unique name and the given existing users.
 func (s *MemoryStore) CreateSquad(squad Squad, userIDs []string, actor Actor) (Squad, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	if slices.ContainsFunc(s.squads, func(other *Squad) bool { return other.Name == squad.Name }) {
 		return Squad{}, fmt.Errorf("squad name %w", errConflict)
 	}
@@ -202,6 +206,7 @@ func (s *MemoryStore) insertHost(h Host) (Host, error) {
 		return Host{}, errors.New("allowlist relay domain must be an FQDN")
 	}
 	h.ID = newUUID()
+	s.touch()
 	s.hosts = append(s.hosts, h)
 	return h, nil
 }
@@ -210,7 +215,7 @@ func (s *MemoryStore) insertHost(h Host) (Host, error) {
 // go through CreateHost.
 func (s *MemoryStore) AddHost(h Host) (string, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	h, err := s.insertHost(h)
 	return h.ID, err
 }
@@ -219,7 +224,7 @@ func (s *MemoryStore) AddHost(h Host) (string, error) {
 // as decoy would send ordinary traffic through a relay.
 func (s *MemoryStore) CreateHost(h Host, actor Actor) (Host, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	if h.DecoyHostID != "" {
 		if i := s.hostIndex(h.DecoyHostID); i < 0 || s.hosts[i].IsWhitelistRelay {
 			return Host{}, fmt.Errorf("%w: decoy_host_id must be an existing direct host", errInvalidReference)
@@ -238,7 +243,7 @@ func (s *MemoryStore) CreateHost(h Host, actor Actor) (Host, error) {
 // selection, like ON DELETE SET NULL in the database schema.
 func (s *MemoryStore) DeleteHost(id string, actor Actor) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	i := s.hostIndex(id)
 	if i < 0 {
 		return fmt.Errorf("host %w", errNotFound)

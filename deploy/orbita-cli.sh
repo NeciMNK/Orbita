@@ -41,7 +41,7 @@ Usage: orbita [command]
   reset-password    set or generate the admin password
   ports             change the panel and subscription ports
   cluster           show the masters of the cluster
-  backup            save the configuration and the cluster CA
+  backup            save the configuration, state and keys
   update [options]  install the current release; options go to install.sh
   uninstall         remove the panel from this server
   help              show this help
@@ -49,21 +49,6 @@ EOF
 }
 
 # --- Helpers -----------------------------------------------------------------------------
-
-confirm() { # question; the default is no
-  local answer
-  read -r -p "$1 [y/N]: " answer || return 1
-  case "$answer" in [Yy]|[Yy]es) return 0 ;; *) return 1 ;; esac
-}
-
-# confirm_restart exists because this version of the panel has no persistent store yet.
-# Remove the warning when the panel uses PostgreSQL.
-confirm_restart() {
-  warn "the panel keeps users, hosts and settings in memory; a restart deletes them"
-  # Someone who runs a direct command in a script has already decided.
-  [ -t 0 ] || return 0
-  confirm "Continue?" || die "cancelled"
-}
 
 require_config() { [ -f "$ENV_FILE" ] || die "$ENV_FILE is missing; is the panel installed?"; }
 
@@ -154,14 +139,12 @@ start_service() {
 }
 
 stop_service() {
-  confirm_restart
   systemctl stop "$SERVICE"
   log "Stopped"
 }
 
 restart_service() {
   require_config
-  confirm_restart
   restart_panel || die "the panel does not answer, see: orbita logs"
   log "Restarted"
 }
@@ -199,7 +182,6 @@ reset_password() {
     printf '\n'
     [ "$password" = "$repeated" ] || die "the passwords differ"
   fi
-  confirm_restart
   draft=$(draft_config)
   set_env "$draft" ORBITA_ADMIN_PASS "$password"
   apply_config "$draft"
@@ -230,7 +212,6 @@ change_ports() {
     log "Nothing changed"
     return
   fi
-  confirm_restart
   draft=$(draft_config)
   # Only the port changes. The host part decides who can reach the panel.
   set_env "$draft" PANEL_LISTEN_ADDR "${panel%:*}:$new_panel"
@@ -253,28 +234,31 @@ cluster_status() {
 }
 
 backup() {
-  local data target
+  local data target item
   require_config
   data=$(get_env ORBITA_DATA_DIR "$STATE_DIR")
   target=$BACKUP_DIR/orbita-$(date +%Y%m%d-%H%M%S).tar.gz
   install -d -m 0700 "$BACKUP_DIR"
   local -a content=(-C "$(dirname "$CONFIG_DIR")" "$(basename "$CONFIG_DIR")")
+  # "-C" also follows the link that systemd creates for the state directory. The panel
+  # replaces these files in one step, so the archive is consistent while it runs.
   if [ -d "$data/pki" ]; then
-    # "-C" also follows the link that systemd creates for the state directory.
     content+=(-C "$data" pki)
+    for item in state.json proxy.json certs; do
+      if [ -e "$data/$item" ]; then content+=("$item"); fi
+    done
   else
     warn "$data/pki does not exist, saving the configuration only"
   fi
   # The archive must never be readable for others, not even while it is written.
   (umask 077 && tar -czf "$target" "${content[@]}") || { rm -f "$target"; die "the backup failed"; }
   log "Saved $target"
-  printf '    It contains passwords and the private key of the cluster CA. Store a copy elsewhere, encrypted.\n'
+  printf '    It contains passwords, the panel state and the private key of the cluster CA. Store a copy elsewhere, encrypted.\n'
 }
 
 update() { # options for install.sh
   local work status=0
   require_config
-  confirm_restart
   backup
   work=$(mktemp -d)
   # The new installer knows which release is current and how to install it.
@@ -291,7 +275,7 @@ uninstall() {
   read -r -p 'Type "uninstall" to continue: ' answer || die "cancelled"
   [ "$answer" = uninstall ] || die "cancelled"
   # Asked separately: without the CA, every node has to join again.
-  printf 'Configuration and cluster CA can stay for a later installation.\n'
+  printf 'Configuration, panel state and cluster CA can stay for a later installation.\n'
   read -r -p 'Type "delete" to erase them too, or press Enter to keep them: ' answer || answer=""
   if [ "$answer" = delete ] && [ -f "$ENV_FILE" ]; then backup; fi
 

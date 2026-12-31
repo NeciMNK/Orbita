@@ -709,7 +709,6 @@ print_summary() {
     printf -- '- Masters do not share users, nodes and settings yet, see deploy/ha/README.md.\n'
   fi
   printf -- '- Back up the cluster CA with "orbita backup".\n'
-  printf -- '- This version keeps users, hosts and settings in memory: every restart deletes them.\n'
 }
 
 install_panel() {

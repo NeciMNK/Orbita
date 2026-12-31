@@ -6,8 +6,8 @@
 // goroutine per endpoint signs, sends and retries, so events keep their order and a dead
 // endpoint does not delay the others.
 //
-// Boundaries: queues and endpoints are in memory and lost on restart. Admins choose the
-// URLs, so the package must not let them reach the internal network of the panel (SSRF):
+// Boundaries: queues are in memory and lost on restart; internal/api stores the endpoints
+// through Export and Restore. Admins choose the URLs, so the package must not let them reach the internal network of the panel (SSRF):
 // addresses are checked when an endpoint is added and again for every connection. See
 // spec/features/billing-and-integrations.md.
 package webhooks

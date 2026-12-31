@@ -36,7 +36,7 @@ func (s *MemoryStore) Cascades() []routing.Cascade {
 // only one: nothing would tell which traffic belongs to a second.
 func (s *MemoryStore) CreateCascade(c routing.Cascade, actor Actor) (routing.Cascade, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	for _, other := range s.cascades {
 		if other.Name == c.Name {
 			return routing.Cascade{}, fmt.Errorf("cascade name %w", errConflict)
@@ -56,7 +56,7 @@ func (s *MemoryStore) CreateCascade(c routing.Cascade, actor Actor) (routing.Cas
 // DeleteCascade removes a cascade. Traffic of its entry node then leaves directly.
 func (s *MemoryStore) DeleteCascade(id string, actor Actor) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	i := slices.IndexFunc(s.cascades, func(c routing.Cascade) bool { return c.ID == id })
 	if i < 0 {
 		return fmt.Errorf("cascade %w", errNotFound)
@@ -78,7 +78,7 @@ func (s *MemoryStore) FixedExits() []routing.FixedExit {
 // be pinned yet.
 func (s *MemoryStore) CreateFixedExit(f routing.FixedExit, actor Actor) (routing.FixedExit, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	if f.UserID != "" && s.find(f.UserID) == nil {
 		return routing.FixedExit{}, fmt.Errorf("%w: user_id does not exist", errInvalidReference)
 	}
@@ -100,7 +100,7 @@ func (s *MemoryStore) CreateFixedExit(f routing.FixedExit, actor Actor) (routing
 // DeleteFixedExit removes a fixed exit.
 func (s *MemoryStore) DeleteFixedExit(id string, actor Actor) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	i := slices.IndexFunc(s.fixedExits, func(f routing.FixedExit) bool { return f.ID == id })
 	if i < 0 {
 		return fmt.Errorf("fixed exit %w", errNotFound)
@@ -120,7 +120,7 @@ func (s *MemoryStore) AIDomains() routing.AIDomainConfig {
 // UpdateAIDomains replaces the configuration by a normalized one.
 func (s *MemoryStore) UpdateAIDomains(config routing.AIDomainConfig, actor Actor) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	s.aiDomains = config
 	s.record("ai_domains.update", "ai_domains", "", actor, map[string]any{
 		"enabled": config.Enabled, "domains": len(config.Domains), "primary_node_id": config.PrimaryNodeID,
@@ -145,7 +145,7 @@ func (s *MemoryStore) UpdateWarp(
 	nodeID string, actor Actor, change func(current routing.WarpConfig) (routing.WarpConfig, error),
 ) (routing.WarpConfig, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	config, err := change(s.warp[nodeID])
 	if err != nil {
 		return routing.WarpConfig{}, err
@@ -168,7 +168,7 @@ func (s *MemoryStore) SpeedTiers() []shaper.SpeedTier {
 // CreateSpeedTier adds a validated tier with a unique name.
 func (s *MemoryStore) CreateSpeedTier(t shaper.SpeedTier, actor Actor) (shaper.SpeedTier, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	if slices.ContainsFunc(s.speedTiers, func(other shaper.SpeedTier) bool { return other.Name == t.Name }) {
 		return shaper.SpeedTier{}, fmt.Errorf("speed tier name %w", errConflict)
 	}
@@ -182,7 +182,7 @@ func (s *MemoryStore) CreateSpeedTier(t shaper.SpeedTier, actor Actor) (shaper.S
 // DeleteSpeedTier removes a tier.
 func (s *MemoryStore) DeleteSpeedTier(id string, actor Actor) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	i := slices.IndexFunc(s.speedTiers, func(t shaper.SpeedTier) bool { return t.ID == id })
 	if i < 0 {
 		return fmt.Errorf("speed tier %w", errNotFound)
@@ -199,7 +199,7 @@ func (s *MemoryStore) DeleteSpeedTier(id string, actor Actor) error {
 // kept when an exit is no longer used, so using it again does not need new keys.
 func (s *MemoryStore) routingState(nodes []routing.Node) (routing.State, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	state := routing.State{
 		Nodes: nodes, Cascades: slices.Clone(s.cascades), FixedExits: slices.Clone(s.fixedExits),
 		SquadMembers: make(map[string][]string), AI: s.aiDomains, Warp: maps.Clone(s.warp),
@@ -225,6 +225,7 @@ func (s *MemoryStore) routingState(nodes []routing.Node) (routing.State, error) 
 		if err != nil {
 			return routing.State{}, err
 		}
+		s.touch()
 		s.serviceLinks[id] = link
 	}
 	state.Links = maps.Clone(s.serviceLinks)

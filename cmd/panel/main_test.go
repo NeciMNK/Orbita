@@ -18,6 +18,7 @@ import (
 
 	"github.com/NeciMNK/orbita/internal/acme"
 	"github.com/NeciMNK/orbita/internal/auth"
+	"github.com/NeciMNK/orbita/internal/backup"
 	"github.com/NeciMNK/orbita/internal/cluster"
 	"github.com/NeciMNK/orbita/internal/netproxy"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
@@ -116,6 +117,7 @@ func TestNodeJoinsRunningPanel(t *testing.T) {
 		"ORBITA_DATA_DIR": filepath.Join(t.TempDir(), "panel"), "ORBITA_ADMIN_USER": "", "ORBITA_ADMIN_PASS": password,
 		"ORBITA_ADMIN_TOTP_SECRET": "", "ORBITA_TRUSTED_PROXIES": "", "ORBITA_INSECURE_COOKIES": "true",
 		"ORBITA_MASTER_PRIORITY": "10", "ORBITA_CF_API_TOKEN": "",
+		"ORBITA_SUB_TLS_LISTEN_ADDR": "", "ORBITA_BACKUP_KEEP": "", "ORBITA_BACKUP_COMMAND": "", "ORBITA_BACKUP_SFTP_URL": "",
 		"ORBITA_OUTBOUND_PROXY": "socks5://user:hunter2@127.0.0.1:1", "ORBITA_OUTBOUND_NO_PROXY": "",
 	} {
 		t.Setenv(key, value)
@@ -133,17 +135,21 @@ func TestNodeJoinsRunningPanel(t *testing.T) {
 	}
 	browser := &http.Client{Jar: jar, Timeout: 10 * time.Second}
 	deadline := time.Now().Add(20 * time.Second)
-	for {
-		resp, err := browser.Get(base.String() + "/api/v1/health")
-		if err == nil {
-			resp.Body.Close()
-			break
+	waitForPanel := func() {
+		t.Helper()
+		for {
+			resp, err := browser.Get(base.String() + "/api/v1/health")
+			if err == nil {
+				resp.Body.Close()
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the panel did not start: %v", err)
+			}
+			time.Sleep(20 * time.Millisecond)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the panel did not start: %v", err)
-		}
-		time.Sleep(20 * time.Millisecond)
 	}
+	waitForPanel()
 	call := func(method, path string, body, out any) {
 		t.Helper()
 		data, err := json.Marshal(body)
@@ -226,12 +232,41 @@ func TestNodeJoinsRunningPanel(t *testing.T) {
 	stopAgent()
 	<-agentDone
 	stop()
-	select {
-	case err := <-stopped:
-		if err != nil {
-			t.Errorf("shutdown: %v", err)
+	waitStopped := func() {
+		t.Helper()
+		select {
+		case err := <-stopped:
+			if err != nil {
+				t.Errorf("shutdown: %v", err)
+			}
+		case <-time.After(shutdownTimeout + 5*time.Second):
+			t.Fatal("the panel did not stop")
 		}
-	case <-time.After(shutdownTimeout + 5*time.Second):
-		t.Error("the panel did not stop")
 	}
+	waitStopped()
+
+	// A second start on the same directory must bring everything back, even though the agent
+	// is gone and cannot introduce the node again.
+	ctx, stopAgain := context.WithCancel(context.Background())
+	defer stopAgain()
+	go func() { stopped <- run(ctx, logger) }()
+	deadline = time.Now().Add(20 * time.Second)
+	waitForPanel()
+	call("POST", "/auth/login", map[string]string{"username": defaultAdminUser, "password": password}, new(any))
+	var nodes []nodecontrol.Node
+	if call("GET", "/nodes", nil, &nodes); len(nodes) != 1 || nodes[0].ID != topology.Nodes[0].ID || !nodes[0].Enrolled {
+		t.Errorf("unexpected nodes after the restart: %+v", nodes)
+	}
+	var users []struct{ Username string }
+	if call("GET", "/users", nil, &users); len(users) != 1 || users[0].Username != "alice" {
+		t.Errorf("unexpected users after the restart: %+v", users)
+	}
+	var created backup.Info
+	var report backup.Report
+	call("POST", "/backups", struct{}{}, &created)
+	if call("POST", "/backups/"+created.ID+"/verify", struct{}{}, &report); report.Users != 1 || report.Nodes != 1 {
+		t.Errorf("unexpected backup: %+v", report)
+	}
+	stopAgain()
+	waitStopped()
 }

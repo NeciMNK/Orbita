@@ -79,6 +79,7 @@ func (s *MemoryStore) announceLifecycle() {
 		}
 		if now != before {
 			s.announced[u.ID] = now
+			s.MarkDirty() // or a restart would send the events again
 		}
 	}
 }

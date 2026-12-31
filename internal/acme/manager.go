@@ -68,7 +68,10 @@ type Certificate struct {
 	LastError string     `json:"last_error"`
 	CertPath  string     `json:"cert_path"`
 	KeyPath   string     `json:"key_path"`
-	CreatedAt time.Time  `json:"created_at"`
+	// ApplyToSub makes the subscription server use the certificate after every success. It is
+	// stored, so that it also holds for automatic renewals.
+	ApplyToSub bool      `json:"apply_to_sub"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 // busy reports whether an attempt is running or waiting for its turn.
@@ -101,6 +104,9 @@ type Options struct {
 	// PropagationDelay is normally DefaultPropagationDelay. 0 means no delay.
 	PropagationDelay time.Duration
 	Logger           *slog.Logger // defaults to slog.Default()
+	// OnSubCertificate is called after a certificate with ApplyToSub was issued or renewed. It
+	// may call the manager. It is optional.
+	OnSubCertificate func(Certificate)
 
 	// DirectoryURL replaces the directory of Let's Encrypt, and CloudflareURL the base URL of
 	// the Cloudflare API. Both are meant for tests.
@@ -272,7 +278,7 @@ func (m *Manager) Create(req Request) (Certificate, error) {
 	e := &entry{
 		Certificate: Certificate{
 			ID: id, Domains: req.Domains, Provider: ProviderCloudflare, DNSZoneID: req.DNSZoneID,
-			Email: req.Email, Staging: req.Staging, AutoRenew: req.AutoRenew,
+			Email: req.Email, Staging: req.Staging, AutoRenew: req.AutoRenew, ApplyToSub: req.ApplyToSub,
 			CertPath: m.path(id, chainFile), KeyPath: m.path(id, keyFile), CreatedAt: time.Now().UTC(),
 		},
 		DNSAPIToken: req.DNSAPIToken,
@@ -297,14 +303,25 @@ func (m *Manager) Create(req Request) (Certificate, error) {
 
 // Renew replaces a certificate in the background, no matter how long it is still valid. It also
 // repeats a failed first issuance.
-func (m *Manager) Renew(id string) (Certificate, error) {
+func (m *Manager) Renew(id string) (Certificate, error) { return m.RenewFor(id, nil) }
+
+// RenewFor is like Renew and also changes ApplyToSub, unless applyToSub is nil.
+func (m *Manager) RenewFor(id string, applyToSub *bool) (Certificate, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	e, err := m.find(id)
 	if err != nil {
 		return Certificate{}, err
 	}
+	previous := e.ApplyToSub
+	if applyToSub != nil {
+		if err := checkApplyToSub(*applyToSub, e.Staging); err != nil {
+			return Certificate{}, err
+		}
+		e.ApplyToSub = *applyToSub // saved by begin
+	}
 	if err := m.begin(e); err != nil {
+		e.ApplyToSub = previous
 		return Certificate{}, err
 	}
 	go m.attempt(*e)
@@ -393,12 +410,19 @@ func (m *Manager) begin(e *entry) error {
 func (m *Manager) attempt(job entry) {
 	defer m.wg.Done()
 	result, err := m.issue(job)
+	// Called without the lock, because the receiver may list the certificates.
+	if c := m.finish(job, result, err); err == nil && c.ApplyToSub && m.opts.OnSubCertificate != nil {
+		m.opts.OnSubCertificate(c)
+	}
+}
 
+// finish records the outcome of an attempt and returns the certificate.
+func (m *Manager) finish(job entry, result issued, err error) Certificate {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	e, findErr := m.find(job.ID)
 	if findErr != nil {
-		return // cannot happen, because Delete refuses busy certificates
+		return Certificate{} // cannot happen, because Delete refuses busy certificates
 	}
 	if err != nil {
 		e.Status, e.LastError = StatusError, m.sanitize(err, job.DNSAPIToken)
@@ -407,9 +431,30 @@ func (m *Manager) attempt(job entry) {
 		e.Status = StatusActive
 		e.setValidity(result.leaf.NotBefore, result.leaf.NotAfter)
 		m.opts.Logger.Info("certificate issued", "id", e.ID, "domains", e.Domains, "not_after", e.NotAfter)
+		if e.ApplyToSub {
+			m.releaseSub(e)
+		}
 	}
+	m.saveOrLog(e)
+	return e.Certificate
+}
+
+// releaseSub clears ApplyToSub of all certificates but the given one. Otherwise each renewal
+// would switch the subscription server to another certificate. This waits for the success of
+// the new one, so that a failed order leaves the old one in charge. It requires mu.
+func (m *Manager) releaseSub(keep *entry) {
+	for _, other := range m.entries {
+		if other != keep && other.ApplyToSub {
+			other.ApplyToSub = false
+			m.saveOrLog(other)
+		}
+	}
+}
+
+// saveOrLog is save for callers that cannot fail any more. The state in memory is right, and
+// load repairs the file from the certificate. It requires mu.
+func (m *Manager) saveOrLog(e *entry) {
 	if err := m.save(e); err != nil {
-		// The state in memory is right, and load repairs the file from the certificate.
 		m.opts.Logger.Error("could not save a certificate record", "id", e.ID, "error", err)
 	}
 }

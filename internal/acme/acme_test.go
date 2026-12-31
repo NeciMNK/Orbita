@@ -750,3 +750,91 @@ func TestCleanupOfMissingRecord(t *testing.T) {
 		t.Error("a crafted record ID was accepted")
 	}
 }
+
+func TestApplyToSub(t *testing.T) {
+	e := newEnv(t)
+	var mu sync.Mutex
+	var applied []string
+	e.opts.OnSubCertificate = func(c Certificate) {
+		e.List() // must not deadlock
+		mu.Lock()
+		defer mu.Unlock()
+		applied = append(applied, c.Domains[0])
+	}
+	e.open()
+	want := func(names ...string) {
+		t.Helper()
+		e.wg.Wait()
+		mu.Lock()
+		defer mu.Unlock()
+		if !slices.Equal(applied, names) {
+			t.Errorf("applied %v, want %v", applied, names)
+		}
+	}
+	create := func(domain string) Certificate {
+		t.Helper()
+		c, err := e.Create(Request{Domains: []string{domain}, DNSZoneID: testZone, ApplyToSub: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e.settle(c.ID)
+	}
+	first := create("a.example.com")
+	want("a.example.com")
+	other := e.create("b.example.com") // without the flag
+	want("a.example.com")
+	second := create("c.example.com")
+	want("a.example.com", "c.example.com")
+	if e.settle(first.ID).ApplyToSub || !e.settle(second.ID).ApplyToSub {
+		t.Errorf("both certificates claim the subscription server: %+v", e.List())
+	}
+
+	// The flag survives a restart, renewals follow it, and a renewal can move it.
+	e.open()
+	if _, err := e.Renew(second.ID); err != nil {
+		t.Fatal(err)
+	}
+	want("a.example.com", "c.example.com", "c.example.com")
+	yes, no := true, false
+	if _, err := e.RenewFor(other.ID, &yes); err != nil {
+		t.Fatal(err)
+	}
+	want("a.example.com", "c.example.com", "c.example.com", "b.example.com")
+	if _, err := e.RenewFor(other.ID, &no); err != nil {
+		t.Fatal(err)
+	}
+	want("a.example.com", "c.example.com", "c.example.com", "b.example.com")
+
+	if _, err := e.Create(Request{Domains: []string{"d.example.com"}, DNSZoneID: testZone, ApplyToSub: true, Staging: true}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a staging certificate was accepted: %v", err)
+	}
+}
+
+// TestFailedOrderKeepsSubCertificate makes sure that the working certificate stays in charge.
+func TestFailedOrderKeepsSubCertificate(t *testing.T) {
+	e := newEnv(t)
+	e.opts.OnSubCertificate = func(c Certificate) {
+		if c.Domains[0] != "a.example.com" {
+			t.Errorf("a failed certificate was applied: %+v", c)
+		}
+	}
+	e.open()
+	first, err := e.Create(Request{Domains: []string{"a.example.com"}, DNSZoneID: testZone, ApplyToSub: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.settle(first.ID)
+	e.dns.mu.Lock()
+	e.dns.reject = true
+	e.dns.mu.Unlock()
+	second, err := e.Create(Request{Domains: []string{"b.example.com"}, DNSZoneID: testZone, ApplyToSub: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := e.settle(second.ID); c.Status != StatusError {
+		t.Errorf("unexpected certificate: %+v", c)
+	}
+	if !e.settle(first.ID).ApplyToSub {
+		t.Error("the working certificate was released")
+	}
+}

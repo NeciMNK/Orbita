@@ -263,14 +263,21 @@ func (d *Dispatcher) Add(e WebhookEndpoint) (WebhookEndpoint, error) {
 		return WebhookEndpoint{}, fmt.Errorf("%w: secret must have %d-%d characters", ErrInvalid, minSecretLength, maxSecretLength)
 	}
 	e.ID = newID()
+	if err := d.start(e); err != nil {
+		return WebhookEndpoint{}, err
+	}
+	return e, nil
+}
 
+// start begins the delivery to a validated endpoint.
+func (d *Dispatcher) start(e WebhookEndpoint) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
-		return WebhookEndpoint{}, errors.New("the webhook dispatcher is closed")
+		return errors.New("the webhook dispatcher is closed")
 	}
 	if len(d.workers) >= MaxEndpoints {
-		return WebhookEndpoint{}, ErrTooMany
+		return ErrTooMany
 	}
 	ctx, stop := context.WithCancel(d.ctx)
 	w := &worker{endpoint: e, queue: make(chan delivery, queueSize), stop: stop}
@@ -280,7 +287,37 @@ func (d *Dispatcher) Add(e WebhookEndpoint) (WebhookEndpoint, error) {
 		defer d.wg.Done()
 		d.run(ctx, w)
 	}()
-	return e, nil
+	return nil
+}
+
+// Export returns all endpoints in creation order including their secrets. The result is
+// meant for the state file only; use Endpoints for everything that an admin sees.
+func (d *Dispatcher) Export() []WebhookEndpoint {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := make([]WebhookEndpoint, 0, len(d.workers))
+	for _, w := range d.workers {
+		out = append(out, w.endpoint)
+	}
+	return out
+}
+
+// Restore adds exported endpoints under their old IDs. The addresses are checked again, so
+// that an edited state file cannot get around the SSRF rules. Errors contain no URL, as it
+// may include a token.
+func (d *Dispatcher) Restore(endpoints []WebhookEndpoint) error {
+	for _, e := range endpoints {
+		if e.ID == "" || len(e.Events) == 0 || len(e.Secret) < minSecretLength {
+			return fmt.Errorf("%w: endpoint %q is incomplete", ErrInvalid, e.ID)
+		}
+		if err := checkURL(e.URL, d.opts.AllowPrivateTargets); err != nil {
+			return fmt.Errorf("endpoint %q: %w", e.ID, err)
+		}
+		if err := d.start(e); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Remove deletes an endpoint and drops its queued events, including a running attempt.

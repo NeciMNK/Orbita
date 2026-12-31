@@ -6,6 +6,6 @@
 // CreditPolicy or FreePlanGuard, which decide and record in one atomic step.
 //
 // Boundaries: the package knows users only by their ID, never changes an account and
-// does not talk to payment providers. Its state is in memory until PostgreSQL replaces
-// the in-memory store. See spec/features/billing-and-integrations.md.
+// does not talk to payment providers. It keeps its state in memory; internal/api stores
+// it through the Export and Restore methods. See spec/features/billing-and-integrations.md.
 package billing

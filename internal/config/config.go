@@ -30,6 +30,9 @@ const (
 
 	defaultMasterPriority = "100" // leaves room on both sides
 	maxMasterPriority     = 10_000
+
+	defaultBackupKeep = "14"
+	maxBackupKeep     = 1000
 )
 
 // Config is the configuration shared by the panel and agent binaries.
@@ -42,8 +45,8 @@ type Config struct {
 	// joining nodes; on an agent it overrides the list received that way.
 	MasterEndpoints []string
 	NodeName        string // NODE_NAME, defaults to the OS host name
-	// DataDir (ORBITA_DATA_DIR) holds private keys: the cluster CA of a panel, the
-	// identity of an agent.
+	// DataDir (ORBITA_DATA_DIR) holds the state and private keys: users, hosts, backups and
+	// the cluster CA of a panel, the identity of an agent.
 	DataDir string
 
 	// XrayBin (XRAY_BIN) is the xray executable, used by the agent only.
@@ -81,6 +84,21 @@ type Config struct {
 	// OutboundNoProxy (ORBITA_OUTBOUND_NO_PROXY, comma-separated) lists CIDRs and host
 	// suffixes that are reached directly.
 	OutboundNoProxy []string
+
+	// SubTLSListenAddr (ORBITA_SUB_TLS_LISTEN_ADDR) is an additional HTTPS listener for
+	// subscriptions. It uses the certificate that was issued with apply_to_sub. If empty,
+	// there is none, and a reverse proxy must terminate TLS.
+	SubTLSListenAddr string
+
+	// BackupKeep (ORBITA_BACKUP_KEEP) is the number of snapshots kept.
+	BackupKeep int
+	// BackupCommand (ORBITA_BACKUP_COMMAND) and BackupSFTP* (ORBITA_BACKUP_SFTP_URL, _KEY and
+	// _KNOWN_HOSTS) copy every snapshot to another place. They are validated by
+	// internal/backup. The command may contain credentials, never log it.
+	BackupCommand        string
+	BackupSFTPURL        string
+	BackupSFTPKey        string
+	BackupSFTPKnownHosts string
 
 	AdminUser       string // ORBITA_ADMIN_USER, name of the initial owner
 	AdminPass       string // ORBITA_ADMIN_PASS; empty means generate one
@@ -139,6 +157,12 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 		OutboundProxy:       get("ORBITA_OUTBOUND_PROXY", ""),
 		StaticDir:           get("ORBITA_STATIC_DIR", ""),
 		TGBotToken:          get("ORBITA_TG_BOT_TOKEN", ""),
+
+		SubTLSListenAddr:     get("ORBITA_SUB_TLS_LISTEN_ADDR", ""),
+		BackupCommand:        get("ORBITA_BACKUP_COMMAND", ""),
+		BackupSFTPURL:        get("ORBITA_BACKUP_SFTP_URL", ""),
+		BackupSFTPKey:        get("ORBITA_BACKUP_SFTP_KEY", ""),
+		BackupSFTPKnownHosts: get("ORBITA_BACKUP_SFTP_KNOWN_HOSTS", ""),
 	}
 
 	if err := checkAddr(cfg.PanelListenAddr, false); err != nil {
@@ -155,6 +179,14 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 	}
 	if cfg.NodeListenAddr == cfg.PanelListenAddr || cfg.NodeListenAddr == cfg.SubListenAddr {
 		return Config{}, errors.New("NODE_LISTEN_ADDR: must differ from the other listeners")
+	}
+	if cfg.SubTLSListenAddr != "" {
+		if err := checkAddr(cfg.SubTLSListenAddr, false); err != nil {
+			return Config{}, fmt.Errorf("ORBITA_SUB_TLS_LISTEN_ADDR: %w", err)
+		}
+		if slices.Contains([]string{cfg.PanelListenAddr, cfg.SubListenAddr, cfg.NodeListenAddr}, cfg.SubTLSListenAddr) {
+			return Config{}, errors.New("ORBITA_SUB_TLS_LISTEN_ADDR: must differ from the other listeners")
+		}
 	}
 	if cfg.PublicURL != "" && !publicURLPattern.MatchString(cfg.PublicURL) {
 		return Config{}, errors.New("ORBITA_PUBLIC_URL: must look like https://panel.example.com")
@@ -223,6 +255,10 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 	cfg.MasterPriority, err = strconv.Atoi(get("ORBITA_MASTER_PRIORITY", defaultMasterPriority))
 	if err != nil || cfg.MasterPriority < 0 || cfg.MasterPriority > maxMasterPriority {
 		return Config{}, fmt.Errorf("ORBITA_MASTER_PRIORITY: must be a number from 0 to %d", maxMasterPriority)
+	}
+	cfg.BackupKeep, err = strconv.Atoi(get("ORBITA_BACKUP_KEEP", defaultBackupKeep))
+	if err != nil || cfg.BackupKeep < 1 || cfg.BackupKeep > maxBackupKeep {
+		return Config{}, fmt.Errorf("ORBITA_BACKUP_KEEP: must be a number from 1 to %d", maxBackupKeep)
 	}
 	if cfg.NodeName == "" {
 		name, err := hostname()

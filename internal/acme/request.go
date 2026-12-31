@@ -44,6 +44,8 @@ type Request struct {
 	Email       string // optional
 	Staging     bool
 	AutoRenew   bool
+	// ApplyToSub makes the subscription server use the certificate once it is issued.
+	ApplyToSub bool
 }
 
 // normalize validates a request. Errors wrap ErrInvalid and never quote the token.
@@ -65,7 +67,16 @@ func (r Request) normalize() (Request, error) {
 	if r.DNSAPIToken != "" && !validToken(r.DNSAPIToken) {
 		return Request{}, fmt.Errorf("%w: the DNS API token must be printable ASCII without spaces", ErrInvalid)
 	}
-	return r, nil
+	return r, checkApplyToSub(r.ApplyToSub, r.Staging)
+}
+
+// checkApplyToSub refuses test certificates for the subscription server: no client trusts
+// them, so all subscriptions would stop updating.
+func checkApplyToSub(apply, staging bool) error {
+	if apply && staging {
+		return fmt.Errorf("%w: apply_to_sub is not possible with a staging certificate", ErrInvalid)
+	}
+	return nil
 }
 
 // normalizeDomains lower-cases the names and drops duplicates, which an authority would refuse.

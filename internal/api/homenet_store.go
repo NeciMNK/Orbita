@@ -43,7 +43,7 @@ func (s *MemoryStore) HomeNetwork(id string) (homenet.HomeNetwork, error) {
 // node must not overlap, or the traffic for one could end up in the other.
 func (s *MemoryStore) CreateHomeNetwork(n homenet.HomeNetwork, actor Actor) (homenet.HomeNetwork, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	for _, other := range s.homeNetworks {
 		if other.Name == n.Name {
 			return homenet.HomeNetwork{}, fmt.Errorf("home network name %w", errConflict)
@@ -65,7 +65,7 @@ func (s *MemoryStore) CreateHomeNetwork(n homenet.HomeNetwork, actor Actor) (hom
 // CASCADE would.
 func (s *MemoryStore) DeleteHomeNetwork(id string, actor Actor) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	i := s.homeNetworkIndex(id)
 	if i < 0 {
 		return fmt.Errorf("home network %w", errNotFound)
@@ -97,7 +97,7 @@ func (s *MemoryStore) AccessRules(networkID string) ([]homenet.AccessRule, error
 // and the latter must not have a rule for the network yet.
 func (s *MemoryStore) CreateAccessRule(r homenet.AccessRule, actor Actor) (homenet.AccessRule, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	if s.homeNetworkIndex(r.HomeNetworkID) < 0 {
 		return homenet.AccessRule{}, fmt.Errorf("home network %w", errNotFound)
 	}
@@ -127,7 +127,7 @@ func (s *MemoryStore) CreateAccessRule(r homenet.AccessRule, actor Actor) (homen
 // DeleteAccessRule removes a rule of the given network.
 func (s *MemoryStore) DeleteAccessRule(networkID, ruleID string, actor Actor) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	i := slices.IndexFunc(s.accessRules, func(r homenet.AccessRule) bool {
 		return r.ID == ruleID && r.HomeNetworkID == networkID
 	})

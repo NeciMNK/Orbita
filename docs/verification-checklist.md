@@ -6,7 +6,7 @@ Work through this list for every release candidate. Copy it into the release iss
 
 Each item prevents a production cutover. Remove it here when it is fixed.
 
-- [ ] **Persistence:** the panel ignores `DATABASE_URL` and keeps users, hosts, plans and settings in memory. A restart loses them.
+- [ ] **Database:** the panel ignores `DATABASE_URL` and keeps its state in `ORBITA_DATA_DIR/state.json`, which several masters cannot share.
 - [ ] **Relay health:** `cmd/panel` does not start the `HostHealth` monitor, so failing relays stay in subscriptions until someone swaps them.
 - [ ] **Relay checksums:** `deploy/wl-relay/install-relay.sh` has no pinned SHA-256 for `realm` and needs `--sha256`.
 
@@ -43,7 +43,7 @@ Each item prevents a production cutover. Remove it here when it is fixed.
 - [ ] Ports 8080 and 8081 are reachable only through the TLS reverse proxy.
 - [ ] The subscription host answers `/` and `/api/*` with 404, and the proxy log masks subscription tokens.
 - [ ] A downloaded subscription contains no database UUID. The user's own VLESS UUID is expected.
-- [ ] `/etc/orbita/panel.env` has mode 0600. `ORBITA_DATA_DIR/pki` is in the backup.
+- [ ] `/etc/orbita/panel.env` has mode 0600. `ORBITA_DATA_DIR/state.json` and the files in `backups` have mode 0600. `pki`, `certs` and `state.json` are in the archive of `orbita backup`.
 
 ## 6. Client import
 

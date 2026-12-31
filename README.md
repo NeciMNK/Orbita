@@ -14,7 +14,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/NeciMNK/Orbita/main/deploy/ins
 
 The installer asks what the server should be: **master panel**, **standby master**, **proxy node** or **L4 relay**. For a master it asks for ports, admin account, two-factor login, node address and HTTPS mode, verifies the downloads with SHA-256, starts the panel and prints the URL and credentials.
 
-> The panel still keeps users, hosts and settings in memory, so every restart, update or password reset deletes them. Do not use it in production yet.
+> The panel keeps its state in `$ORBITA_DATA_DIR/state.json` and not in PostgreSQL yet, see [State & Backups](#state--backups).
 
 Then manage the panel with the `orbita` command:
 
@@ -104,10 +104,28 @@ The panel creates one `owner` account at startup, configured by environment vari
 | `MASTER_ENDPOINTS` | both | Node listeners of all masters in failover order. Without it the panel accepts no nodes; on an agent it overrides the list received when joining |
 | `NODE_LISTEN_ADDR` | panel | mTLS listener for agents, default `:8443`. A proxy in front must pass TCP through and not terminate TLS |
 | `ORBITA_PUBLIC_URL` | panel | `https://` URL in install commands. Default: the address in the admin's browser |
-| `ORBITA_DATA_DIR` | both | Private keys, default `data`. On the panel it contains the cluster CA: back it up, all nodes must join again if it is lost |
+| `ORBITA_DATA_DIR` | both | State and private keys, default `data`. On the panel it also contains the cluster CA: back it up, all nodes must join again if it is lost |
 | `XRAY_BIN` | agent | Path of the `xray` executable, default `xray` |
 
-The panel keeps nodes in memory for now. After a restart, joined nodes reappear by themselves and keep running their config; open join tokens and node traffic totals are lost.
+Joined nodes, their configs and traffic totals survive a restart of the panel; open join tokens do not.
+
+If a server is lost, choose "Restore Bundle" on the "Nodes" page (owners only) and run the command on the replacement. It takes over the ID, settings and config of the node. The bundle contains no private keys; the command contains a single-use token that is valid for one hour.
+
+## State & Backups
+
+The panel writes users, hosts, settings, nodes, billing and the newest 1000 audit entries to `$ORBITA_DATA_DIR/state.json` (mode `0600`) before it answers a change. Traffic counters and logins follow within about two seconds. If the file is damaged, the panel refuses to start instead of replacing it.
+
+Every 24 hours, and with "Create Backup Now" on the "Cluster" page, it saves a verified copy as `backups/orbita-backup-YYYYMMDD-HHMMSS.json` with a `.sha256` file. To restore one, stop the panel, copy the backup over `state.json`, keep the owner and mode of the file, and start the panel.
+
+A backup contains credentials of users and hosts in clear text. It does **not** contain `pki/` (cluster CA), `certs/` (TLS keys) and `proxy.json`; save these with `orbita backup`. The checksum detects damage, not a deliberate forgery.
+
+| Variable | Meaning |
+| --- | --- |
+| `ORBITA_BACKUP_KEEP` | Number of backups kept, default `14` |
+| `ORBITA_BACKUP_SFTP_URL` | Copies each backup to `sftp://user@host:port/directory` with the `sftp` program of OpenSSH. The directory must exist; passwords are not supported |
+| `ORBITA_BACKUP_SFTP_KEY` | Private key file for the SFTP target |
+| `ORBITA_BACKUP_SFTP_KNOWN_HOSTS` | File with the host key of the SFTP target. Unknown hosts are refused |
+| `ORBITA_BACKUP_COMMAND` | Alternative to SFTP: a program with arguments, separated by spaces and run without a shell. The paths of the backup and its checksum file are appended. It does not see variables that start with `ORBITA_` |
 
 ## Allowlist Relays
 
@@ -119,10 +137,13 @@ Install relays with [`deploy/wl-relay`](deploy/wl-relay/README.md). Publish the 
 
 ## TLS Certificates & Outbound Proxy
 
-"Certificates" in the web UI issues Let's Encrypt certificates, including wildcards, through Cloudflare DNS and renews them 30 days before they expire. The files are written to `$ORBITA_DATA_DIR/certs/<id>/` as `fullchain.pem` and `privkey.pem`. The panel does not reload the web server that uses them. A Cloudflare token entered with a certificate is stored in the same directory with mode `0600`, because renewals need it.
+"Certificates" in the web UI issues Let's Encrypt certificates, including wildcards, through Cloudflare DNS and renews them 30 days before they expire. The files are written to `$ORBITA_DATA_DIR/certs/<id>/` as `fullchain.pem` and `privkey.pem`. The panel does not reload a web server that uses them. A Cloudflare token entered with a certificate is stored in the same directory with mode `0600`, because renewals need it.
+
+With `"apply_to_sub": true` in `POST /api/v1/certificates` or `POST /api/v1/certificates/{id}/renew`, the subscription server uses the certificate as soon as it is issued, and follows its renewals without a restart. This needs the additional HTTPS listener below; the plain listener for a reverse proxy stays as it is.
 
 | Variable | Meaning |
 | --- | --- |
+| `ORBITA_SUB_TLS_LISTEN_ADDR` | Address of an HTTPS listener for subscriptions, for example `:8444`. Default: none. Without an assigned certificate its handshakes fail |
 | `ORBITA_CF_API_TOKEN` | Default Cloudflare token for certificates. It needs permission to edit DNS records |
 | `ORBITA_OUTBOUND_PROXY` | `http`, `https`, `socks5` or `socks5h` URL for the panel's own requests to Let's Encrypt, Cloudflare and Telegram |
 | `ORBITA_OUTBOUND_NO_PROXY` | Comma-separated CIDRs and host names that are reached directly. Private networks always are |
@@ -152,7 +173,7 @@ Templates for two masters and a witness are in [`deploy/ha`](deploy/ha/README.md
 
 The bot shows subscription links only if `ORBITA_SUB_PUBLIC_URL` is set, and issues the free plan only if a plan marked as free exists.
 
-To move users from another installation, convert them to the [bundle format](spec/features/billing-and-integrations.md#4-import), send the bundle to `POST /api/v1/import/dry-run`, check the report, and send it to `/api/v1/import/apply`. UUIDs and subscription tokens stay the same. Like all other data, imported users, plans, the ledger and webhooks are kept in memory for now and are lost on restart.
+To move users from another installation, convert them to the [bundle format](spec/features/billing-and-integrations.md#4-import), send the bundle to `POST /api/v1/import/dry-run`, check the report, and send it to `/api/v1/import/apply`. UUIDs and subscription tokens stay the same.
 
 ## Protocol Plugins
 

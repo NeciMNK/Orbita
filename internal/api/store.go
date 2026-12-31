@@ -2,6 +2,8 @@ package api
 
 // This file holds the in-memory state behind the handlers. Every change is
 // written to the audit log under the same lock, so neither can exist alone.
+// Methods that change something release the lock with unlock, which also stores
+// the change; see persist.go.
 
 import (
 	"context"
@@ -14,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/NeciMNK/orbita/internal/billing"
@@ -87,6 +90,10 @@ type SubSettings struct {
 	UpdateIntervalHours int    `json:"update_interval_hours"`
 	ShuffleEnabled      bool   `json:"shuffle_enabled"`
 	DataVersion         int64  `json:"data_version"`
+	// TLSCertPath and TLSKeyPath are the files that the subscription server uses for HTTPS.
+	// They are empty until a certificate is issued with apply_to_sub; see subtls.go.
+	TLSCertPath string `json:"tls_cert_path"`
+	TLSKeyPath  string `json:"tls_key_path"`
 }
 
 // Host is a client-facing endpoint. It is never encoded directly, because Inbound
@@ -147,12 +154,16 @@ type AuditEntry struct {
 // anonymous clients add entries. The oldest entries are dropped first.
 const maxAuditEntries = 10_000
 
-// MemoryStore keeps all state in memory and is safe for concurrent use. Its
-// contents are lost on restart; PostgreSQL replaces it in a later phase.
+// MemoryStore keeps all state in memory and is safe for concurrent use. With
+// OpenState it also survives restarts; PostgreSQL replaces it in a later phase.
 type MemoryStore struct {
 	now func() time.Time
 
+	persist  *persistence  // nil without OpenState; never changed afterwards
+	revision atomic.Uint64 // counts the changes of everything in the state file
+
 	mu       sync.RWMutex // guards all fields below
+	touched  bool         // whether the current holder of mu has changed something; see touch
 	admins   []*admin
 	users    []*User                     // in creation order; ExpireAt pointees are never mutated
 	byToken  map[[sha256.Size]byte]*User // the same users by hashed SubToken
@@ -253,6 +264,7 @@ func (s *MemoryStore) record(action, resourceType, resourceID string, actor Acto
 	if payload == nil {
 		payload = map[string]any{} // never null in JSON
 	}
+	s.touch()
 	s.auditID++
 	if len(s.audit) >= maxAuditEntries {
 		s.audit = s.audit[1:] // the next reallocation by append frees the entry
@@ -287,7 +299,7 @@ func (s *MemoryStore) CreateUser(in NewUser, actor Actor) (User, error) {
 		IsFreePlan:        in.IsFreePlan,
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	if slices.ContainsFunc(s.users, func(other *User) bool { return other.Username == in.Username }) {
 		return User{}, fmt.Errorf("username %w", errConflict)
 	}
@@ -304,6 +316,7 @@ func (s *MemoryStore) CreateUser(in NewUser, actor Actor) (User, error) {
 // insertUser adds a user whose identifiers are known to be unique. It requires s.mu to
 // be held for writing.
 func (s *MemoryStore) insertUser(u *User) {
+	s.touch()
 	s.users = append(s.users, u)
 	s.byToken[sha256.Sum256([]byte(u.SubToken))] = u
 }
@@ -339,7 +352,7 @@ func (s *MemoryStore) extend(u *User, days int) {
 // ExtendUser shifts the expiry of one user by a number of days.
 func (s *MemoryStore) ExtendUser(id string, days int, actor Actor) (User, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	u := s.find(id)
 	if u == nil {
 		return User{}, fmt.Errorf("user %w", errNotFound)
@@ -359,7 +372,7 @@ func (s *MemoryStore) extendAs(action string, u *User, days int, actor Actor) {
 // BulkExtend shifts the expiry of all users in a squad and returns their number.
 func (s *MemoryStore) BulkExtend(squadID string, days int, actor Actor) (int, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	i := slices.IndexFunc(s.squads, func(squad *Squad) bool { return squad.ID == squadID })
 	if i < 0 {
 		return 0, fmt.Errorf("squad %w", errNotFound)
@@ -391,7 +404,7 @@ func (s *MemoryStore) Host(id string) (Host, error) {
 // the data version in one step.
 func (s *MemoryStore) RecordRelaySwap(hostID string, newIP netip.Addr, actor Actor) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
 	s.record("host.swap_relay_ip", "host", hostID, actor, map[string]any{"new_ip": newIP.String()})
 	s.settings.DataVersion++
 }
@@ -399,7 +412,8 @@ func (s *MemoryStore) RecordRelaySwap(hostID string, newIP netip.Addr, actor Act
 // BumpDataVersion implements ports.CacheInvalidator.
 func (s *MemoryStore) BumpDataVersion(context.Context) (int64, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlock()
+	s.touch()
 	s.settings.DataVersion++
 	return s.settings.DataVersion, nil
 }
