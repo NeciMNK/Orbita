@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -30,9 +31,9 @@ func TestUpdateSubSettings(t *testing.T) {
 	got := call[SubSettings](a, "PUT", "/sub-settings", validSettings, http.StatusOK)
 	want := SubSettings{
 		ProfileTitle: "My VPN", AnnounceText: "Hi\nthere", SupportURL: "https://help.example.com",
-		UpdateIntervalHours: 6, DataVersion: 2, // counted up, not taken from the request
+		UpdateIntervalHours: 6, DataVersion: 2, PerAppMode: "off", PerAppPackages: []string{}, // counted up, not taken from the request
 	}
-	if got != want || a.store.SubSettings() != want {
+	if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(a.store.SubSettings(), want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 	if log := a.store.AuditLog(); len(log) != 1 || log[0].Action != "sub_settings.update" {

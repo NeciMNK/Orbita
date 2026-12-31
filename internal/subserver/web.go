@@ -6,12 +6,16 @@ package subserver
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/NeciMNK/orbita/internal/routingpreset"
 )
 
 // importLink opens a client application with the subscription.
@@ -22,6 +26,9 @@ type importLink struct {
 
 // importLinks builds the deep links. subURL consists of a validated host and a
 // base64url token, so it contains no character that needs escaping in a path.
+//
+// INCY is missing: it documents no link for importing a subscription, so its users copy the
+// link as the guide on the page explains.
 //
 // template.URL turns off the scheme filter of html/template, which knows only web
 // schemes. That is safe because all schemes are constants and the rest is escaped.
@@ -36,7 +43,43 @@ func importLinks(subURL, title string) []importLink {
 	}
 }
 
+// maxRoutingLink bounds the routing deep links. Browsers and Android cut or refuse longer
+// ones; the full configs contain the same rules.
+const maxRoutingLink = 16 << 10
+
+// routingLinks builds the one-click exports of the routing: deep links for apps with
+// separate routing profiles, and complete configs for the others.
+func routingLinks(subURL, title string, preset routingpreset.Preset) (apps, files []importLink) {
+	doc, err := json.Marshal(routingpreset.ToAppRouting(preset, title))
+	if err == nil {
+		profile := base64.StdEncoding.EncodeToString(doc)
+		for _, app := range []struct{ name, scheme string }{{"Happ", "happ"}, {"INCY", "incy"}} {
+			if link := app.scheme + "://routing/onadd/" + profile; len(link) <= maxRoutingLink {
+				apps = append(apps, importLink{app.name, template.URL(link)}) // constant scheme, Base64 payload
+			}
+		}
+	}
+	for _, f := range []struct{ name, format string }{{"Xray", "xray"}, {"Sing-box", "singbox"}, {"Clash / Mihomo", "clash"}} {
+		files = append(files, importLink{f.name, template.URL(subURL + "?format=" + f.format)})
+	}
+	return apps, files
+}
+
+// guideStep explains the setup on one platform.
+type guideStep struct{ Platform, Apps, Text string }
+
+var connectionGuide = []guideStep{
+	{"Android", "Happ, v2rayNG, INCY", "Install one of the apps, then use its import button above. If nothing opens, copy the link and choose \"Import from clipboard\" in the app."},
+	{"iPhone and iPad", "Happ, INCY, Streisand", "Install one of the apps, copy the link, open the app and add it from the clipboard. Allow the VPN configuration when iOS asks."},
+	{"Windows", "v2rayN, Hiddify, Clash Verge", "Copy the link and add it as a subscription. Update the subscription, select the entry named Auto and turn on the system proxy or TUN mode."},
+	{"macOS and Linux", "Hiddify, Clash Verge", "Use the import button, or add the copied link as a profile. Select the entry named Auto and connect."},
+}
+
 type pageData struct {
+	Guide                          []guideStep
+	RoutingApps, RoutingConfigs    []importLink
+	PerAppInclude                  bool
+	PerApp                         []string // empty if split tunneling is off
 	Nonce, Title, Announce, Status string
 	Active                         bool
 	Used, Limit, Remaining         string // Limit is empty if unlimited
@@ -64,6 +107,9 @@ dt { opacity: .7; } dd { margin: 0; text-align: right; }
 .links a, button { display: block; padding: .7rem; border: 0; border-radius: .5rem; background: var(--accent); color: #fff; font: inherit; text-align: center; text-decoration: none; cursor: pointer; }
 input { box-sizing: border-box; width: 100%; padding: .6rem; margin-bottom: .5rem; font: inherit; border: 1px solid var(--line); border-radius: .5rem; }
 button { width: 100%; }
+details { border: 1px solid var(--line); border-radius: .5rem; padding: .6rem 1rem; margin-bottom: .5rem; }
+summary { cursor: pointer; font-weight: 600; }
+.apps { max-height: 16rem; overflow: auto; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -82,6 +128,19 @@ button { width: 100%; }
 <input id="link" readonly value="{{.SubURL}}" aria-label="Subscription link">
 <button id="copy" type="button">Copy link</button>
 <p>This link is personal. Anyone who has it can use your subscription.</p>
+<h2>How to connect</h2>
+{{range .Guide}}<details><summary>{{.Platform}}</summary><p><strong>{{.Apps}}</strong></p><p>{{.Text}}</p></details>
+{{end}}
+<h2>Routing</h2>
+{{if .RoutingApps}}<p>Add the routing rules to an app:</p>
+<div class="links">{{range .RoutingApps}}<a href="{{.URL}}">{{.Name}}</a>{{end}}</div>{{end}}
+<p>Complete configuration including the rules:</p>
+<div class="links">{{range .RoutingConfigs}}<a href="{{.URL}}" download>{{.Name}}</a>{{end}}</div>
+{{if .PerApp}}
+<h2>Apps</h2>
+<p>{{if .PerAppInclude}}Only these Android apps use the VPN:{{else}}These Android apps bypass the VPN:{{end}}</p>
+<ul class="apps">{{range .PerApp}}<li><code>{{.}}</code></li>{{end}}</ul>
+{{end}}
 {{end}}
 {{if .SupportURL}}<p><a href="{{.SupportURL}}" rel="noopener noreferrer">Contact support</a></p>{{end}}
 <script nonce="{{.Nonce}}">
@@ -138,6 +197,9 @@ func formatRemaining(d time.Duration) string {
 // wantsPage reports whether the request comes from a browser. Known VPN clients are
 // excluded even if they accept HTML, as some do because they embed a web view.
 func wantsPage(r *http.Request) bool {
+	if strings.EqualFold(r.URL.Query().Get("format"), formatHTML) {
+		return true
+	}
 	if r.URL.Query().Has("format") || !strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html") {
 		return false
 	}
@@ -155,6 +217,14 @@ func (h *handler) servePage(w http.ResponseWriter, account Account, settings Set
 		Title: settings.ProfileTitle, Announce: settings.AnnounceText, Status: account.Status, Active: account.Active(),
 		Used: formatBytes(account.TrafficUsedBytes), Remaining: "Unlimited",
 		SubURL: subURL, SupportURL: settings.SupportURL, Links: importLinks(subURL, settings.ProfileTitle),
+	}
+	if data.Active {
+		data.Guide = connectionGuide
+		data.RoutingApps, data.RoutingConfigs = routingLinks(subURL, settings.ProfileTitle, h.Source.Catalog(account.ID).Preset)
+		if settings.PerAppMode == PerAppExclude || settings.PerAppMode == PerAppInclude {
+			// Always complete, unlike the header, which may have to cut the list.
+			data.PerApp, data.PerAppInclude = settings.PerAppPackages, settings.PerAppMode == PerAppInclude
+		}
 	}
 	if limit := account.TrafficLimitBytes; limit > 0 {
 		data.Limit = formatBytes(limit)

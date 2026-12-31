@@ -22,6 +22,9 @@ type EventSink func(event webhooks.Event, data any)
 // announced remembers which states of a user have been published already.
 type announced struct {
 	expired, limited bool
+	// remindedFor is the expiry (Unix time) of which the user was reminded. After an
+	// extension it differs from the new expiry, so the next reminder is due again.
+	remindedFor int64
 }
 
 // OnEvent sets the receiver of all events. Without one they are discarded.
@@ -48,15 +51,19 @@ func (s *MemoryStore) publishUser(event webhooks.Event, u *User, extra map[strin
 	s.publish(event, data)
 }
 
-// WatchLifecycle publishes user.expired and user.traffic_exceeded until ctx ends. Both
-// happen by the passing of time or by node reports, so no request could publish them.
+// WatchLifecycle does everything that happens by the passing of time or by node reports, so
+// that no request could do it, until ctx ends: it publishes user.expired and
+// user.traffic_exceeded, starts a new traffic period each month, and moves expired users to
+// the free plan if that is enabled.
 func (s *MemoryStore) WatchLifecycle(ctx context.Context) {
 	ticker := time.NewTicker(lifecycleInterval)
 	defer ticker.Stop()
 	for {
+		s.rollTraffic() // at once, as the month may have changed while the panel was off
 		select {
 		case <-ticker.C:
-			s.announceLifecycle()
+			s.announceLifecycle() // before the downgrade, which ends the expired state
+			s.sweepExpired()
 		case <-ctx.Done():
 			return
 		}
@@ -87,5 +94,5 @@ func (s *MemoryStore) announceLifecycle() {
 // lifecycle returns the states that u is in. It requires s.mu to be held.
 func (s *MemoryStore) lifecycle(u *User) announced {
 	status := s.effective(u).Status
-	return announced{expired: status == StatusExpired, limited: status == StatusLimited}
+	return announced{expired: status == StatusExpired, limited: status == StatusLimited, remindedFor: s.announced[u.ID].remindedFor}
 }

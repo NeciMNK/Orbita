@@ -208,6 +208,63 @@ func (c *Cloudflare) findRecord(ctx context.Context, collection string, record p
 	return id, nil
 }
 
+// maxListedRecords is the page size of ReplaceARecords. More addresses than this under one
+// name do not fit into a DNS answer anyway.
+const maxListedRecords = 100
+
+// ReplaceARecords makes the A records of a name equal to the given addresses. It adds before
+// it removes, so the name resolves at every moment, and it leaves records that already have
+// a wanted address untouched. AAAA records are not managed.
+func (c *Cloudflare) ReplaceARecords(ctx context.Context, zoneID, name string, ips []netip.Addr) error {
+	if len(ips) == 0 {
+		return errors.New("cloudflare: refusing to remove all addresses of a name")
+	}
+	wanted := make(map[string]bool, len(ips))
+	for _, ip := range ips {
+		if err := checkRecord(ports.ARecord{ZoneID: zoneID, Name: name, IP: ip, TTL: ports.RelayRecordTTL}); err != nil {
+			return fmt.Errorf("cloudflare: %w", err)
+		}
+		wanted[ip.String()] = true
+	}
+	collection := "/zones/" + zoneID + "/dns_records"
+	query := url.Values{"type": {"A"}, "name": {name}, "per_page": {fmt.Sprint(maxListedRecords)}}
+	var found []cloudflareRecord
+	if err := c.call(ctx, http.MethodGet, collection+"?"+query.Encode(), nil, &found); err != nil {
+		return err
+	}
+	var obsolete []string
+	for _, r := range found {
+		if r.Type != "A" || !strings.EqualFold(r.Name, name) {
+			continue
+		}
+		if wanted[r.Content] {
+			delete(wanted, r.Content)
+			continue
+		}
+		if !cloudflareIDPattern.MatchString(r.ID) {
+			return errors.New("cloudflare: unexpected record ID in the response")
+		}
+		obsolete = append(obsolete, r.ID)
+	}
+	for _, ip := range ips { // in the given order, which keeps the calls predictable
+		if !wanted[ip.String()] {
+			continue
+		}
+		delete(wanted, ip.String())
+		if err := c.call(ctx, http.MethodPost, collection, cloudflareRecord{
+			Type: "A", Name: name, Content: ip.String(), TTL: ports.RelayRecordTTL,
+		}, new(cloudflareRecord)); err != nil {
+			return err
+		}
+	}
+	for _, id := range obsolete {
+		if err := c.call(ctx, http.MethodDelete, collection+"/"+id, nil, new(cloudflareRecord)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // call sends one API request and decodes the result field of the response into result.
 func (c *Cloudflare) call(ctx context.Context, method, path string, body, result any) error {
 	var reader io.Reader

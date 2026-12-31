@@ -12,7 +12,7 @@ import (
 
 func testPlan() Plan {
 	return Plan{
-		Interface: "eth0", LinkMbps: 1000, Groups: []GroupSpeedLimit{{GroupID: "free", MaxMbps: 200}},
+		Interface: "eth0", LinkMbps: 1000, Groups: []GroupSpeedLimit{{GroupID: "free", GuaranteedMbps: 200, FloatingCapMbps: 200}},
 		Clients: []Client{
 			{
 				Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("2001:db8::1")},
@@ -67,7 +67,7 @@ func TestCommandsReject(t *testing.T) {
 	for name, change := range map[string]func(*Plan){
 		"no interface": func(p *Plan) { p.Interface = "" }, "option": func(p *Plan) { p.Interface = "-force" },
 		"words": func(p *Plan) { p.Interface = "eth0 root" }, "long interface": func(p *Plan) { p.Interface = strings.Repeat("a", 16) },
-		"link": func(p *Plan) { p.LinkMbps = 0 }, "group limit": func(p *Plan) { p.Groups[0].MaxMbps = 0 },
+		"link": func(p *Plan) { p.LinkMbps = 0 }, "group limit": func(p *Plan) { p.Groups[0].FloatingCapMbps = 0 },
 		"double group":  func(p *Plan) { p.Groups = append(p.Groups, p.Groups[0]) },
 		"unknown group": func(p *Plan) { p.Clients[1].GroupID = "x" }, "tier": func(p *Plan) { p.Clients[0].Tier.MinMbps = 60 },
 		"no address": func(p *Plan) { p.Clients[0].Addresses = nil }, "zero address": func(p *Plan) { p.Clients[0].Addresses[0] = netip.Addr{} },

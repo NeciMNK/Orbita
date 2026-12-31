@@ -117,16 +117,33 @@ func (s *server) joinNode(w http.ResponseWriter, r *http.Request) {
 	if !s.readJSON(w, r, &req) {
 		return
 	}
+	req.RemoteIP = s.clientIP(r)
 	resp, err := s.Nodes.Enroll(req)
 	if err != nil {
 		s.writeNodeError(w, err)
 		return
 	}
-	s.Store.recordNode("node.join", resp.NodeID, Actor{IP: s.clientIP(r)}, map[string]any{"name": resp.NodeName})
+	s.Store.recordNode("node.join", resp.NodeID, Actor{IP: req.RemoteIP}, map[string]any{"name": resp.NodeName})
 	// A token can create the node. Assign its routing before the agent fetches a config,
 	// which saves a restart of Xray right after the start.
 	s.Routing.Reconcile()
 	s.writeJSON(w, http.StatusOK, resp)
+}
+
+// probePeer asks other nodes to check a node. Nodes only poll the master, so the answer names
+// the peers, and the results follow in the node list after some seconds.
+func (s *server) probePeer(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.pathID(w, r)
+	if !ok {
+		return
+	}
+	peers, err := s.Nodes.ProbePeer(id)
+	if err != nil {
+		s.writeNodeError(w, err)
+		return
+	}
+	s.Store.recordNode("node.probe_peer", id, s.actor(r), map[string]any{"peers": len(peers)})
+	s.writeJSON(w, http.StatusAccepted, map[string]any{"node_id": id, "peer_ids": peers})
 }
 
 func (s *server) getInstallScript(w http.ResponseWriter, _ *http.Request) {
@@ -198,7 +215,8 @@ func (s *server) writeNodeError(w http.ResponseWriter, err error) {
 		status = http.StatusUnauthorized
 	case errors.Is(err, nodecontrol.ErrNotFound):
 		status = http.StatusNotFound
-	case errors.Is(err, nodecontrol.ErrNameTaken), errors.Is(err, nodecontrol.ErrTooManyTokens):
+	case errors.Is(err, nodecontrol.ErrNameTaken), errors.Is(err, nodecontrol.ErrTooManyTokens),
+		errors.Is(err, nodecontrol.ErrCannotProbe):
 		status = http.StatusConflict
 	case errors.Is(err, nodecontrol.ErrNoEndpoints):
 		status = http.StatusServiceUnavailable
@@ -233,6 +251,8 @@ func (s *MemoryStore) AddTraffic(traffic []nodecontrol.UserTraffic) {
 	}
 	for _, t := range traffic {
 		if u := byID[t.User]; u != nil {
+			u.TrafficUploadBytes = nodecontrol.AddBytes(u.TrafficUploadBytes, t.UplinkBytes)
+			u.TrafficDownloadBytes = nodecontrol.AddBytes(u.TrafficDownloadBytes, t.DownlinkBytes)
 			u.TrafficUsedBytes = nodecontrol.AddBytes(u.TrafficUsedBytes, nodecontrol.AddBytes(t.UplinkBytes, t.DownlinkBytes))
 		}
 	}

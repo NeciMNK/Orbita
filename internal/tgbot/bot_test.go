@@ -127,6 +127,30 @@ func (b *fakeBackend) Invite(context.Context, int64) (string, time.Time, error) 
 	return "", time.Time{}, errors.New("internal detail")
 }
 
+func (b *fakeBackend) BroadcastGroups(context.Context) ([]Group, error) {
+	return nil, nil
+}
+
+func (b *fakeBackend) StartBroadcast(context.Context, int64, []string) ([]int64, error) {
+	return nil, nil
+}
+
+func (b *fakeBackend) SetReminder(context.Context, int64, int) error {
+	return nil
+}
+
+func (b *fakeBackend) DueReminders(context.Context) ([]Reminder, error) {
+	return nil, nil
+}
+
+func (b *fakeBackend) ReminderSent(context.Context, Reminder) error {
+	return nil
+}
+
+func (b *fakeBackend) AnswerPinOutage(context.Context, int64, string, bool) error {
+	return nil
+}
+
 // startBot runs a bot until the end of the test and returns its log.
 func startBot(t *testing.T, opts Options) *bytes.Buffer {
 	t.Helper()

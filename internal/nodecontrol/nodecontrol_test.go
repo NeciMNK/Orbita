@@ -475,6 +475,10 @@ func TestNodeStatusAndTopology(t *testing.T) {
 		t.Errorf("unexpected topology: %+v", topology)
 	}
 	h.clock.t = h.clock.t.Add(offlineAfter + time.Second)
+	if status() != StatusOnline || h.Nodes()[0].UnreachableSince == nil {
+		t.Errorf("node within the hold time is %s", status())
+	}
+	h.clock.t = h.clock.t.Add(DefaultDownHold)
 	if status() != StatusOffline {
 		t.Errorf("silent node is %s", status())
 	}

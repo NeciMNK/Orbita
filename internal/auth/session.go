@@ -40,6 +40,7 @@ const (
 	PermSettings                                // change how the panel itself reaches the internet
 	PermDeleteCertificate                       // delete a TLS certificate with its private key
 	PermRestoreNode                             // hand the identity of a lost node to a new server
+	PermResetTraffic                            // zero the traffic counters of all users
 )
 
 // Can reports whether the role grants a permission. Unknown roles and
@@ -52,7 +53,7 @@ const (
 // the bundle for restoring a node, whose holder can take the place of an existing node.
 func (r Role) Can(p Permission) bool {
 	switch p {
-	case PermCluster, PermImport, PermSettings, PermDeleteCertificate, PermRestoreNode:
+	case PermCluster, PermImport, PermSettings, PermDeleteCertificate, PermRestoreNode, PermResetTraffic:
 		return r == RoleOwner
 	case PermRead:
 		return r == RoleOwner || r == RoleOperator || r == RoleViewer

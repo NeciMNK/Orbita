@@ -268,14 +268,30 @@ func (n HomeNetwork) InterfaceName() string {
 	return "ohn-" + shortHash(n.ID)
 }
 
+// RoutingTable returns the dedicated Linux routing table number (28000..28999) used to
+// isolate OpenVPN and L2TP home-network routes from the gateway host's main routing table.
+// Returns 0 for WireGuard, which runs inside Xray without touching kernel routes.
+func (n HomeNetwork) RoutingTable() int {
+	if n.TunnelType == TunnelWireGuard {
+		return 0
+	}
+	sum := sha256.Sum256([]byte(n.ID))
+	slot := (int(sum[0])<<8 | int(sum[1])) % 1000
+	return 28000 + slot
+}
+
 // outbound returns the Xray outbound that leads into the network.
 func (n HomeNetwork) outbound() map[string]any {
 	if n.TunnelType != TunnelWireGuard {
 		return map[string]any{
 			"tag": n.outboundTag(), "protocol": "freedom",
-			// Binding to the device makes connections fail while the tunnel is down. Without it
-			// they would follow the default route and reach a stranger's private network.
-			"streamSettings": map[string]any{"sockopt": map[string]any{"interface": n.InterfaceName()}},
+			// Binding to the device and marking packets with the network's routing table
+			// keeps home-network routes out of the gateway's main routing table and ensures
+			// traffic fails closed while the tunnel is down instead of leaking to the LAN.
+			"streamSettings": map[string]any{"sockopt": map[string]any{
+				"interface": n.InterfaceName(),
+				"mark":      n.RoutingTable(),
+			}},
 		}
 	}
 	peer := map[string]any{
@@ -353,15 +369,29 @@ func (n HomeNetwork) renderOpenVPN() (File, error) {
 }
 
 func (n HomeNetwork) renderL2TP() []File {
-	dev, c := n.InterfaceName(), n.Config
+	dev, c, table := n.InterfaceName(), n.Config, n.RoutingTable()
 	options := "/etc/ppp/options." + dev
 	var routes strings.Builder
+	hasV4, hasV6 := false, false
 	for _, p := range n.prefixes() {
 		family := "-4"
 		if p.Addr().Is6() {
 			family = "-6"
+			hasV6 = true
+		} else {
+			hasV4 = true
 		}
-		fmt.Fprintf(&routes, "ip %s route replace %s dev %s\n", family, p, dev)
+		// Place home-network routes in the dedicated routing table so the gateway host
+		// keeps its own LAN routes even when CIDRs overlap with the home network.
+		fmt.Fprintf(&routes, "ip %s route replace %s dev %s table %d\n", family, p, dev, table)
+	}
+	if hasV4 {
+		fmt.Fprintf(&routes, "ip -4 rule del fwmark %d lookup %d 2>/dev/null || true\n", table, table)
+		fmt.Fprintf(&routes, "ip -4 rule add fwmark %d lookup %d\n", table, table)
+	}
+	if hasV6 {
+		fmt.Fprintf(&routes, "ip -6 rule del fwmark %d lookup %d 2>/dev/null || true\n", table, table)
+		fmt.Fprintf(&routes, "ip -6 rule add fwmark %d lookup %d\n", table, table)
 	}
 	return []File{
 		{Path: "/etc/ipsec.d/" + dev + ".conf", Content: fmt.Sprintf(`conn %s

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
 )
 
 // Handler returns the HTTP handler of the mTLS node listener.
@@ -18,6 +19,10 @@ func (h *Hub) Handler(logger *slog.Logger) http.Handler {
 	mux.Handle("POST "+PathTraffic, nodeEndpoint(logger, h.RecordTraffic))
 	return mux
 }
+
+// remoteAware is a request that wants to know the address of the agent. The listener ends TLS
+// itself, so there is no proxy in between whose address would appear instead.
+type remoteAware interface{ setRemoteIP(ip string) }
 
 // nodeEndpoint adapts a hub method to HTTP: it extracts the client certificate,
 // decodes the request and encodes the result.
@@ -34,6 +39,11 @@ func nodeEndpoint[Req, Resp any](logger *slog.Logger, call func(*x509.Certificat
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxMessageBytes)).Decode(&req); err != nil {
 			http.Error(w, "invalid request body", http.StatusBadRequest)
 			return
+		}
+		if aware, ok := any(&req).(remoteAware); ok {
+			if addr, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+				aware.setRemoteIP(addr.Addr().Unmap().WithZone("").String())
+			}
 		}
 		resp, err := call(cert, req)
 		if err != nil {

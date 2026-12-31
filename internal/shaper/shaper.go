@@ -46,7 +46,13 @@ type SpeedTier struct {
 	Name    string `json:"name"`
 	MinMbps int    `json:"min_mbps"` // guaranteed when the link is busy; 0 means none
 	MaxMbps int    `json:"max_mbps"` // ceiling; 0 means unlimited
+	// MonthlySurchargeCents is added per 30 days to the price of the plan of a user who has
+	// this tier in addition to the plan. It is in the currency of the plan.
+	MonthlySurchargeCents int64 `json:"monthly_surcharge_cents"`
 }
+
+// maxSurchargeCents equals billing.MaxAmountCents.
+const maxSurchargeCents = 100_000_000_000
 
 // Validate checks the name and the rates.
 func (t SpeedTier) Validate() error {
@@ -59,14 +65,30 @@ func (t SpeedTier) Validate() error {
 		return fmt.Errorf("min_mbps and max_mbps must be between 0 and %d", MaxMbps)
 	case t.MaxMbps > 0 && t.MinMbps > t.MaxMbps:
 		return errors.New("min_mbps must not exceed max_mbps")
+	case t.MonthlySurchargeCents < 0 || t.MonthlySurchargeCents > maxSurchargeCents:
+		return fmt.Errorf("monthly_surcharge_cents must be between 0 and %d", int64(maxSurchargeCents))
 	}
 	return nil
 }
 
-// GroupSpeedLimit caps the total speed of all members of a group, such as a squad.
+// GroupSpeedLimit limits the total speed of all members of a group, such as a squad. The group
+// always gets its guaranteed rate and may borrow unused capacity of the link up to the
+// floating cap.
 type GroupSpeedLimit struct {
-	GroupID string `json:"group_id"`
-	MaxMbps int    `json:"max_mbps"`
+	GroupID         string `json:"group_id"`
+	GuaranteedMbps  int    `json:"guaranteed_mbps"`   // 0 means that nothing is reserved
+	FloatingCapMbps int    `json:"floating_cap_mbps"` // at least 1
+}
+
+// Validate checks the rates.
+func (g GroupSpeedLimit) Validate() error {
+	switch {
+	case g.FloatingCapMbps < 1 || g.FloatingCapMbps > MaxMbps:
+		return fmt.Errorf("floating_cap_mbps must be between 1 and %d", MaxMbps)
+	case g.GuaranteedMbps < 0 || g.GuaranteedMbps > g.FloatingCapMbps:
+		return errors.New("guaranteed_mbps must be between 0 and floating_cap_mbps")
+	}
+	return nil
 }
 
 // Client is a shaped user on a node.
@@ -105,8 +127,8 @@ func (p Plan) validate() error {
 		if g.GroupID == "" || groups[g.GroupID] {
 			return errors.New("shaper: group IDs must be unique and not empty")
 		}
-		if g.MaxMbps < 1 || g.MaxMbps > MaxMbps {
-			return fmt.Errorf("shaper: limit of group %q must be between 1 and %d Mbit/s", g.GroupID, MaxMbps)
+		if err := g.Validate(); err != nil {
+			return fmt.Errorf("shaper: group %q: %w", g.GroupID, err)
 		}
 		groups[g.GroupID] = true
 	}
@@ -163,8 +185,9 @@ func Commands(p Plan) ([][]string, error) {
 	minor := firstMinor
 	groups := make(map[string]int, len(p.Groups))
 	for _, g := range p.Groups {
-		limit := min(g.MaxMbps, p.LinkMbps)
-		class(rootMinor, minor, limit, limit)
+		limit := min(g.FloatingCapMbps, p.LinkMbps)
+		// As for clients, HTB does not accept a rate of 0.
+		class(rootMinor, minor, min(max(g.GuaranteedMbps, 1), limit), limit)
 		groups[g.GroupID] = minor
 		minor++
 	}

@@ -34,6 +34,8 @@ var (
 	ErrPlanNotFound   = errors.New("plan not found")
 	ErrCreditCooldown = errors.New("credit was already used within the last 30 days")
 	ErrFreePlanUsed   = errors.New("the free plan was already issued to this Telegram account")
+	// ErrDuplicateRef means that a payment with this external reference is already booked.
+	ErrDuplicateRef = errors.New("a payment with this external_ref already exists")
 )
 
 // currencyPattern is the form of ISO 4217 codes. The list itself is not checked, so no
@@ -90,7 +92,18 @@ type LedgerEntry struct {
 	PlanID      string    `json:"plan_id"` // empty if no plan is involved
 	Note        string    `json:"note"`
 	CreatedAt   time.Time `json:"created_at"`
+	// ExternalRef is the ID of a payment at its provider. At most one entry has it, so that a
+	// provider can repeat a notification without crediting it twice.
+	ExternalRef string `json:"external_ref,omitempty"`
+	// TermDays is the extension that came with the payment.
+	TermDays int `json:"term_days,omitempty"`
 }
+
+// refPattern allows the IDs of all common providers, but no spaces or control characters.
+var refPattern = regexp.MustCompile(`^[!-~]{1,128}$`)
+
+// ValidRef reports whether a text can be an ExternalRef.
+func ValidRef(ref string) bool { return refPattern.MatchString(ref) }
 
 // Validate checks everything except the ID, the time and whether user and plan exist.
 func (e LedgerEntry) Validate() error {
@@ -103,6 +116,10 @@ func (e LedgerEntry) Validate() error {
 		return fmt.Errorf("%w: currency must be a three-letter upper-case code", ErrInvalid)
 	case !printable(e.Note) || utf8.RuneCountInString(e.Note) > maxNoteLength:
 		return fmt.Errorf("%w: note must be at most %d printable characters", ErrInvalid, maxNoteLength)
+	case e.ExternalRef != "" && !ValidRef(e.ExternalRef):
+		return fmt.Errorf("%w: external_ref must be 1-128 printable ASCII characters without spaces", ErrInvalid)
+	case e.TermDays < 0 || e.TermDays > maxDurationDays:
+		return fmt.Errorf("%w: term_days must be between 0 and %d", ErrInvalid, maxDurationDays)
 	}
 	return nil
 }
@@ -131,6 +148,7 @@ type Ledger struct {
 	plans   []Plan           // in creation order
 	entries []LedgerEntry    // oldest first
 	totals  map[string]Total // by currency
+	refs    map[string]int   // index in entries by ExternalRef
 }
 
 // AddPlan stores a valid plan with a unique name. The caller assigns the ID.
@@ -197,13 +215,34 @@ func (l *Ledger) findPlan(match func(Plan) bool) (Plan, bool) {
 	return Plan{}, false
 }
 
-// AddEntry books a valid entry. The caller assigns the ID and the time.
+// EntryByRef returns the entry of an external payment.
+func (l *Ledger) EntryByRef(ref string) (LedgerEntry, bool) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	i, ok := l.refs[ref]
+	if !ok {
+		return LedgerEntry{}, false
+	}
+	return l.entries[i], true
+}
+
+// AddEntry books a valid entry, or returns ErrDuplicateRef. The caller assigns the ID and the
+// time.
 func (l *Ledger) AddEntry(e LedgerEntry) error {
 	if err := e.Validate(); err != nil {
 		return err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if e.ExternalRef != "" {
+		if _, exists := l.refs[e.ExternalRef]; exists {
+			return ErrDuplicateRef
+		}
+		if l.refs == nil {
+			l.refs = make(map[string]int)
+		}
+		l.refs[e.ExternalRef] = len(l.entries)
+	}
 	if l.totals == nil {
 		l.totals = make(map[string]Total)
 	}

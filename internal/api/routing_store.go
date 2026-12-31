@@ -1,8 +1,9 @@
 package api
 
-// This file holds the store operations for server-side routing and speed tiers. None of
-// them raises the data version of the subscriptions, because clients do not see on
-// which node their traffic leaves the cluster.
+// This file holds the store operations for server-side routing and speed tiers. Fixed exits
+// and the list of AI domains raise the data version of the subscriptions, because the
+// auto-selector follows them. The others do not: clients do not see on which node their
+// traffic leaves the cluster.
 
 import (
 	"fmt"
@@ -92,8 +93,8 @@ func (s *MemoryStore) CreateFixedExit(f routing.FixedExit, actor Actor) (routing
 	}
 	f.ID = newUUID()
 	s.fixedExits = append(s.fixedExits, f)
-	s.record("fixed_exit.create", "fixed_exit", f.ID, actor,
-		map[string]any{"user_id": f.UserID, "squad_id": f.SquadID, "exit_node_id": f.ExitNodeID})
+	s.changed("fixed_exit.create", "fixed_exit", f.ID, actor,
+		map[string]any{"user_id": f.UserID, "squad_id": f.SquadID, "exit_node_id": f.ExitNodeID, "ai_only": f.AIOnly})
 	return f, nil
 }
 
@@ -106,7 +107,7 @@ func (s *MemoryStore) DeleteFixedExit(id string, actor Actor) error {
 		return fmt.Errorf("fixed exit %w", errNotFound)
 	}
 	s.fixedExits = slices.Delete(s.fixedExits, i, i+1)
-	s.record("fixed_exit.delete", "fixed_exit", id, actor, nil)
+	s.changed("fixed_exit.delete", "fixed_exit", id, actor, nil)
 	return nil
 }
 
@@ -122,7 +123,7 @@ func (s *MemoryStore) UpdateAIDomains(config routing.AIDomainConfig, actor Actor
 	s.mu.Lock()
 	defer s.unlock()
 	s.aiDomains = config
-	s.record("ai_domains.update", "ai_domains", "", actor, map[string]any{
+	s.changed("ai_domains.update", "ai_domains", "", actor, map[string]any{
 		"enabled": config.Enabled, "domains": len(config.Domains), "primary_node_id": config.PrimaryNodeID,
 		"primary_country": config.PrimaryCountry, "fallback_node_ids": config.FallbackNodeIDs,
 	})
@@ -175,7 +176,7 @@ func (s *MemoryStore) CreateSpeedTier(t shaper.SpeedTier, actor Actor) (shaper.S
 	t.ID = newUUID()
 	s.speedTiers = append(s.speedTiers, t)
 	s.record("speed_tier.create", "speed_tier", t.ID, actor,
-		map[string]any{"name": t.Name, "min_mbps": t.MinMbps, "max_mbps": t.MaxMbps})
+		map[string]any{"name": t.Name, "min_mbps": t.MinMbps, "max_mbps": t.MaxMbps, "monthly_surcharge_cents": t.MonthlySurchargeCents})
 	return t, nil
 }
 
@@ -189,7 +190,12 @@ func (s *MemoryStore) DeleteSpeedTier(id string, actor Actor) error {
 	}
 	name := s.speedTiers[i].Name
 	s.speedTiers = slices.Delete(s.speedTiers, i, i+1)
-	s.ledger.ClearSpeedTier(id) // plans must not refer to a tier that is gone
+	s.ledger.ClearSpeedTier(id) // plans and users must not refer to a tier that is gone
+	for _, u := range s.users {
+		if u.SpeedTierID == id {
+			u.SpeedTierID = ""
+		}
+	}
 	s.record("speed_tier.delete", "speed_tier", id, actor, map[string]any{"name": name})
 	return nil
 }
@@ -203,6 +209,10 @@ func (s *MemoryStore) routingState(nodes []routing.Node) (routing.State, error) 
 	state := routing.State{
 		Nodes: nodes, Cascades: slices.Clone(s.cascades), FixedExits: slices.Clone(s.fixedExits),
 		SquadMembers: make(map[string][]string), AI: s.aiDomains, Warp: maps.Clone(s.warp),
+		SwitchedUsers: make(map[string]bool, len(s.pinSwitches)),
+	}
+	for id := range s.pinSwitches {
+		state.SwitchedUsers[id] = true
 	}
 	for _, f := range s.fixedExits {
 		for _, squad := range s.squads {

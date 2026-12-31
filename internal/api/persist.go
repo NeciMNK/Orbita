@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/NeciMNK/orbita/internal/acme"
+	"github.com/NeciMNK/orbita/internal/alerts"
 	"github.com/NeciMNK/orbita/internal/atomicfile"
 	"github.com/NeciMNK/orbita/internal/backup"
 	"github.com/NeciMNK/orbita/internal/billing"
@@ -100,6 +101,9 @@ type stateDocument struct {
 	Announced map[string]announcedRecord `json:"announced"` // by user ID
 	Webhooks  []webhookRecord            `json:"webhooks"`
 
+	TrafficHistory []billing.UserTrafficPeriod `json:"traffic_history"`
+	Alerts         *alerts.Config              `json:"alerts"`
+
 	Nodes        []nodecontrol.NodeRecord `json:"nodes"`
 	Certificates []acme.Certificate       `json:"certificates"` // for information, see above
 	ProxyConfig  *netproxy.Config         `json:"proxy_config"` // likewise, with a masked password
@@ -132,6 +136,8 @@ type squadRecord struct {
 	Name            string   `json:"name"`
 	RoutingPresetID string   `json:"routing_preset_id"`
 	IsDefaultFree   bool     `json:"is_default_free"`
+	GuaranteedMbps  int      `json:"guaranteed_mbps"`
+	FloatingCapMbps int      `json:"floating_cap_mbps"`
 	UserIDs         []string `json:"user_ids"`
 }
 
@@ -141,6 +147,7 @@ type routingRecord struct {
 	ServiceLinks []serviceLinkRecord           `json:"service_links"`
 	AIPolicy     *routing.AIDomainConfig       `json:"ai_policy"`
 	WarpPolicy   map[string]routing.WarpConfig `json:"warp_policy"` // by node ID
+	PinSwitches  map[string]string             `json:"pin_switches"`
 }
 
 // serviceLinkRecord includes the credentials, which routing.ServiceLink hides from JSON.
@@ -165,6 +172,11 @@ type billingRecord struct {
 	// Credits and FreePlanClaims keep a restart from granting either a second time.
 	Credits        map[string]time.Time `json:"credits"` // by user ID
 	FreePlanClaims []int64              `json:"free_plan_claims"`
+	Settings       BillingSettings      `json:"settings"`
+	// TrafficPeriod is the month of the current counters. Without it, a panel that was off at
+	// the end of a month would miss the reset.
+	TrafficPeriod string                    `json:"traffic_period"`
+	Downgraded    map[string]downgradedUser `json:"downgraded"`
 }
 
 type inviteRecord struct {
@@ -174,8 +186,9 @@ type inviteRecord struct {
 }
 
 type announcedRecord struct {
-	Expired bool `json:"expired"`
-	Limited bool `json:"limited"`
+	Expired     bool  `json:"expired"`
+	Limited     bool  `json:"limited"`
+	RemindedFor int64 `json:"reminded_for,omitempty"`
 }
 
 type webhookRecord struct {
@@ -285,6 +298,7 @@ func (s *MemoryStore) restore(doc *stateDocument) error {
 	}
 	for _, r := range doc.Squads {
 		squad := &Squad{ID: r.ID, Name: r.Name, RoutingPresetID: r.RoutingPresetID, IsDefaultFree: r.IsDefaultFree,
+			GuaranteedMbps: r.GuaranteedMbps, FloatingCapMbps: r.FloatingCapMbps,
 			members: make(map[string]bool, len(r.UserIDs))}
 		for _, id := range r.UserIDs {
 			squad.members[id] = true
@@ -298,7 +312,7 @@ func (s *MemoryStore) restore(doc *stateDocument) error {
 		}
 		s.hosts = append(s.hosts, Host(h))
 	}
-	s.presets, s.settings = doc.RoutingPresets, *doc.SubSettings
+	s.presets, s.settings = doc.RoutingPresets, doc.SubSettings.withDefaults()
 
 	s.cascades, s.fixedExits, s.aiDomains = doc.Routing.Cascades, doc.Routing.FixedExits, *doc.Routing.AIPolicy
 	for i := range s.cascades {
@@ -308,6 +322,7 @@ func (s *MemoryStore) restore(doc *stateDocument) error {
 		s.serviceLinks[link.ExitNodeID] = routing.ServiceLink(link)
 	}
 	maps.Copy(s.warp, doc.Routing.WarpPolicy)
+	maps.Copy(s.pinSwitches, doc.Routing.PinSwitches)
 	s.speedTiers = doc.Shaper.SpeedTiers
 	s.homeNetworks, s.accessRules = doc.HomeNetworks, doc.HomeAccessRules
 
@@ -316,11 +331,23 @@ func (s *MemoryStore) restore(doc *stateDocument) error {
 	}
 	s.credit.Restore(doc.Billing.Credits)
 	s.freePlans.Restore(doc.Billing.FreePlanClaims)
+	if err := s.traffic.Restore(doc.TrafficHistory); err != nil {
+		return err
+	}
+	s.billingSettings, s.trafficPeriod = doc.Billing.Settings, doc.Billing.TrafficPeriod
+	maps.Copy(s.downgraded, doc.Billing.Downgraded)
+	if doc.Alerts != nil { // missing in files of older versions
+		config, err := doc.Alerts.Normalize()
+		if err != nil {
+			return fmt.Errorf("alerts: %w", err)
+		}
+		s.alertConfig = config
+	}
 	for _, inv := range doc.Invites {
 		s.invites[inv.Code] = invite{inviterID: inv.InviterID, expiresAt: inv.ExpiresAt}
 	}
 	for id, state := range doc.Announced {
-		s.announced[id] = announced{expired: state.Expired, limited: state.Limited}
+		s.announced[id] = announced{expired: state.Expired, limited: state.Limited, remindedFor: state.RemindedFor}
 	}
 	s.audit = doc.AuditLogs
 	if n := len(s.audit); n > 0 {
@@ -379,6 +406,7 @@ func (s *MemoryStore) collect(doc *stateDocument) {
 	for _, squad := range s.squads {
 		doc.Squads = append(doc.Squads, squadRecord{
 			ID: squad.ID, Name: squad.Name, RoutingPresetID: squad.RoutingPresetID, IsDefaultFree: squad.IsDefaultFree,
+			GuaranteedMbps: squad.GuaranteedMbps, FloatingCapMbps: squad.FloatingCapMbps,
 			UserIDs: append([]string{}, slices.Sorted(maps.Keys(squad.members))...),
 		})
 	}
@@ -391,6 +419,7 @@ func (s *MemoryStore) collect(doc *stateDocument) {
 	doc.Routing = routingRecord{
 		Cascades: append([]routing.Cascade{}, s.cascades...), FixedExits: append([]routing.FixedExit{}, s.fixedExits...),
 		ServiceLinks: make([]serviceLinkRecord, 0, len(s.serviceLinks)), AIPolicy: &ai, WarpPolicy: maps.Clone(s.warp),
+		PinSwitches: maps.Clone(s.pinSwitches),
 	}
 	for _, link := range s.serviceLinks {
 		doc.Routing.ServiceLinks = append(doc.Routing.ServiceLinks, serviceLinkRecord(link))
@@ -402,6 +431,10 @@ func (s *MemoryStore) collect(doc *stateDocument) {
 
 	doc.Billing.Plans, doc.Billing.LedgerEntries = s.ledger.Export()
 	doc.Billing.Credits, doc.Billing.FreePlanClaims = s.credit.Export(), s.freePlans.Export()
+	doc.Billing.Settings, doc.Billing.TrafficPeriod = s.billingSettings, s.trafficPeriod
+	doc.Billing.Downgraded = maps.Clone(s.downgraded)
+	config := s.alertConfig
+	doc.TrafficHistory, doc.Alerts = s.traffic.Export(), &config
 	doc.Invites = make([]inviteRecord, 0, len(s.invites))
 	for code, inv := range s.invites {
 		doc.Invites = append(doc.Invites, inviteRecord{Code: code, InviterID: inv.inviterID, ExpiresAt: inv.expiresAt})
@@ -409,7 +442,7 @@ func (s *MemoryStore) collect(doc *stateDocument) {
 	doc.Announced = make(map[string]announcedRecord)
 	for id, state := range s.announced {
 		if state != (announced{}) {
-			doc.Announced[id] = announcedRecord{Expired: state.expired, Limited: state.limited}
+			doc.Announced[id] = announcedRecord{Expired: state.expired, Limited: state.limited, RemindedFor: state.remindedFor}
 		}
 	}
 	doc.AuditLogs = append([]AuditEntry{}, s.audit[max(0, len(s.audit)-maxStoredAudit):]...)

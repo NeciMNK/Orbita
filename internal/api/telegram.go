@@ -10,7 +10,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"time"
@@ -110,16 +109,10 @@ func (b *TelegramBackend) Start(_ context.Context, telegramID int64, code string
 	u := &User{
 		ID: newUUID(), Username: username, VLESSUUID: newUUID(), SubToken: newSubToken(), Status: StatusActive,
 		ExpireAt: &expireAt, TrafficLimitBytes: plan.TrafficLimitBytes, IsFreePlan: true, TelegramID: telegramID,
+		PlanID: plan.ID,
 	}
 	s.insertUser(u)
-	for _, squad := range s.squads {
-		if squad.IsDefaultFree {
-			// Copy on write: copies of the squad may share the old map; see insertSquad.
-			members := maps.Clone(squad.members)
-			members[u.ID] = true
-			squad.members = members
-		}
-	}
+	s.setSquads(u.ID, func(squad *Squad) bool { return squad.IsDefaultFree })
 	details["username"], details["plan_id"] = username, plan.ID
 	s.record("user.create", "user", u.ID, telegramActor(telegramID), details)
 	s.publishUser(webhooks.EventUserCreated, u, nil)

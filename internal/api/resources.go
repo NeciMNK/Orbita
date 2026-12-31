@@ -20,6 +20,8 @@ import (
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 	"github.com/NeciMNK/orbita/internal/protocol"
 	"github.com/NeciMNK/orbita/internal/routingpreset"
+	"github.com/NeciMNK/orbita/internal/shaper"
+	"github.com/NeciMNK/orbita/internal/subserver"
 )
 
 const (
@@ -27,9 +29,13 @@ const (
 	maxAnnounceLength      = 200
 	maxURLLength           = 2048
 	maxUpdateIntervalHours = 168 // one week
-	defaultHostWeight      = 100
-	maxHostWeight          = 10_000
-	maxStandbyDomains      = 10
+	// Hourly, so that a replaced server reaches all clients soon.
+	defaultUpdateIntervalHours = 1
+	maxPerAppPackages          = 500
+	maxPackageLength           = 255
+	defaultHostWeight          = 100
+	maxHostWeight              = 10_000
+	maxStandbyDomains          = 10
 
 	// placeholderUUID stands in for a user when a new host is test-rendered.
 	placeholderUUID = "00000000-0000-4000-8000-000000000000"
@@ -59,11 +65,28 @@ func (s *server) updateSubSettings(w http.ResponseWriter, r *http.Request) {
 		// Shadows the embedded field to tell a missing value from false: a PUT replaces
 		// everything, and forgetting the field must not turn shuffling off.
 		ShuffleEnabled *bool `json:"shuffle_enabled"`
+		// Shadow the embedded fields, too. A missing interval means the default. Missing
+		// per-app fields keep their value, since older versions of the web UI do not send them.
+		UpdateIntervalHours *int      `json:"update_interval_hours"`
+		PerAppMode          *string   `json:"per_app_mode"`
+		PerAppPackages      *[]string `json:"per_app_packages"`
 	}
 	if !s.readJSON(w, r, &req) {
 		return
 	}
 	settings := req.SubSettings
+	settings.UpdateIntervalHours = defaultUpdateIntervalHours
+	if req.UpdateIntervalHours != nil {
+		settings.UpdateIntervalHours = *req.UpdateIntervalHours
+	}
+	current := s.Store.SubSettings()
+	settings.PerAppMode, settings.PerAppPackages = current.PerAppMode, current.PerAppPackages
+	if req.PerAppMode != nil {
+		settings.PerAppMode = *req.PerAppMode
+	}
+	if req.PerAppPackages != nil {
+		settings.PerAppPackages = uniqueStrings(*req.PerAppPackages)
+	}
 	announceOK := utf8.ValidString(settings.AnnounceText) &&
 		utf8.RuneCountInString(settings.AnnounceText) <= maxAnnounceLength &&
 		!strings.ContainsFunc(settings.AnnounceText, func(r rune) bool { return r != '\n' && !unicode.IsPrint(r) })
@@ -81,6 +104,11 @@ func (s *server) updateSubSettings(w http.ResponseWriter, r *http.Request) {
 		problem = fmt.Sprintf("update_interval_hours must be between 1 and %d", maxUpdateIntervalHours)
 	case req.ShuffleEnabled == nil:
 		problem = "shuffle_enabled is required"
+	case !slices.Contains([]string{string(subserver.PerAppOff), string(subserver.PerAppExclude), string(subserver.PerAppInclude)}, settings.PerAppMode):
+		problem = "per_app_mode must be off, exclude or include"
+	case len(settings.PerAppPackages) > maxPerAppPackages ||
+		slices.ContainsFunc(settings.PerAppPackages, func(p string) bool { return len(p) > maxPackageLength || !packagePattern.MatchString(p) }):
+		problem = fmt.Sprintf("per_app_packages must contain at most %d Android package names such as com.example.app", maxPerAppPackages)
 	}
 	if problem != "" {
 		s.writeError(w, http.StatusBadRequest, problem)
@@ -88,6 +116,23 @@ func (s *server) updateSubSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	settings.ShuffleEnabled = *req.ShuffleEnabled
 	s.writeJSON(w, http.StatusOK, s.Store.UpdateSubSettings(settings, s.actor(r)))
+}
+
+// packagePattern describes Android package names. The list is sent in a header, separated by
+// commas, so nothing else may pass.
+var packagePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$`)
+
+// uniqueStrings returns a copy without repetitions in the original order, never nil.
+func uniqueStrings(items []string) []string {
+	out := make([]string, 0, len(items))
+	seen := make(map[string]bool, len(items))
+	for _, item := range items {
+		if !seen[item] {
+			seen[item] = true
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func (s *server) listRoutingPresets(w http.ResponseWriter, _ *http.Request) {
@@ -179,12 +224,15 @@ type squadInfo struct {
 	RoutingPresetID *string `json:"routing_preset_id"` // null means the default policy
 	IsDefaultFree   bool    `json:"is_default_free"`
 	MemberCount     int     `json:"member_count"`
+	GuaranteedMbps  int     `json:"guaranteed_mbps"`
+	FloatingCapMbps int     `json:"floating_cap_mbps"` // 0 means no limit
 }
 
 func newSquadInfo(squad Squad) squadInfo {
 	return squadInfo{
 		ID: squad.ID, Name: squad.Name, RoutingPresetID: nullable(squad.RoutingPresetID),
 		IsDefaultFree: squad.IsDefaultFree, MemberCount: squad.MemberCount(),
+		GuaranteedMbps: squad.GuaranteedMbps, FloatingCapMbps: squad.FloatingCapMbps,
 	}
 }
 
@@ -244,6 +292,34 @@ func (s *server) createSquad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSON(w, http.StatusCreated, newSquadInfo(squad))
+}
+
+// updateSquadSpeed sets the common speed limit of a squad. A cap of 0 removes it.
+func (s *server) updateSquadSpeed(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.pathID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		GuaranteedMbps  int `json:"guaranteed_mbps"`
+		FloatingCapMbps int `json:"floating_cap_mbps"`
+	}
+	if !s.readJSON(w, r, &req) {
+		return
+	}
+	limit := shaper.GroupSpeedLimit{GroupID: id, GuaranteedMbps: req.GuaranteedMbps, FloatingCapMbps: req.FloatingCapMbps}
+	if limit != (shaper.GroupSpeedLimit{GroupID: id}) {
+		if err := limit.Validate(); err != nil {
+			s.writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	squad, err := s.Store.UpdateSquadSpeed(limit, s.actor(r))
+	if err != nil {
+		s.writeStoreError(w, err)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, newSquadInfo(squad))
 }
 
 // hostInfo is the Host schema of api/openapi.yaml.

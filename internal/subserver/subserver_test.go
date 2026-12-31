@@ -498,6 +498,7 @@ func TestURI(t *testing.T) {
 		got = append(got, u.Scheme+" "+u.Host+" "+u.Fragment)
 	}
 	want := []string{
+		"vless nl.example.net:443 Auto_Balancer", // the choice of the server comes first
 		"vless nl.example.net:443 NL 1", "trojan de.example.net:443 DE 1", "vless xh.example.net:443 XH 1",
 		"vless relay1.example.net:443 Relay 1", "vless relay2.example.net:443 Relay 2",
 	}

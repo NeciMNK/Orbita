@@ -13,6 +13,7 @@ import (
 
 	"github.com/NeciMNK/orbita/internal/protocol"
 	"github.com/NeciMNK/orbita/internal/routingpreset"
+	"github.com/NeciMNK/orbita/internal/shaper"
 )
 
 // errInvalidReference means that a request refers to an object that does not exist
@@ -182,6 +183,21 @@ func (s *MemoryStore) CreateSquad(squad Squad, userIDs []string, actor Actor) (S
 	}
 	s.changed("squad.create", "squad", squad.ID, actor, map[string]any{"name": squad.Name, "members": len(squad.members)})
 	return squad, nil
+}
+
+// UpdateSquadSpeed replaces the common speed limit of the squad that the limit names.
+func (s *MemoryStore) UpdateSquadSpeed(limit shaper.GroupSpeedLimit, actor Actor) (Squad, error) {
+	s.mu.Lock()
+	defer s.unlock()
+	i := slices.IndexFunc(s.squads, func(squad *Squad) bool { return squad.ID == limit.GroupID })
+	if i < 0 {
+		return Squad{}, fmt.Errorf("squad %w", errNotFound)
+	}
+	squad := s.squads[i]
+	squad.GuaranteedMbps, squad.FloatingCapMbps = limit.GuaranteedMbps, limit.FloatingCapMbps
+	s.record("squad.speed_limit", "squad", squad.ID, actor,
+		map[string]any{"guaranteed_mbps": limit.GuaranteedMbps, "floating_cap_mbps": limit.FloatingCapMbps})
+	return *squad, nil
 }
 
 // hostIndex requires s.mu to be held. It returns -1 for an unknown ID.

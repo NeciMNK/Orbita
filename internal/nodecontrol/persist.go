@@ -37,6 +37,10 @@ type NodeRecord struct {
 	Boots         []BootRecord    `json:"boots,omitempty"` // oldest first
 	UplinkBytes   int64           `json:"uplink_bytes"`
 	DownlinkBytes int64           `json:"downlink_bytes"`
+	RemoteIP      string          `json:"remote_ip,omitempty"`
+	// Down tells that the outage of the node was announced. Without it, a restart of the
+	// panel during the outage would announce it again.
+	Down bool `json:"down,omitempty"`
 }
 
 // InboundRecord is the stored form of a NodeInbound.
@@ -72,6 +76,7 @@ func (h *Hub) Export(visit func(nodes []NodeRecord)) {
 			ID: n.id, Spec: n.spec, CreatedAt: n.createdAt, CertIssuedAt: n.certIssued,
 			ConfigVersion: n.version, Config: n.config, // replaced on changes, never modified
 			LastSeenAt: n.lastSeen, Heartbeat: n.heartbeat, UplinkBytes: n.uplink, DownlinkBytes: n.downlink,
+			RemoteIP: n.remoteIP, Down: n.declared == declaredDown,
 		}
 		for _, in := range n.inbounds {
 			users := make([]UserRecord, 0, len(in.Users))
@@ -97,6 +102,7 @@ func (h *Hub) Restore(nodes []NodeRecord) error {
 	if len(h.nodes) > 0 {
 		return errors.New("the hub already has nodes")
 	}
+	h.startedAt = h.now()
 	for _, r := range nodes {
 		spec, err := r.Spec.normalize()
 		switch {
@@ -112,7 +118,10 @@ func (h *Hub) Restore(nodes []NodeRecord) error {
 		n := &nodeState{
 			id: r.ID, spec: spec, createdAt: r.CreatedAt, certIssued: r.CertIssuedAt, version: r.ConfigVersion,
 			lastSeen: r.LastSeenAt, heartbeat: r.Heartbeat, uplink: r.UplinkBytes, downlink: r.DownlinkBytes,
-			restored: true,
+			restored: true, remoteIP: r.RemoteIP,
+		}
+		if r.Down {
+			n.declared = declaredDown
 		}
 		if len(r.Config) > 0 {
 			// Configs are compared as bytes. Without this, a file that somebody formatted

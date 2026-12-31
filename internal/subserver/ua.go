@@ -24,6 +24,7 @@ var clientRules = []clientRule{
 	{"shadowrocket", false, protocol.SubFormatURI},
 	{"streisand", false, protocol.SubFormatURI},
 	{"happ", true, protocol.SubFormatXray},
+	{"incy", true, protocol.SubFormatXray},
 	{"v2raytun", false, protocol.SubFormatXray},
 	{"v2rayn", false, protocol.SubFormatXray}, // also v2rayNG
 	{"sfa", true, protocol.SubFormatSingBox},

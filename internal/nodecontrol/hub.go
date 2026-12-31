@@ -76,6 +76,12 @@ type HubOptions struct {
 	MasterName      string
 	Version         string
 	Traffic         TrafficSink // optional
+	// DownHold is how long a node may miss its heartbeats, beyond the usual tolerance, before
+	// it counts as offline. 0 selects DefaultDownHold, a negative value turns the wait off.
+	DownHold time.Duration
+	// Ports returns the TCP ports on which clients reach a node, for probes by its peers. Like
+	// Traffic, it is called with the lock of the hub held. Optional.
+	Ports func(nodeID string) []int
 	// Changed is called after every change that should survive a restart, with the lock of
 	// the hub held. Like Traffic, it must be fast and must not call the hub. Optional.
 	Changed func()
@@ -111,6 +117,14 @@ type nodeState struct {
 
 	boots            []bootState // oldest first
 	uplink, downlink int64
+
+	remoteIP string // of the latest connection
+	// declared is the reachability that TakeTransitions has reported last.
+	declared declaredState
+	// probes holds the requests to peers to reach this node, by the ID of the peer.
+	probes      map[string]*peerRequest
+	probeUntil  time.Time // end of a check requested by an admin
+	speedWanted bool      // ask the agent for a speed test with the next answer
 }
 
 // bootState is the traffic watermark of one agent start.
@@ -144,12 +158,18 @@ type Hub struct {
 	// tokens is keyed by SHA-256, so a memory dump reveals no usable token. The
 	// tokens have 256 random bits, which makes a slow hash unnecessary.
 	tokens map[[sha256.Size]byte]pendingToken
+	// startedAt is the time of Restore. Agents need a moment to find a restarted master.
+	startedAt time.Time
+	speed     []NodeSpeed // not yet fetched by TakeSpeedSamples, oldest first
 }
 
 // NewHub returns a hub without nodes.
 func NewHub(opts HubOptions) (*Hub, error) {
 	if opts.CA == nil || opts.Drivers == nil {
 		return nil, errors.New("nodecontrol: CA and Drivers are required")
+	}
+	if opts.DownHold == 0 {
+		opts.DownHold = DefaultDownHold
 	}
 	return &Hub{
 		opts:     opts,
@@ -334,6 +354,7 @@ func (h *Hub) Enroll(req JoinRequest) (JoinResponse, error) {
 	delete(h.tokens, key)
 	n.certIssued = cert.NotBefore
 	n.heartbeat.AgentVersion = truncate(req.AgentVersion, maxVersionLength)
+	n.setRemoteIP(req.RemoteIP)
 	h.changed()
 	return JoinResponse{
 		NodeID:          id,
@@ -454,6 +475,12 @@ func (h *Hub) Sync(cert *x509.Certificate, report HeartbeatReport) (DesiredState
 	if err != nil {
 		return DesiredState{}, err
 	}
+	h.takeProbeResults(n, report.ProbeResults)
+	h.takeSpeed(n, report.SpeedTest)
+	if n.setRemoteIP(report.RemoteIP) {
+		h.changed()
+	}
+	report.ProbeResults, report.SpeedTest, report.RemoteIP = nil, nil, "" // no part of the status
 	n.lastSeen, n.heartbeat = h.now().UTC(), report
 
 	if applied := report.AppliedConfigVersion; applied > n.version {
@@ -465,7 +492,8 @@ func (h *Hub) Sync(cert *x509.Certificate, report HeartbeatReport) (DesiredState
 		}
 		h.changed()
 	}
-	state := DesiredState{ConfigVersion: n.version}
+	state := DesiredState{ConfigVersion: n.version, Probes: h.probesFor(n), SpeedTest: n.speedWanted}
+	n.speedWanted = false
 	if report.AppliedConfigVersion != n.version {
 		state.XrayConfig = n.config
 	}
@@ -546,16 +574,25 @@ func (h *Hub) view(n *nodeState) Node {
 		DesiredConfigVersion: n.version, AppliedConfigVersion: n.heartbeat.AppliedConfigVersion,
 		ConfigError: n.heartbeat.ConfigError, AgentVersion: n.heartbeat.AgentVersion,
 		UplinkBytes: n.uplink, DownlinkBytes: n.downlink, CreatedAt: n.createdAt,
+		RemoteIP: n.remoteIP, PeerProbes: h.peerProbes(n),
 	}
 	if n.lastSeen.IsZero() {
 		return out
 	}
 	lastSeen := n.lastSeen
 	out.LastSeenAt = &lastSeen
-	switch {
-	case h.now().Sub(lastSeen) > offlineAfter:
+	reach, since := h.reachability(n)
+	if reach != reachable {
+		out.UnreachableSince = &since
+	}
+	if reach == isolated || reach == dead {
 		// The last values say nothing about the present.
 		out.CPUPercent, out.RAMPercent, out.LoadScore, out.OnlineUsers = 0, 0, 0, 0
+	}
+	switch {
+	case reach == dead: // offline
+	case reach == isolated:
+		out.Status = StatusDegraded
 	case !n.heartbeat.XrayRunning || n.heartbeat.ConfigError != "":
 		out.Status = StatusDegraded
 	default:

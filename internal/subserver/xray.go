@@ -2,6 +2,7 @@ package subserver
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/NeciMNK/orbita/internal/routingpreset"
 )
@@ -103,25 +104,61 @@ func newXrayProfile(
 	return profile
 }
 
-// autoProfile balances over all direct hosts. Relays are excluded, because in normal
-// conditions no traffic should pass through them.
+// autoProfile balances over the direct hosts of plan.auto. Relays are excluded, because in
+// normal conditions no traffic should pass through them. It needs no entry node or cascade:
+// the client itself measures the exits.
 func autoProfile(p plan) xrayProfile {
-	proxies := make([]map[string]any, 0, len(p.directs)+2)
-	for _, n := range p.directs {
+	auto := p.auto()
+	proxies := make([]map[string]any, 0, len(auto)+2)
+	for _, n := range auto {
 		proxies = append(proxies, n.xrayOutbound(n.tag()))
 	}
-	profile := newXrayProfile(autoBalancerTag, p.preset, proxies, autoBalancerTag, &xrayBalancer{
+	profile := newXrayProfile(autoName(auto), p.preset, proxies, autoBalancerTag, &xrayBalancer{
 		Tag: autoBalancerTag, Selector: []string{directPrefix},
 		// Used until the first probes are done. The first host is the winner of the
 		// weighted shuffle, which spreads users over the hosts.
-		FallbackTag: p.directs[0].tag(),
+		FallbackTag: auto[0].tag(),
 		Strategy:    xrayStrategy{Type: "leastPing"},
 	})
 	profile.BurstObservatory = &burstObservatory{
 		SubjectSelector: []string{directPrefix},
 		PingConfig:      pingConfig{Destination: probeURL, Interval: "3m", Sampling: 1, Timeout: "5s"},
 	}
+	if pinned := p.aiPinned(); len(pinned) > 0 {
+		addAIPin(&profile, pinned, p.aiDomains, auto[0].tag())
+	}
 	return profile
+}
+
+// addAIPin sends the AI domains to the pinned hosts and leaves the rest to the balancer of
+// the profile. The hosts get outbounds of their own, because the prefix of the others would
+// make them part of the general balancer. While no pinned host answers, fallbackTag carries
+// the traffic: the nodes apply the pin as well, so it still leaves at the pinned exit.
+func addAIPin(profile *xrayProfile, pinned []*node, domains []string, fallbackTag string) {
+	for _, n := range pinned {
+		profile.Outbounds = append(profile.Outbounds, n.xrayOutbound(aiPrefix+n.slug))
+	}
+	matchers := make([]string, len(domains))
+	for i, domain := range domains {
+		matchers[i] = "domain:" + domain
+	}
+	// Before the final rule but after those of the preset, which may keep a domain off the
+	// tunnel or refuse QUIC.
+	rules := profile.Routing.Rules
+	profile.Routing.Rules = slices.Insert(rules, len(rules)-1,
+		routingpreset.XrayRule{Type: "field", Domain: matchers, BalancerTag: aiBalancerTag})
+	profile.Routing.Balancers = append(profile.Routing.Balancers, xrayBalancer{
+		Tag: aiBalancerTag, Selector: []string{aiPrefix}, FallbackTag: fallbackTag, Strategy: xrayStrategy{Type: "leastPing"},
+	})
+	profile.BurstObservatory.SubjectSelector = append(profile.BurstObservatory.SubjectSelector, aiPrefix)
+}
+
+// relayName returns the profile name of a relay. Generated names already tell what it is.
+func relayName(relay *node) string {
+	if relay.named {
+		return relay.remark
+	}
+	return wlBalancerTag + " " + relay.remark
 }
 
 // relayProfile pairs a relay with a direct "decoy" host. State transitions on the
@@ -133,7 +170,7 @@ func autoProfile(p plan) xrayProfile {
 func relayProfile(p plan, relay, decoy *node) xrayProfile {
 	decoyTag, relayTag := decoyPrefix+relay.slug, relayPrefix+relay.slug
 	proxies := []map[string]any{decoy.xrayOutbound(decoyTag), relay.xrayOutbound(relayTag)}
-	profile := newXrayProfile(wlBalancerTag+" "+relay.remark, p.preset, proxies, wlBalancerTag, &xrayBalancer{
+	profile := newXrayProfile(relayName(relay), p.preset, proxies, wlBalancerTag, &xrayBalancer{
 		Tag: wlBalancerTag, Selector: []string{decoyTag, relayTag}, FallbackTag: relayTag,
 		Strategy: xrayStrategy{Type: "leastLoad", Settings: &leastLoadSettings{
 			Expected: 1, MaxRTT: "3s", Tolerance: 0.2,
@@ -147,7 +184,7 @@ func relayProfile(p plan, relay, decoy *node) xrayProfile {
 	return profile
 }
 
-// renderXray returns the JSON array of profiles: Auto_Balancer first, then one
+// renderXray returns the JSON array of profiles: the auto-selector first, then one
 // profile per direct host, then one WL_Balancer profile per relay.
 func renderXray(p plan) ([]byte, error) {
 	if len(p.directs)+len(p.relays) == 0 {

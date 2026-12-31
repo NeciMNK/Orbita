@@ -5,6 +5,9 @@
 // results in a Ledger. Before it extends a user on credit or issues a free plan, it asks
 // CreditPolicy or FreePlanGuard, which decide and record in one atomic step.
 //
+// quote.go computes what a term costs including the surcharge of a speed tier, and
+// traffic.go keeps the traffic of past months.
+//
 // Boundaries: the package knows users only by their ID, never changes an account and
 // does not talk to payment providers. It keeps its state in memory; internal/api stores
 // it through the Export and Restore methods. See spec/features/billing-and-integrations.md.

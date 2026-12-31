@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -333,8 +334,8 @@ func TestBulkExtend(t *testing.T) {
 func TestSubSettingsAndRoutingPresets(t *testing.T) {
 	a := newTestAPI(t)
 	settings := call[SubSettings](a, "GET", "/sub-settings", "", http.StatusOK)
-	want := SubSettings{ProfileTitle: "Orbita VPN", UpdateIntervalHours: 1, ShuffleEnabled: true, DataVersion: 1}
-	if settings != want {
+	want := SubSettings{ProfileTitle: "Orbita VPN", UpdateIntervalHours: 1, ShuffleEnabled: true, DataVersion: 1, PerAppMode: "off", PerAppPackages: []string{}}
+	if !reflect.DeepEqual(settings, want) {
 		t.Errorf("got %+v, want %+v", settings, want)
 	}
 

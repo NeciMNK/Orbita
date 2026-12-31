@@ -303,11 +303,15 @@ func TestL2TPRendering(t *testing.T) {
 	for _, f := range files {
 		all.WriteString(f.Path + "\n" + f.Content)
 	}
-	dev := n.InterfaceName()
+	dev, table := n.InterfaceName(), n.RoutingTable()
+	if table < 28000 || table >= 29000 {
+		t.Errorf("unexpected routing table %d", table)
+	}
 	for _, part := range []string{
 		"conn " + dev, "keyexchange=ikev1", "type=transport", "rightprotoport=17/1701", `%any home.example.com : PSK "pre-shared"`,
 		"[lac " + dev + "]", "lns = home.example.com", "ifname " + dev, `name "orbita"`, `password "pass-word"`, "nodefaultroute",
-		"ip -4 route replace 172.20.0.0/16 dev " + dev,
+		fmt.Sprintf("ip -4 route replace 172.20.0.0/16 dev %s table %d", dev, table),
+		fmt.Sprintf("ip -4 rule add fwmark %d lookup %d", table, table),
 	} {
 		if !strings.Contains(all.String(), part) {
 			t.Errorf("the files lack %q:\n%s", part, all.String())

@@ -57,7 +57,8 @@ const (
 type NodeStatus string
 
 // Node states. A node is degraded when its agent reports in but Xray is down or
-// refused the desired config.
+// refused the desired config, or when only other nodes can still reach it. An unreachable
+// node keeps its last state during the hold time; see reach.go.
 const (
 	StatusOnline   NodeStatus = "online"
 	StatusOffline  NodeStatus = "offline"
@@ -95,6 +96,44 @@ type Node struct {
 	DownlinkBytes        int64      `json:"downlink_bytes"`
 	LastSeenAt           *time.Time `json:"last_seen_at"` // nil means never
 	CreatedAt            time.Time  `json:"created_at"`
+	// RemoteIP is the address from which the agent connects, as seen by this master. Unlike
+	// Address nobody typed it, so it shows where the server really is. Empty until it joined.
+	RemoteIP string `json:"remote_ip"`
+	// UnreachableSince is set while heartbeats are missing, also during the hold time.
+	UnreachableSince *time.Time `json:"unreachable_since"`
+	// PeerProbes are the latest results of other nodes that tried to reach this one.
+	PeerProbes []PeerProbe `json:"peer_probes"`
+}
+
+// PeerProbe is the result of one node trying to connect to another.
+type PeerProbe struct {
+	PeerID    string    `json:"peer_id"`
+	PeerName  string    `json:"peer_name"`
+	Reachable bool      `json:"reachable"`
+	RTTMs     int64     `json:"rtt_ms"`
+	Error     string    `json:"error"` // empty if reachable
+	CheckedAt time.Time `json:"checked_at"`
+}
+
+// ProbeRequest asks an agent to open a TCP connection to another node.
+type ProbeRequest struct {
+	NodeID  string `json:"node_id"`
+	Address string `json:"address"`
+	Port    int    `json:"port"`
+}
+
+// ProbeResult answers a ProbeRequest with the next heartbeat.
+type ProbeResult struct {
+	NodeID    string `json:"node_id"`
+	Reachable bool   `json:"reachable"`
+	RTTMs     int64  `json:"rtt_ms"`
+	Error     string `json:"error"`
+}
+
+// SpeedSample is one speed test of an agent.
+type SpeedSample struct {
+	DownloadMbps float64 `json:"download_mbps"`
+	LatencyMs    float64 `json:"latency_ms"` // until the first byte
 }
 
 // JoinToken is a new enrollment token. Token is a credential that is returned
@@ -110,6 +149,8 @@ type JoinRequest struct {
 	Token        string `json:"token"`
 	PublicKeyPEM string `json:"public_key_pem"`
 	AgentVersion string `json:"agent_version"`
+	// RemoteIP is filled in by the server from the connection, never by the client.
+	RemoteIP string `json:"-"`
 }
 
 // JoinResponse contains everything a node needs to connect over mTLS.
@@ -128,6 +169,9 @@ type JoinResponse struct {
 type DesiredState struct {
 	ConfigVersion int64           `json:"config_version"`
 	XrayConfig    json.RawMessage `json:"xray_config,omitempty"`
+	// Probes and SpeedTest are one-time requests and not part of the state.
+	Probes    []ProbeRequest `json:"probes,omitempty"`
+	SpeedTest bool           `json:"speed_test,omitempty"`
 }
 
 // HeartbeatReport is the periodic health report of a node. It carries no node
@@ -142,7 +186,15 @@ type HeartbeatReport struct {
 	XrayRunning          bool    `json:"xray_running"`
 	// ConfigError tells why the latest desired state could not be applied.
 	ConfigError string `json:"config_error"`
+	// ProbeResults and SpeedTest are sent once, when there are new ones.
+	ProbeResults []ProbeResult `json:"probe_results,omitempty"`
+	SpeedTest    *SpeedSample  `json:"speed_test,omitempty"`
+	// RemoteIP is filled in by the server from the connection, never by the agent.
+	RemoteIP string `json:"-"`
 }
+
+// setRemoteIP implements remoteAware.
+func (r *HeartbeatReport) setRemoteIP(ip string) { r.RemoteIP = ip }
 
 // UserTraffic holds the bytes of one user. User is the label from the Xray
 // config, for which Orbita uses the user ID.

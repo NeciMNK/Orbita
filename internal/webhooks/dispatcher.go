@@ -38,12 +38,27 @@ const (
 	EventUserTrafficExceeded Event = "user.traffic_exceeded"
 	EventPaymentSucceeded    Event = "payment.succeeded"
 	EventRelayDown           Event = "relay.down"
+	// EventUserDowngraded means that an expired user was moved to the free plan.
+	EventUserDowngraded Event = "user.downgraded"
+
+	// The events below come from internal/alerts through Notify and use its names.
+	EventNodeDown     Event = "node.down"
+	EventNodeUp       Event = "node.up"
+	EventNodeIsolated Event = "node.isolated"
+	EventNodeCPUHigh  Event = "node.cpu_high"
+	EventNodeRAMHigh  Event = "node.ram_high"
+	EventSpeedDrop    Event = "speed_drop"
 )
+
+// notifications are the events that arrive through Notify.
+var notifications = []Event{
+	EventRelayDown, EventNodeDown, EventNodeUp, EventNodeIsolated, EventNodeCPUHigh, EventNodeRAMHigh, EventSpeedDrop,
+}
 
 // Events returns all events that can be subscribed to.
 func Events() []Event {
-	return []Event{EventUserCreated, EventUserExtended, EventUserExpired,
-		EventUserTrafficExceeded, EventPaymentSucceeded, EventRelayDown}
+	return append([]Event{EventUserCreated, EventUserExtended, EventUserExpired,
+		EventUserTrafficExceeded, EventUserDowngraded, EventPaymentSucceeded}, notifications...)
 }
 
 // Request headers of a delivery.
@@ -370,11 +385,11 @@ func (d *Dispatcher) Publish(event Event, data any) {
 	}
 }
 
-// Notify implements ports.Notifier, through which the relay monitor reports. Operator
-// notifications that are no webhook event are ignored.
+// Notify implements ports.Notifier, through which the relay monitor and the node alerts
+// report. Operator notifications that are no webhook event are ignored.
 func (d *Dispatcher) Notify(_ context.Context, n ports.Notification) error {
-	if n.Event == string(EventRelayDown) {
-		d.Publish(EventRelayDown, map[string]any{"severity": n.Severity, "message": n.Message, "at": n.At.UTC()})
+	if event := Event(n.Event); slices.Contains(notifications, event) {
+		d.Publish(event, map[string]any{"severity": n.Severity, "message": n.Message, "at": n.At.UTC()})
 	}
 	return nil
 }

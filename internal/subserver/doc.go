@@ -6,6 +6,11 @@
 // singbox.go, clash.go and uri.go serializes the result. Browsers get the page
 // from web.go instead.
 //
+// naming.go names the entries, perapp.go sends the split tunneling of Android apps.
+//
+// edge.go is the counterpart for edge nodes: it forwards requests to the masters and, while
+// none of them answers, serves the last valid responses from an EdgeCache (edge_cache.go).
+//
 // Boundaries: the package reads all state through the Source interface and never
 // writes any. It is isolated from the admin API: it has no other routes, sets no
 // cookies, and its responses never contain database IDs or server-side keys. The

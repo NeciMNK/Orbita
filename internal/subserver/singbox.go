@@ -11,6 +11,7 @@ import (
 const (
 	singboxSelector = "select"
 	singboxAuto     = "auto"
+	singboxAI       = "ai"
 )
 
 // singboxOutbound covers the outbound types vless, trojan, selector, urltest and
@@ -59,7 +60,7 @@ type singboxTransport struct {
 
 func newSingboxOutbound(n *node) singboxOutbound {
 	out := singboxOutbound{
-		Type: n.protocol, Tag: n.tag(), Server: n.address, ServerPort: n.port, Flow: n.flow,
+		Type: n.protocol, Tag: n.label(), Server: n.address, ServerPort: n.port, Flow: n.flow,
 		TLS: &singboxTLS{
 			Enabled: true, ServerName: n.sni, ALPN: n.alpn,
 			UTLS: singboxUTLS{Enabled: true, Fingerprint: n.fingerprint},
@@ -94,19 +95,26 @@ func renderSingbox(full plan) ([]byte, error) {
 	var directTags, tags []string
 	for _, n := range p.directs {
 		hosts = append(hosts, newSingboxOutbound(n))
-		directTags = append(directTags, n.tag())
+		directTags = append(directTags, n.label())
 	}
 	var groups []singboxOutbound
 	if len(directTags) > 0 {
 		tags = append(tags, singboxAuto)
 		groups = append(groups, singboxOutbound{
-			Type: "urltest", Tag: singboxAuto, Outbounds: directTags, URL: probeURL, Interval: "3m",
+			Type: "urltest", Tag: singboxAuto, Outbounds: labels(p.auto()), URL: probeURL, Interval: "3m",
 		})
 	}
 	tags = append(tags, directTags...)
 	for _, n := range p.relays {
 		hosts = append(hosts, newSingboxOutbound(n))
-		tags = append(tags, n.tag())
+		tags = append(tags, n.label())
+	}
+	pinned := p.aiPinned()
+	if len(pinned) > 0 {
+		// Sing-box has no fallback group. The last entry lets the user leave a blocked host by
+		// hand; the nodes apply the pin as well, so the exit stays the same.
+		choices := append(labels(pinned), singboxSelector)
+		groups = append(groups, singboxOutbound{Type: "selector", Tag: singboxAI, Outbounds: choices, Default: choices[0]})
 	}
 	selector := singboxOutbound{Type: "selector", Tag: singboxSelector, Outbounds: tags, Default: tags[0]}
 	outbounds := append([]singboxOutbound{selector}, groups...)
@@ -120,6 +128,9 @@ func renderSingbox(full plan) ([]byte, error) {
 		{Action: "sniff"},
 		{Protocol: []string{"dns"}, Action: "hijack-dns"},
 	}, routingpreset.ToSingboxRules(p.preset)...)
+	if len(pinned) > 0 {
+		rules = append(rules, routingpreset.SingboxRule{DomainSuffix: p.aiDomains, Action: "route", Outbound: singboxAI})
+	}
 
 	return json.Marshal(map[string]any{
 		"log": map[string]any{"level": "warn"},

@@ -139,6 +139,15 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("POST /api/v1/users", require(auth.PermWrite, s.createUser))
 	mux.Handle("POST /api/v1/users/{id}/extend", require(auth.PermWrite, s.extendUser))
 	mux.Handle("POST /api/v1/users/bulk-extend", require(auth.PermWrite, s.bulkExtendUsers))
+	mux.Handle("GET /api/v1/users/{id}/traffic-history", require(auth.PermRead, s.getTrafficHistory))
+	mux.Handle("PUT /api/v1/users/{id}/billing", require(auth.PermWrite, s.updateUserBilling))
+	mux.Handle("POST /api/v1/traffic/reset-monthly", require(auth.PermResetTraffic, s.resetMonthlyTraffic))
+	mux.Handle("GET /api/v1/billing/settings", require(auth.PermRead, s.getBillingSettings))
+	mux.Handle("PUT /api/v1/billing/settings", require(auth.PermWrite, s.updateBillingSettings))
+	mux.Handle("POST /api/v1/billing/payments", require(auth.PermWrite, s.createPayment))
+	mux.Handle("POST /api/v1/billing/downgrade-expired", require(auth.PermWrite, s.downgradeExpired))
+	mux.Handle("GET /api/v1/alerts/config", require(auth.PermRead, s.getAlertConfig))
+	mux.Handle("PUT /api/v1/alerts/config", require(auth.PermWrite, s.updateAlertConfig))
 	mux.Handle("GET /api/v1/sub-settings", require(auth.PermRead, s.getSubSettings))
 	mux.Handle("PUT /api/v1/sub-settings", require(auth.PermWrite, s.updateSubSettings))
 	mux.Handle("GET /api/v1/routing-presets", require(auth.PermRead, s.listRoutingPresets))
@@ -147,6 +156,7 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("DELETE /api/v1/routing-presets/{id}", require(auth.PermWrite, s.deleteRoutingPreset))
 	mux.Handle("GET /api/v1/squads", require(auth.PermRead, s.listSquads))
 	mux.Handle("POST /api/v1/squads", require(auth.PermWrite, s.createSquad))
+	mux.Handle("PUT /api/v1/squads/{id}/speed-limit", require(auth.PermWrite, s.updateSquadSpeed))
 	mux.Handle("GET /api/v1/hosts", require(auth.PermRead, s.listHosts))
 	mux.Handle("GET /api/v1/hosts/health", require(auth.PermRead, s.listHostHealth))
 	mux.Handle("POST /api/v1/hosts", require(auth.PermWrite, s.createHost))
@@ -183,6 +193,7 @@ func NewHandler(opts Options) http.Handler {
 		mux.Handle("POST /api/v1/nodes", require(auth.PermWrite, s.createNode))
 		mux.Handle("POST /api/v1/nodes/join-tokens", require(auth.PermWrite, s.createJoinToken))
 		mux.Handle("POST /api/v1/nodes/{id}/restore-bundle", require(auth.PermRestoreNode, s.createRestoreBundle))
+		mux.Handle("POST /api/v1/nodes/{id}/probe-peer", require(auth.PermWrite, s.probePeer))
 		// Called by new servers, which have no session.
 		mux.HandleFunc("POST /api/v1/nodes/join", s.joinNode)
 		mux.HandleFunc("GET "+installScriptPath, s.getInstallScript)
@@ -445,7 +456,7 @@ func (s *server) writeStoreError(w http.ResponseWriter, err error) {
 	case errors.Is(err, errNotFound), errors.Is(err, billing.ErrPlanNotFound), errors.Is(err, webhooks.ErrNotFound),
 		errors.Is(err, acme.ErrNotFound), errors.Is(err, backup.ErrNotFound):
 		s.writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, errConflict), errors.Is(err, billing.ErrNameTaken), errors.Is(err, webhooks.ErrTooMany),
+	case errors.Is(err, errConflict), errors.Is(err, billing.ErrNameTaken), errors.Is(err, billing.ErrDuplicateRef), errors.Is(err, webhooks.ErrTooMany),
 		errors.Is(err, acme.ErrBusy), errors.Is(err, acme.ErrTooMany):
 		s.writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errInvalidReference), errors.Is(err, billing.ErrInvalid), errors.Is(err, webhooks.ErrInvalid),

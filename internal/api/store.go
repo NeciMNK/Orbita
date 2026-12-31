@@ -19,12 +19,14 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/NeciMNK/orbita/internal/alerts"
 	"github.com/NeciMNK/orbita/internal/billing"
 	"github.com/NeciMNK/orbita/internal/homenet"
 	"github.com/NeciMNK/orbita/internal/ports"
 	"github.com/NeciMNK/orbita/internal/protocol"
 	"github.com/NeciMNK/orbita/internal/routing"
 	"github.com/NeciMNK/orbita/internal/shaper"
+	"github.com/NeciMNK/orbita/internal/subserver"
 	"github.com/NeciMNK/orbita/internal/webhooks"
 )
 
@@ -60,6 +62,16 @@ type User struct {
 	IsNonPaying       bool       `json:"is_non_paying"`
 	GraceDays         int        `json:"grace_days"`
 	TelegramID        int64      `json:"telegram_id,omitempty"` // 0 means not linked
+
+	// TrafficUploadBytes and TrafficDownloadBytes split TrafficUsedBytes. Their sum is lower
+	// for imported users, of whom only the total is known.
+	TrafficUploadBytes   int64  `json:"traffic_upload_bytes"`
+	TrafficDownloadBytes int64  `json:"traffic_download_bytes"`
+	PlanID               string `json:"plan_id"`       // empty means none; see payments.go
+	SpeedTierID          string `json:"speed_tier_id"` // in addition to the plan, for a surcharge
+	// RemindDaysBefore is how early the Telegram bot reminds of a payment: 0 means never, nil
+	// means the default of BillingSettings.
+	RemindDaysBefore *int `json:"remind_days_before"`
 }
 
 // NewUser holds the parameters for creating a user.
@@ -94,6 +106,24 @@ type SubSettings struct {
 	// They are empty until a certificate is issued with apply_to_sub; see subtls.go.
 	TLSCertPath string `json:"tls_cert_path"`
 	TLSKeyPath  string `json:"tls_key_path"`
+	// PerAppMode ("off", "exclude" or "include") and PerAppPackages choose which Android apps
+	// use the tunnel. The slice is replaced as a whole and never changed.
+	PerAppMode     string   `json:"per_app_mode"`
+	PerAppPackages []string `json:"per_app_packages"`
+}
+
+// withDefaults fills in what older state files do not contain.
+func (s SubSettings) withDefaults() SubSettings {
+	if s.UpdateIntervalHours < 1 {
+		s.UpdateIntervalHours = defaultUpdateIntervalHours
+	}
+	if s.PerAppMode == "" {
+		s.PerAppMode = string(subserver.PerAppOff)
+	}
+	if s.PerAppPackages == nil {
+		s.PerAppPackages = []string{} // never null in JSON
+	}
+	return s
 }
 
 // Host is a client-facing endpoint. It is never encoded directly, because Inbound
@@ -125,6 +155,10 @@ type Squad struct {
 	Name            string
 	RoutingPresetID string // empty means the default policy
 	IsDefaultFree   bool   // marks the squad meant for free-plan users
+	// GuaranteedMbps and FloatingCapMbps limit all members together; a cap of 0 means no
+	// limit. See shaper.GroupSpeedLimit.
+	GuaranteedMbps  int
+	FloatingCapMbps int
 
 	members map[string]bool // user IDs
 }
@@ -176,6 +210,8 @@ type MemoryStore struct {
 
 	cascades     []routing.Cascade              // Links is unset; see serviceLinks
 	fixedExits   []routing.FixedExit            // in creation order
+	downNodes    map[string]bool                // nodes that are offline; see SetDownNodes
+	pinSwitches  map[string]string              // user ID -> node whose AI pin the user left for now
 	serviceLinks map[string]routing.ServiceLink // by exit node ID; contains private keys
 	aiDomains    routing.AIDomainConfig
 	warp         map[string]routing.WarpConfig // by node ID; contains private keys
@@ -189,7 +225,14 @@ type MemoryStore struct {
 	ledger    billing.Ledger
 	credit    billing.CreditPolicy
 	freePlans billing.FreePlanGuard
-	invites   map[string]invite // by code
+	traffic   billing.TrafficHistory
+	// trafficPeriod is the month in which the current counters began. It is empty until
+	// rollTraffic runs for the first time.
+	trafficPeriod   string
+	billingSettings BillingSettings
+	downgraded      map[string]downgradedUser // by user ID; see downgrade
+	alertConfig     alerts.Config             // replaced as a whole, so copies may share it
+	invites         map[string]invite         // by code
 
 	publish   EventSink            // nil until OnEvent is called
 	announced map[string]announced // by user ID; see WatchLifecycle
@@ -205,10 +248,13 @@ func NewMemoryStore() *MemoryStore {
 		byToken: make(map[[sha256.Size]byte]*User),
 		settings: SubSettings{
 			ProfileTitle:        "Orbita VPN",
-			UpdateIntervalHours: 1,
+			UpdateIntervalHours: defaultUpdateIntervalHours,
 			ShuffleEnabled:      true,
 			DataVersion:         1,
-		},
+		}.withDefaults(),
+		pinSwitches:  make(map[string]string),
+		downgraded:   make(map[string]downgradedUser),
+		alertConfig:  alerts.DefaultConfig(),
 		serviceLinks: make(map[string]routing.ServiceLink),
 		warp:         make(map[string]routing.WarpConfig),
 		invites:      make(map[string]invite),

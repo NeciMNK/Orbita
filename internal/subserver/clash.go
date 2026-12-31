@@ -13,6 +13,7 @@ import (
 const (
 	clashSelector       = "PROXY"
 	clashAuto           = "Auto"
+	clashAI             = "AI"
 	clashFallbackPrefix = "Fallback-"
 )
 
@@ -105,7 +106,7 @@ func yamlList(items []string) []any {
 
 func newClashProxy(n *node) yamlMap {
 	proxy := yamlMap{
-		{"name", n.tag()}, {"type", n.protocol}, {"server", n.address}, {"port", n.port},
+		{"name", n.label()}, {"type", n.protocol}, {"server", n.address}, {"port", n.port},
 		{"udp", true}, {"network", n.network}, {"client-fingerprint", n.fingerprint},
 	}
 	if n.protocol == "trojan" {
@@ -146,23 +147,32 @@ func renderClash(full plan) ([]byte, error) {
 	var directNames, relayNames, choices []string
 	for _, n := range p.directs {
 		proxies = append(proxies, newClashProxy(n))
-		directNames = append(directNames, n.tag())
+		directNames = append(directNames, n.label())
 	}
 	if len(directNames) > 0 {
 		choices = append(choices, clashAuto)
 		groups = append(groups, yamlMap{
-			{"name", clashAuto}, {"type", "url-test"}, {"proxies", yamlList(directNames)},
+			{"name", clashAuto}, {"type", "url-test"}, {"proxies", yamlList(labels(p.auto()))},
+			{"url", probeURL}, {"interval", 180},
+		})
+	}
+	pinned := p.aiPinned()
+	if len(pinned) > 0 {
+		// If the pinned host cannot be reached, connect through any other. The nodes apply the
+		// pin as well, so AI traffic still leaves at the pinned exit.
+		groups = append(groups, yamlMap{
+			{"name", clashAI}, {"type", "fallback"}, {"proxies", yamlList(append(labels(pinned), clashSelector))},
 			{"url", probeURL}, {"interval", 180},
 		})
 	}
 	for _, relay := range p.relays {
 		proxies = append(proxies, newClashProxy(relay))
-		relayNames = append(relayNames, relay.tag())
+		relayNames = append(relayNames, relay.label())
 		if decoy := p.decoy(relay); decoy != nil {
 			name := clashFallbackPrefix + relay.slug
 			choices = append(choices, name)
 			groups = append(groups, yamlMap{
-				{"name", name}, {"type", "fallback"}, {"proxies", yamlList([]string{decoy.tag(), relay.tag()})},
+				{"name", name}, {"type", "fallback"}, {"proxies", yamlList([]string{decoy.label(), relay.label()})},
 				{"url", probeURL}, {"interval", 20},
 				// By default Clash probes only groups in use. Probing always means that
 				// the state is already known when the user switches to the group.
@@ -176,6 +186,11 @@ func renderClash(full plan) ([]byte, error) {
 	var rules []any
 	for _, rule := range routingpreset.ToClashRules(p.preset) {
 		rules = append(rules, rule.String())
+	}
+	if len(pinned) > 0 {
+		for _, domain := range p.aiDomains {
+			rules = append(rules, routingpreset.ClashRule{Type: "DOMAIN-SUFFIX", Payload: domain, Target: clashAI}.String())
+		}
 	}
 	rules = append(rules, routingpreset.ClashRule{Type: "MATCH", Target: clashSelector}.String())
 

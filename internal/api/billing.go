@@ -164,13 +164,19 @@ func (s *MemoryStore) CreatePlan(p billing.Plan, actor Actor) (billing.Plan, err
 	return p, nil
 }
 
-// DeletePlan removes a plan. Users who got it and ledger entries stay as they are.
+// DeletePlan removes a plan. Users who got it keep their term and limits but lose the
+// reference, so their next payment must name a plan. Ledger entries stay as they are.
 func (s *MemoryStore) DeletePlan(id string, actor Actor) error {
 	s.mu.Lock()
 	defer s.unlock()
 	plan, err := s.ledger.DeletePlan(id)
 	if err != nil {
 		return err
+	}
+	for _, u := range s.users {
+		if u.PlanID == id {
+			u.PlanID = ""
+		}
 	}
 	s.record("plan.delete", "plan", id, actor, map[string]any{"name": plan.Name})
 	return nil

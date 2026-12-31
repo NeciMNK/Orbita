@@ -136,6 +136,35 @@ func domainMatchers(domains []string) []string {
 	return out
 }
 
+// PinDomains returns the domains to which AI-only pins apply. Pins work without the shared
+// AI exit, so the list counts even while the feature is off, and an empty one falls back to
+// the defaults: a pin without domains would silently do nothing.
+func (c AIDomainConfig) PinDomains() []string {
+	if len(c.Domains) == 0 {
+		return DefaultAIDomains()
+	}
+	return slices.Clone(c.Domains)
+}
+
+// intersectDomains returns the domains covered by both lists. Each entry includes its
+// subdomains, so of two nested entries the more specific one is the intersection.
+func intersectDomains(a, b []string) []string {
+	covers := func(outer, inner string) bool { return outer == inner || strings.HasSuffix(inner, "."+outer) }
+	var out []string
+	for _, x := range a {
+		for _, y := range b {
+			switch {
+			case covers(x, y):
+				out = append(out, y)
+			case covers(y, x):
+				out = append(out, x)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // tiers returns the possible exits, grouped by preference: first the primaries, then
 // each fallback on its own. It is empty if the feature is off. A tier may be empty.
 func (c AIDomainConfig) tiers(nodes []Node) [][]Node {

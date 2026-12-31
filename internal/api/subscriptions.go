@@ -4,8 +4,10 @@ package api
 
 import (
 	"crypto/sha256"
+	"slices"
 
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
+	"github.com/NeciMNK/orbita/internal/routing"
 	"github.com/NeciMNK/orbita/internal/routingpreset"
 	"github.com/NeciMNK/orbita/internal/subserver"
 )
@@ -55,6 +57,7 @@ func (s *SubscriptionSource) Subscription(token string) (subserver.Account, subs
 			SupportURL: settings.SupportURL, WebPageURL: settings.WebPageURL,
 			UpdateIntervalHours: settings.UpdateIntervalHours, ShuffleEnabled: settings.ShuffleEnabled,
 			DataVersion: settings.DataVersion,
+			PerAppMode:  subserver.PerAppMode(settings.PerAppMode), PerAppPackages: settings.PerAppPackages,
 		}, true
 }
 
@@ -62,17 +65,19 @@ func (s *SubscriptionSource) Subscription(token string) (subserver.Account, subs
 func (s *SubscriptionSource) Catalog(userID string) subserver.Catalog {
 	// Ask the hub before locking the store: the hub calls the store with its own lock
 	// held (see TrafficSink), so the opposite order could deadlock.
-	load := s.nodeLoad()
+	nodes := s.nodeStates()
 
 	s.store.mu.RLock()
 	defer s.store.mu.RUnlock()
-	catalog := subserver.Catalog{Preset: s.store.presetFor(userID)}
+	catalog := subserver.Catalog{Preset: s.store.presetFor(userID), Pins: s.store.pinsFor(userID)}
 	for _, h := range s.store.hosts {
 		// InService takes the lock of the monitor. That cannot deadlock, because the
 		// monitor never calls the store while holding it.
 		if h.Enabled && (s.health == nil || s.health.InService(h.ID)) {
+			exit := nodes[h.Inbound.NodeID] // the zero value if the host has no known node
 			catalog.Hosts = append(catalog.Hosts, subserver.Host{
-				Host: h.protocolHost(), Weight: h.Weight, DecoyHostID: h.DecoyHostID, LoadScore: load[h.Inbound.NodeID],
+				Host: h.protocolHost(), Weight: h.Weight, DecoyHostID: h.DecoyHostID, LoadScore: exit.load,
+				CountryCode: exit.country, Role: exit.role, Offline: exit.offline,
 			})
 		}
 	}
@@ -82,21 +87,42 @@ func (s *SubscriptionSource) Catalog(userID string) subserver.Catalog {
 	return catalog
 }
 
-// nodeLoad returns the load score of each known node.
-func (s *SubscriptionSource) nodeLoad() map[string]float64 {
-	load := make(map[string]float64)
+// exitState is what subscriptions need to know about an exit node.
+type exitState struct {
+	load          float64
+	country, role string
+	offline       bool
+}
+
+// nodeStates returns the state of each known node.
+func (s *SubscriptionSource) nodeStates() map[string]exitState {
+	out := make(map[string]exitState)
 	if s.nodes == nil {
-		return load
+		return out
 	}
 	for _, n := range s.nodes.Nodes() {
-		load[n.ID] = n.LoadScore
+		state := exitState{load: n.LoadScore, country: n.CountryCode, role: string(n.Role)}
 		if n.Status == nodecontrol.StatusOffline {
 			// An offline node reports no load. Without this it would look idle and
 			// attract the most users.
-			load[n.ID] = 1
+			state.load = 1
+			// A node that never joined may run without an agent, so nothing is known about it.
+			state.offline = n.LastSeenAt != nil
 		}
+		out[n.ID] = state
 	}
-	return load
+	return out
+}
+
+// pinsFor returns the exits to which a user is pinned. It requires s.mu to be held.
+func (s *MemoryStore) pinsFor(userID string) subserver.ExitPins {
+	all, ai := routing.PinsFor(s.fixedExits, userID, func(squadID string) bool {
+		return slices.ContainsFunc(s.squads, func(squad *Squad) bool { return squad.ID == squadID && squad.members[userID] })
+	})
+	if _, switched := s.pinSwitches[userID]; switched {
+		ai = ""
+	}
+	return subserver.ExitPins{NodeID: all, AINodeID: ai, AIDomains: s.aiDomains.PinDomains()}
 }
 
 // presetFor returns the routing policy of a user: the preset of the first of their

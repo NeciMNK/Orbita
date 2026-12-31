@@ -21,12 +21,14 @@ const (
 
 	autoBalancerTag = "Auto_Balancer"
 	wlBalancerTag   = "WL_Balancer"
+	aiBalancerTag   = "AI_Balancer"
 
 	// The tag prefixes keep the traffic classes apart. "^proxy-wl-" is matched by
 	// the balancer cost rule, so no other outbound may start with it.
 	directPrefix = "proxy-direct-"
 	relayPrefix  = "proxy-wl-"
 	decoyPrefix  = "proxy-decoy-"
+	aiPrefix     = "proxy-ai-"
 )
 
 // errNoHosts means that no host can be used in the requested format.
@@ -41,6 +43,13 @@ type Host struct {
 	// DecoyHostID names the direct host paired with an allowlist relay. If empty or
 	// unusable, another direct host is chosen.
 	DecoyHostID string
+	// CountryCode and Role describe the exit node and give the entry its name. Without a
+	// country the entry keeps the name of the host.
+	CountryCode string // ISO 3166-1 alpha-2, upper case
+	Role        string // of the exit node, such as "direct" or "gaming"
+	// Offline tells that the exit node is down. The host stays in the list, because the
+	// panel may be wrong, but the auto-selector avoids it.
+	Offline bool
 }
 
 // node is one host rendered for one user.
@@ -50,8 +59,11 @@ type node struct {
 	decoyID  string
 	weight   float64
 
+	offline bool
+
 	slug   string
 	remark string // display name
+	named  bool   // whether remark was generated from country and role
 	xray   map[string]any
 	uri    string
 	endpoint
@@ -63,6 +75,24 @@ func (n *node) tag() string {
 		return relayPrefix + n.slug
 	}
 	return directPrefix + n.slug
+}
+
+// label returns the name of the node in formats that show outbound tags to the user.
+// Generated names are unique and contain a character that no other tag has.
+func (n *node) label() string {
+	if n.named {
+		return n.remark
+	}
+	return n.tag()
+}
+
+// labels returns the label of each node.
+func labels(nodes []*node) []string {
+	out := make([]string, len(nodes))
+	for i, n := range nodes {
+		out[i] = n.label()
+	}
+	return out
 }
 
 // xrayOutbound returns a copy of the Xray outbound under another tag.
@@ -82,6 +112,49 @@ type plan struct {
 	directs []*node
 	relays  []*node
 	preset  routingpreset.Preset
+
+	pins      ExitPins
+	aiDomains []string // of pins, canonical
+}
+
+// auto returns the direct hosts for automatic selection. A user pinned to an exit gets only
+// the hosts of that exit, if there are any: every other one would be a detour, because the
+// nodes send the traffic there anyway. Otherwise hosts with a dead exit are left out unless
+// all are dead, in which case the panel is probably mistaken. The result is empty only if
+// there is no direct host.
+func (p plan) auto() []*node {
+	if pinned := p.withExit(p.pins.NodeID); len(pinned) > 0 {
+		return pinned
+	}
+	var online []*node
+	for _, n := range p.directs {
+		if !n.offline {
+			online = append(online, n)
+		}
+	}
+	if len(online) > 0 {
+		return online
+	}
+	return p.directs
+}
+
+// aiPinned returns the direct hosts to which the AI domains are pinned.
+func (p plan) aiPinned() []*node {
+	if len(p.aiDomains) == 0 {
+		return nil
+	}
+	return p.withExit(p.pins.AINodeID)
+}
+
+// withExit returns the direct hosts of an exit node.
+func (p plan) withExit(nodeID string) []*node {
+	var out []*node
+	for _, n := range p.directs {
+		if nodeID != "" && n.exitNode == nodeID {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // endpoint holds the connection parameters in a neutral form for formats that the
@@ -179,7 +252,7 @@ func (e endpoint) portable() bool {
 }
 
 // renderNode renders one host with its protocol driver.
-func renderNode(registry *protocol.Registry, host Host, vlessUUID, slug string) (*node, error) {
+func renderNode(registry *protocol.Registry, host Host, vlessUUID, slug, name string) (*node, error) {
 	driver, ok := registry.Get(host.Inbound.Protocol)
 	if !ok {
 		return nil, fmt.Errorf("unknown protocol %q", host.Inbound.Protocol)
@@ -188,6 +261,10 @@ func renderNode(registry *protocol.Registry, host Host, vlessUUID, slug string) 
 	if sni := selectSNI(host.Inbound.SNIPool, seed); sni != "" {
 		// host is a copy, so replacing the slice does not affect the source.
 		host.Inbound.SNIPool = []string{sni}
+	}
+	named := name != ""
+	if named {
+		host.Name = name // links carry it, too
 	}
 	user := protocol.UserCredential{UUID: vlessUUID}
 	xray, err := driver.RenderClient(host.Host, user, protocol.SubFormatXray)
@@ -201,7 +278,7 @@ func renderNode(registry *protocol.Registry, host Host, vlessUUID, slug string) 
 	n := &node{
 		id: host.ID, exitNode: host.Inbound.NodeID, decoyID: host.DecoyHostID,
 		weight: effectiveWeight(host.Weight, host.LoadScore),
-		slug:   slug, remark: protocol.DisplayName(host.Name), uri: link.URI,
+		slug:   slug, remark: protocol.DisplayName(host.Name), named: named, uri: link.URI, offline: host.Offline,
 	}
 	if err := json.Unmarshal(xray.JSON, &n.xray); err != nil {
 		return nil, err
@@ -218,12 +295,20 @@ func renderNode(registry *protocol.Registry, host Host, vlessUUID, slug string) 
 func buildPlan(
 	registry *protocol.Registry, catalog Catalog, vlessUUID string, shuffle bool, rnd func() float64, logger *slog.Logger,
 ) plan {
-	p := plan{preset: catalog.Preset}
+	p := plan{preset: catalog.Preset, pins: catalog.Pins}
+	for _, domain := range catalog.Pins.AIDomains {
+		// Checked again, because the result goes into rules in which a comma or a prefix has a
+		// meaning; see NormalizeDomain.
+		if d, err := routingpreset.NormalizeDomain(domain); err == nil {
+			p.aiDomains = append(p.aiDomains, d)
+		}
+	}
+	names := make(map[string]int, len(catalog.Hosts))
 	// Assign slugs in the order of the source, before shuffling and including failed
 	// hosts, so that tags stay stable between updates.
 	used := make(map[string]bool, len(catalog.Hosts))
 	for _, host := range catalog.Hosts {
-		n, err := renderNode(registry, host, vlessUUID, uniqueSlug(host.Name, used))
+		n, err := renderNode(registry, host, vlessUUID, uniqueSlug(host.Name, used), smartName(host, names))
 		if err != nil {
 			logger.Error("host left out of subscription", "host_id", host.ID, "error", err)
 			continue
@@ -253,7 +338,8 @@ func (p plan) portable() plan {
 		}
 		return out
 	}
-	return plan{directs: filter(p.directs), relays: filter(p.relays), preset: p.preset}
+	p.directs, p.relays = filter(p.directs), filter(p.relays) // p is a copy
+	return p
 }
 
 // decoy returns the direct host to try before a relay, or nil if there is none. The

@@ -51,6 +51,11 @@ type AgentOptions struct {
 	MinBackoff     time.Duration // first delay when no master answers; default 1s
 	MaxBackoff     time.Duration // limit of the doubling delay; default 60s
 	RequestTimeout time.Duration // per master; default 15s
+
+	// SpeedTestURL is a large file for measuring the download speed; empty means never. The
+	// test runs every SpeedTestInterval (default 1h) and when a master asks for it.
+	SpeedTestURL      string
+	SpeedTestInterval time.Duration
 }
 
 // Agent keeps one node in sync with the masters. All state belongs to the
@@ -75,6 +80,12 @@ type Agent struct {
 	pending  *TrafficReport         // sent but not acknowledged
 	lastSeq  int64
 	online   int
+
+	probeResults []ProbeResult    // not reported yet
+	speedResults chan SpeedSample // capacity 1; filled by the goroutine of a running test
+	speed        *SpeedSample     // not reported yet
+	speedBusy    bool
+	nextSpeed    time.Time
 }
 
 // NewAgent returns an agent for a joined node.
@@ -95,6 +106,7 @@ func NewAgent(opts AgentOptions) (*Agent, error) {
 	setDefault(&opts.MinBackoff, time.Second)
 	setDefault(&opts.MaxBackoff, time.Minute)
 	setDefault(&opts.RequestTimeout, 15*time.Second)
+	setDefault(&opts.SpeedTestInterval, time.Hour)
 
 	id := opts.Identity
 	tlsConfig, err := pki.ClientTLSConfig([]byte(id.CAPEM), []byte(id.CertificatePEM), []byte(id.PrivateKeyPEM))
@@ -105,6 +117,8 @@ func NewAgent(opts AgentOptions) (*Agent, error) {
 		opts:   opts,
 		bootID: newUUID(),
 		unsent: make(map[string]UserTraffic),
+		// Random, or all nodes would load the test server at once after an update.
+		nextSpeed: time.Now().Add(rand.N(opts.SpeedTestInterval)), speedResults: make(chan SpeedSample, 1),
 		client: &http.Client{
 			Timeout: opts.RequestTimeout,
 			// No proxy from the environment: the control channel must not depend on
@@ -176,17 +190,25 @@ func (a *Agent) syncOnce(ctx context.Context) error {
 		}
 	}
 	a.collect(ctx)
+	a.pollSpeedTest(ctx, false)
 
 	var desired DesiredState
 	if err := a.post(ctx, PathSync, a.heartbeat(), &desired); err != nil {
 		return err
 	}
+	a.probeResults, a.speed = nil, nil // reported now
+	a.pollSpeedTest(ctx, desired.SpeedTest)
+	a.probeResults = probePeers(ctx, desired.Probes)
+	desired.Probes, desired.SpeedTest = nil, false // no part of the state that is saved
 	if a.apply(ctx, desired) {
-		// Report the outcome at once instead of one interval later. The answer is
-		// ignored, the next cycle asks again.
-		if err := a.post(ctx, PathSync, a.heartbeat(), new(DesiredState)); err != nil {
+		// Report the outcome at once instead of one interval later. The state in the answer
+		// is ignored, the next cycle asks again.
+		var again DesiredState
+		if err := a.post(ctx, PathSync, a.heartbeat(), &again); err != nil {
 			return err
 		}
+		a.probeResults, a.speed = nil, nil
+		a.pollSpeedTest(ctx, again.SpeedTest) // a request is sent only once
 	}
 	return a.sendTraffic(ctx)
 }
@@ -202,6 +224,8 @@ func (a *Agent) heartbeat() HeartbeatReport {
 		OnlineUsers:          a.online,
 		XrayRunning:          a.opts.Applier.Running(),
 		ConfigError:          truncate(a.configError, maxErrorLength),
+		ProbeResults:         a.probeResults,
+		SpeedTest:            a.speed,
 	}
 }
 

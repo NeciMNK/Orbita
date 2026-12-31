@@ -25,6 +25,9 @@
 // itself, and a relay that may be broken is better for users than none. The relay stays
 // and the operator receives a critical notification.
 //
+// Subscription domain: SubDNS is a separate controller for the servers that deliver
+// subscriptions. It shares the thresholds above but nothing else; see subdns.go.
+//
 // Boundaries: the package contains no Prober, because an end-to-end probe needs a
 // protocol client. State is kept in memory and rebuilt by probing after a restart.
 package wlrelay

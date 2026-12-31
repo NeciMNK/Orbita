@@ -4,6 +4,7 @@ package routing
 // compilation of all routing resources into Xray config parts.
 
 import (
+	"cmp"
 	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/sha256"
@@ -161,9 +162,13 @@ func (l ServiceLink) outbound(address string) map[string]any {
 // exitTag returns the outbound tag for an exit. It is a hash, because tags appear in
 // logs on other nodes, where internal IDs do not belong. The fixed length matters:
 // Xray balancers select tags by prefix, and no tag may be a prefix of another.
-func exitTag(nodeID string) string {
+func exitTag(nodeID string) string { return "exit-" + ExitRef(nodeID) }
+
+// ExitRef returns a short stable reference to a node for places outside of the cluster, from
+// which its ID cannot be derived.
+func ExitRef(nodeID string) string {
 	sum := sha256.Sum256([]byte(nodeID))
-	return "exit-" + hex.EncodeToString(sum[:6])
+	return hex.EncodeToString(sum[:6])
 }
 
 // Cascade sends all traffic that enters at one node out through other nodes.
@@ -206,6 +211,48 @@ type FixedExit struct {
 	UserID     string `json:"user_id,omitempty"`
 	SquadID    string `json:"squad_id,omitempty"`
 	ExitNodeID string `json:"exit_node_id"`
+	// AIOnly limits the pin to the AI domains. All other traffic of the user is routed as
+	// if there was no pin.
+	AIOnly bool `json:"ai_only,omitempty"`
+}
+
+// sortPins returns the pins in the order in which they apply: users before squads, so that
+// a personal pin overrides the group, and pins for AI domains before those for everything,
+// which would otherwise leave them nothing to match.
+func sortPins(pins []FixedExit) []FixedExit {
+	rank := func(f FixedExit) int {
+		r := 0
+		if f.UserID == "" {
+			r += 2
+		}
+		if !f.AIOnly {
+			r++
+		}
+		return r
+	}
+	pins = slices.Clone(pins)
+	slices.SortFunc(pins, func(a, b FixedExit) int {
+		return cmp.Or(cmp.Compare(rank(a), rank(b)), strings.Compare(a.UserID+a.SquadID, b.UserID+b.SquadID))
+	})
+	return pins
+}
+
+// PinsFor returns the exits to which a user is pinned: one for all traffic and one for the
+// AI domains only. Either is empty if there is none. It follows the same precedence as
+// Compile, so that subscriptions and nodes always agree.
+func PinsFor(pins []FixedExit, userID string, inSquad func(squadID string) bool) (all, ai string) {
+	for _, pin := range sortPins(pins) {
+		if pin.UserID != userID && (pin.SquadID == "" || !inSquad(pin.SquadID)) {
+			continue
+		}
+		if !pin.AIOnly {
+			return pin.ExitNodeID, ai // catches everything that later pins could match
+		}
+		if ai == "" {
+			ai = pin.ExitNodeID
+		}
+	}
+	return "", ai
 }
 
 // Validate checks the shape and the exit. Whether the user or squad exists is checked
@@ -225,7 +272,10 @@ type State struct {
 	FixedExits []FixedExit
 	// SquadMembers holds the user IDs of the squads in FixedExits.
 	SquadMembers map[string][]string
-	AI           AIDomainConfig
+	// SwitchedUsers have chosen to leave their AI-only pin while its exit is down. Pins for
+	// all traffic are not affected.
+	SwitchedUsers map[string]bool
+	AI            AIDomainConfig
 	// ActiveAIExit is the choice of AIFailover; empty means no AI routing.
 	ActiveAIExit string
 	Warp         map[string]WarpConfig // by node ID
@@ -366,6 +416,18 @@ func (c *compiler) egressTag() string {
 	return tagDirect
 }
 
+// addAIEgress lets the AI traffic of users leave at this node. With WARP for selected
+// domains only the domains on both lists use WARP: a rule without this intersection would
+// also catch the ordinary traffic of the users, which the pin must not touch.
+func (c *compiler) addAIEgress(users, domains []string) {
+	if c.warp != nil && c.warp.Mode == WarpDomains {
+		if both := intersectDomains(c.warp.Domains, domains); len(both) > 0 {
+			c.addRule(tagWarp, map[string]any{"user": users, "domain": domainMatchers(both)})
+		}
+	}
+	c.addRule(c.egressTag(), map[string]any{"user": users, "domain": domainMatchers(domains)})
+}
+
 // addEgress lets the traffic that matches the condition leave at this node.
 func (c *compiler) addEgress(key string, value any) {
 	if c.warp != nil && c.warp.Mode == WarpDomains {
@@ -388,26 +450,28 @@ func (c *compiler) exit(nodeID string) string {
 	return tag
 }
 
-// addFixedExits pins users before squads, so that a personal pin overrides the group.
+// addFixedExits adds the rules of all pins in the order of sortPins.
 func (c *compiler) addFixedExits() {
-	pins := slices.Clone(c.state.FixedExits)
-	slices.SortFunc(pins, func(a, b FixedExit) int {
-		if (a.UserID == "") != (b.UserID == "") {
-			if a.UserID != "" {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.UserID+a.SquadID, b.UserID+b.SquadID)
-	})
-	for _, pin := range pins {
+	aiDomains := c.state.AI.PinDomains()
+	for _, pin := range sortPins(c.state.FixedExits) {
 		users := []string{pin.UserID}
 		if pin.UserID == "" {
 			users = slices.Clone(c.state.SquadMembers[pin.SquadID])
 			slices.Sort(users)
 		}
+		if pin.AIOnly {
+			users = slices.DeleteFunc(users, func(id string) bool { return c.state.SwitchedUsers[id] })
+		}
 		if len(users) == 0 {
 			continue // a rule with an empty user list would match everybody
+		}
+		if pin.AIOnly {
+			if pin.ExitNodeID == c.nodeID {
+				c.addAIEgress(users, aiDomains)
+			} else {
+				c.addRule(c.exit(pin.ExitNodeID), map[string]any{"user": users, "domain": domainMatchers(aiDomains)})
+			}
+			continue
 		}
 		// Users are matched by the label of their credential, which is the user ID.
 		if pin.ExitNodeID == c.nodeID {

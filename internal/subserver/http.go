@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -61,8 +62,11 @@ type Settings struct {
 	AnnounceText        string
 	SupportURL          string
 	WebPageURL          string // empty means the page served by this package
-	UpdateIntervalHours int
-	ShuffleEnabled      bool
+	UpdateIntervalHours int    // below 1 means hourly
+	// PerAppMode and PerAppPackages choose which Android apps use the tunnel; see perapp.go.
+	PerAppMode     PerAppMode
+	PerAppPackages []string
+	ShuffleEnabled bool
 	// DataVersion must increase with every change of hosts, presets, squads or
 	// settings. It is part of the cache key.
 	DataVersion int64
@@ -72,6 +76,15 @@ type Settings struct {
 type Catalog struct {
 	Hosts  []Host // enabled hosts in a stable order
 	Preset routingpreset.Preset
+	Pins   ExitPins
+}
+
+// ExitPins are the exit nodes to which a user is pinned. The nodes enforce them on their own;
+// subscriptions only choose the shortest way. The IDs never appear in the output.
+type ExitPins struct {
+	NodeID    string   // for all traffic; empty means none
+	AINodeID  string   // for AIDomains only; empty means none
+	AIDomains []string // each includes its subdomains
 }
 
 // Source provides the state behind the subscriptions. Implementations must be safe
@@ -130,6 +143,11 @@ func newHandler(opts Options) *handler {
 func (h *handler) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /sub/{token}", h.serveSubscription)
+	return privateHeaders(mux)
+}
+
+// privateHeaders protects every answer of a subscription listener.
+func privateHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Set on every answer, including 404: the URL contains a credential, which must
 		// not end up in caches, search engines or Referer headers.
@@ -138,7 +156,7 @@ func (h *handler) routes() http.Handler {
 		header.Set("X-Robots-Tag", "noindex, nofollow")
 		header.Set("Referrer-Policy", "no-referrer")
 		header.Set("X-Content-Type-Options", "nosniff")
-		mux.ServeHTTP(w, r)
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -172,8 +190,8 @@ func (h *handler) serveSubscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	override := r.URL.Query().Get("format")
-	if _, valid := parseFormat(override); override != "" && !valid {
-		http.Error(w, "format must be xray, singbox, clash or uri", http.StatusBadRequest)
+	if _, valid := parseFormat(override); override != "" && !valid && !strings.EqualFold(override, formatHTML) {
+		http.Error(w, formatError, http.StatusBadRequest)
 		return
 	}
 	subURL, ok := h.subscriptionURL(r, token)
@@ -183,6 +201,7 @@ func (h *handler) serveSubscription(w http.ResponseWriter, r *http.Request) {
 	}
 
 	setProfileHeaders(w.Header(), account, settings, subURL)
+	setPerAppHeaders(w.Header(), settings, r.UserAgent())
 	if wantsPage(r) {
 		h.servePage(w, account, settings, subURL)
 		return
@@ -209,6 +228,12 @@ func (h *handler) serveSubscription(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", contentTypes[format])
 	h.write(w, body)
 }
+
+const (
+	// formatHTML is the ?format= value of the page for browsers.
+	formatHTML  = "html"
+	formatError = "format must be xray, singbox, clash, uri or html"
+)
 
 var contentTypes = map[protocol.SubFormat]string{
 	protocol.SubFormatXray:    "application/json; charset=utf-8",

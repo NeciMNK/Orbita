@@ -1,10 +1,14 @@
 // Package tgbot is the built-in Telegram bot, through which users get a free plan, check
-// their subscription and take credit, and admins extend users.
+// their subscription and take credit, and admins extend users and send messages to groups.
 //
 // Data flow: Bot.Run asks the Telegram Bot API for new messages (long polling, so the
 // panel needs no public URL), turns each command into one call of the Backend and sends
 // the answer. The Backend is the internal API of the panel, so the bot is bound to the
 // same rules, audit log and webhooks as the REST API.
+//
+// The bot also writes on its own: reminders of payments (remind.go), alerts and questions
+// about a failed pinned server (prompt.go), and broadcasts (broadcast.go). The buttons under
+// its messages come back as callback queries, which Telegram authenticates like messages.
 //
 // Boundaries: the bot keeps no accounts and has no access to the store. It trusts the
 // sender ID, which Telegram sets and users cannot forge, and it answers in private chats

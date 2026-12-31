@@ -107,6 +107,29 @@ func ToSingboxRules(preset Preset) []SingboxRule {
 	return rules
 }
 
+// AppRouting is a routing profile that Happ and INCY import through a deep link. The field
+// names, and booleans as text, are part of their documented format.
+type AppRouting struct {
+	Name           string   `json:"Name"`
+	GlobalProxy    string   `json:"GlobalProxy"`
+	DomainStrategy string   `json:"DomainStrategy"`
+	DirectSites    []string `json:"DirectSites"`
+	DirectIP       []string `json:"DirectIp"`
+}
+
+// ToAppRouting returns the direct routes of the preset under a profile name. The format has
+// no rule for protocols and ports, so BitTorrent and QUIC follow the rest of the traffic.
+func ToAppRouting(preset Preset, name string) AppRouting {
+	out := AppRouting{Name: name, GlobalProxy: "true", DomainStrategy: "AsIs", DirectSites: []string{}, DirectIP: []string{}}
+	for _, domain := range preset.directDomains() {
+		out.DirectSites = append(out.DirectSites, "domain:"+domain)
+	}
+	if preset.DirectLocalDefault {
+		out.DirectIP = append(append(out.DirectIP, localNetworks...), localNetworks6...)
+	}
+	return out
+}
+
 // ClashRule is one line of "rules" in a Clash/Mihomo config.
 type ClashRule struct {
 	Type    string // for example DOMAIN-SUFFIX

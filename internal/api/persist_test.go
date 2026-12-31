@@ -182,9 +182,17 @@ func TestStateSurvivesRestart(t *testing.T) {
 	}
 	saved("the Telegram bot")
 
+	// Exercise monthly traffic reset so traffic_history is also persisted and checked across restart.
+	if _, err := p.hub.RecordTraffic(p.certs[exit], nodecontrol.TrafficReport{
+		NodeID: exit, BootID: "b", ReportSeq: 1, Users: []nodecontrol.UserTraffic{{User: bob["id"].(string), UplinkBytes: 250}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	call[map[string]any](p.testAPI, "POST", "/traffic/reset-monthly", `{}`, http.StatusOK)
+
 	// Changes that no request waits for are stored by the background loop.
 	if _, err := p.hub.RecordTraffic(p.certs[exit], nodecontrol.TrafficReport{
-		NodeID: exit, BootID: "b", ReportSeq: 1, Users: []nodecontrol.UserTraffic{{User: alice["id"].(string), UplinkBytes: 1000}},
+		NodeID: exit, BootID: "b", ReportSeq: 2, Users: []nodecontrol.UserTraffic{{User: alice["id"].(string), UplinkBytes: 1000}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +262,7 @@ func TestFirstStart(t *testing.T) {
 	if err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("unexpected state file: %v (%v)", info, err)
 	}
-	if got := p.restart().store.SubSettings(); got != NewMemoryStore().SubSettings() {
+	if got := p.restart().store.SubSettings(); !reflect.DeepEqual(got, NewMemoryStore().SubSettings()) {
 		t.Errorf("the defaults changed: %+v", got)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -67,6 +68,23 @@ type Backend interface {
 	Extend(ctx context.Context, adminID int64, username string, days int) (Account, error)
 	// Invite creates a single-use invite code.
 	Invite(ctx context.Context, telegramID int64) (code string, expiresAt time.Time, err error)
+
+	// BroadcastGroups returns the client groups that can receive a broadcast.
+	BroadcastGroups(ctx context.Context) ([]Group, error)
+	// StartBroadcast records a broadcast and returns the Telegram IDs of all members of the
+	// groups, each once. The bot has checked that adminID is an admin.
+	StartBroadcast(ctx context.Context, adminID int64, groupIDs []string) ([]int64, error)
+
+	// SetReminder sets how many days before the end of the term the sender is reminded; 0
+	// turns reminders off.
+	SetReminder(ctx context.Context, telegramID int64, days int) error
+	// DueReminders returns the users to remind now. Each stays due until ReminderSent.
+	DueReminders(ctx context.Context) ([]Reminder, error)
+	ReminderSent(ctx context.Context, r Reminder) error
+
+	// AnswerPinOutage stores whether the sender switches to another AI exit until the pinned
+	// one with this reference is back, or waits for it.
+	AnswerPinOutage(ctx context.Context, telegramID int64, ref string, switchNow bool) error
 }
 
 // Options configures a Bot.
@@ -92,6 +110,12 @@ type Options struct {
 type Bot struct {
 	opts   Options
 	client *http.Client
+	now    func() time.Time
+
+	// broadcasts holds the unfinished broadcasts by admin. Only the goroutine of Run uses it.
+	broadcasts map[int64]*broadcast
+	lastSeq    int
+	sending    sync.WaitGroup // broadcasts being sent
 }
 
 // New returns a bot. It does not contact Telegram yet.
@@ -123,7 +147,7 @@ func New(opts Options) (*Bot, error) {
 			Proxy: http.ProxyURL(opts.Proxy), TLSHandshakeTimeout: sendTimeout, IdleConnTimeout: 90 * time.Second,
 		}
 	}
-	return &Bot{opts: opts, client: &http.Client{
+	return &Bot{opts: opts, now: time.Now, broadcasts: make(map[int64]*broadcast), client: &http.Client{
 		Transport: transport,
 		// The API does not redirect, and the URL contains the token.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -143,14 +167,69 @@ type message struct {
 	Text string `json:"text"`
 }
 
+// callback is a pressed button.
+type callback struct {
+	ID   string `json:"id"`
+	From struct {
+		ID int64 `json:"id"`
+	} `json:"from"`
+	Message *struct {
+		ID   int64 `json:"message_id"`
+		Chat struct {
+			ID   int64  `json:"id"`
+			Type string `json:"type"`
+		} `json:"chat"`
+	} `json:"message"`
+	Data string `json:"data"`
+}
+
 type update struct {
-	ID      int64    `json:"update_id"`
-	Message *message `json:"message"`
+	ID       int64     `json:"update_id"`
+	Message  *message  `json:"message"`
+	Callback *callback `json:"callback_query"`
+}
+
+// button is one key under a message. Telegram limits Data to 64 bytes.
+type button struct {
+	Text string `json:"text"`
+	Data string `json:"callback_data"`
+}
+
+// answer is a message of the bot with optional rows of buttons.
+type answer struct {
+	text string
+	keys [][]button
+}
+
+// params returns the fields that sendMessage and editMessageText have in common.
+func (a answer) params(chatID int64) map[string]any {
+	out := map[string]any{
+		// No parse_mode: names are chosen by people and must not be read as markup.
+		"chat_id": chatID, "text": a.text, "link_preview_options": map[string]bool{"is_disabled": true},
+	}
+	if len(a.keys) > 0 {
+		out["reply_markup"] = map[string]any{"inline_keyboard": a.keys}
+	}
+	return out
+}
+
+// send delivers a message to a chat.
+func (b *Bot) send(ctx context.Context, chatID int64, a answer) error {
+	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
+	defer cancel()
+	return b.call(ctx, "sendMessage", a.params(chatID), nil)
+}
+
+// SendText sends a plain text to a user who has started the bot before. It is safe for
+// concurrent use.
+func (b *Bot) SendText(ctx context.Context, telegramID int64, text string) error {
+	return b.send(ctx, telegramID, answer{text: text})
 }
 
 // Run answers messages until ctx ends. Errors are logged and retried with growing
 // pauses, so a temporary outage of Telegram or the proxy needs no restart.
 func (b *Bot) Run(ctx context.Context) {
+	defer b.sending.Wait() // ends soon, as ctx has ended as well
 	var offset int64
 	backoff := minBackoff
 	for ctx.Err() == nil {
@@ -187,28 +266,64 @@ func (b *Bot) poll(ctx context.Context, offset int64) ([]update, error) {
 	defer cancel()
 	var updates []update
 	err := b.call(ctx, "getUpdates", map[string]any{
-		"offset": offset, "timeout": int(pollTimeout.Seconds()), "allowed_updates": []string{"message"},
+		"offset": offset, "timeout": int(pollTimeout.Seconds()), "allowed_updates": []string{"message", "callback_query"},
 	}, &updates)
 	return updates, err
 }
 
-// handle answers one message. Anything other than a command in a private chat with a
-// person is ignored.
+// handle answers one message or button. Anything other than a command in a private chat with
+// a person is ignored, apart from the text of a broadcast that the bot is waiting for.
 func (b *Bot) handle(ctx context.Context, u update) {
-	m := u.Message
-	// In a group, the answer would show the subscription link to all members.
-	if m == nil || m.From == nil || m.From.IsBot || m.Chat.Type != "private" || !strings.HasPrefix(m.Text, "/") {
+	if u.Callback != nil {
+		b.press(ctx, u.Callback)
 		return
 	}
-	text := b.reply(ctx, m.From.ID, m.Text)
+	m := u.Message
+	// In a group, the answer would show the subscription link to all members.
+	if m == nil || m.From == nil || m.From.IsBot || m.Chat.Type != "private" {
+		return
+	}
+	var out answer
+	if strings.HasPrefix(m.Text, "/") {
+		out = b.reply(ctx, m.From.ID, m.Text)
+	} else if composed, ok := b.compose(m.From.ID, m.Text); ok {
+		out = composed
+	} else {
+		return
+	}
+	if err := b.send(ctx, m.Chat.ID, out); err != nil {
+		b.opts.Logger.Error("send Telegram message", "telegram_id", m.From.ID, "error", err)
+	}
+}
+
+// press handles a button: it replaces the message, so that no button can be used twice, and
+// tells Telegram that the query was handled, or the app would show a waiting symbol.
+func (b *Bot) press(ctx context.Context, c *callback) {
+	if c.Message == nil || c.Message.Chat.Type != "private" {
+		return
+	}
+	var out answer
+	var err error
+	switch kind, rest, _ := strings.Cut(c.Data, ":"); kind {
+	case "bc":
+		out, err = b.pressBroadcast(ctx, c.From.ID, rest)
+	case "pin":
+		out, err = b.pressPin(ctx, c.From.ID, rest)
+	default:
+		return
+	}
+	if err != nil {
+		out = answer{text: b.explain("button", c.From.ID, err)}
+	}
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
-	err := b.call(ctx, "sendMessage", map[string]any{
-		// No parse_mode: names are chosen by people and must not be read as markup.
-		"chat_id": m.Chat.ID, "text": text, "link_preview_options": map[string]bool{"is_disabled": true},
-	}, nil)
-	if err != nil {
-		b.opts.Logger.Error("send Telegram message", "telegram_id", m.From.ID, "error", err)
+	if err := b.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": c.ID}, nil); err != nil {
+		b.opts.Logger.Warn("confirm Telegram button", "telegram_id", c.From.ID, "error", err)
+	}
+	params := out.params(c.Message.Chat.ID)
+	params["message_id"] = c.Message.ID
+	if err := b.call(ctx, "editMessageText", params, nil); err != nil {
+		b.opts.Logger.Error("edit Telegram message", "telegram_id", c.From.ID, "error", err)
 	}
 }
 
@@ -216,50 +331,65 @@ const helpText = `Commands:
 /start – get your subscription
 /status – remaining traffic and expiry
 /credit – extend now, pay later (once per 30 days)
-/invite – create an invite code`
+/invite – create an invite code
+/remind <days> – payment reminder before the end, 0 turns it off`
 
 // reply runs a command and returns the answer.
-func (b *Bot) reply(ctx context.Context, sender int64, text string) string {
+func (b *Bot) reply(ctx context.Context, sender int64, text string) answer {
 	command, args, _ := strings.Cut(strings.TrimSpace(text), " ")
 	command, _, _ = strings.Cut(command, "@") // "/start@SomeBot" is the long form
 	args = strings.TrimSpace(args)
-	var answer string
+	var out string
 	var err error
 	switch strings.ToLower(command) {
+	case "/broadcast":
+		var menu answer
+		if menu, err = b.startBroadcast(ctx, sender); err == nil {
+			return menu
+		}
+	case "/cancel":
+		delete(b.broadcasts, sender)
+		out = "Canceled."
+	case "/remind":
+		out, err = b.remind(ctx, sender, args)
 	case "/start":
-		answer, err = b.start(ctx, sender, args)
+		out, err = b.start(ctx, sender, args)
 	case "/status":
 		var account Account
 		if account, err = b.opts.Backend.Status(ctx, sender); err == nil {
-			answer = describe(account)
+			out = describe(account)
 		}
 	case "/credit":
 		var account Account
 		if account, err = b.opts.Backend.Credit(ctx, sender); err == nil {
-			answer = "Your subscription was extended. Please pay later.\n\n" + describe(account)
+			out = "Your subscription was extended. Please pay later.\n\n" + describe(account)
 		}
 	case "/invite":
 		var code string
 		var expiresAt time.Time
 		if code, expiresAt, err = b.opts.Backend.Invite(ctx, sender); err == nil {
-			answer = fmt.Sprintf("Invite code for one person, valid until %s. They send me:\n\n/start %s",
+			out = fmt.Sprintf("Invite code for one person, valid until %s. They send me:\n\n/start %s",
 				expiresAt.UTC().Format(timeFormat), code)
 		}
 	case "/extend":
-		answer, err = b.extend(ctx, sender, args)
+		out, err = b.extend(ctx, sender, args)
 	default:
-		return helpText
+		return answer{text: helpText}
 	}
+	if err != nil {
+		out = b.explain(command, sender, err)
+	}
+	return answer{text: out}
+}
+
+// explain returns the text for a failed action. Only refusals are shown as they are.
+func (b *Bot) explain(action string, sender int64, err error) string {
 	var refusal UserError
-	switch {
-	case err == nil:
-		return answer
-	case errors.As(err, &refusal):
+	if errors.As(err, &refusal) {
 		return refusal.Error()
-	default:
-		b.opts.Logger.Error("Telegram command failed", "command", command, "telegram_id", sender, "error", err)
-		return "Something went wrong. Please try again later."
 	}
+	b.opts.Logger.Error("Telegram command failed", "command", action, "telegram_id", sender, "error", err)
+	return "Something went wrong. Please try again later."
 }
 
 func (b *Bot) start(ctx context.Context, sender int64, code string) (string, error) {
@@ -326,6 +456,26 @@ func formatBytes(n int64) string {
 	return strconv.FormatFloat(float64(int64(value*100))/100, 'f', -1, 64) + " " + units[unit]
 }
 
+// apiError is a refusal by Telegram.
+type apiError struct {
+	method      string
+	status      int
+	description string
+	retryAfter  time.Duration // set if there were too many requests
+}
+
+// Error implements error.
+func (e *apiError) Error() string {
+	return fmt.Sprintf("%s: HTTP status %d: %s", e.method, e.status, e.description)
+}
+
+// permanent reports whether repeating the request is useless, for example because the user
+// has blocked the bot.
+func permanent(err error) bool {
+	var refusal *apiError
+	return errors.As(err, &refusal) && refusal.status >= 400 && refusal.status < 500 && refusal.status != http.StatusTooManyRequests
+}
+
 // call performs one Bot API method and decodes its result, unless result is nil.
 func (b *Bot) call(ctx context.Context, method string, params, result any) error {
 	body, err := json.Marshal(params)
@@ -352,10 +502,16 @@ func (b *Bot) call(ctx context.Context, method string, params, result any) error
 		OK          bool            `json:"ok"`
 		Description string          `json:"description"`
 		Result      json.RawMessage `json:"result"`
+		Parameters  struct {
+			RetryAfter int `json:"retry_after"` // seconds
+		} `json:"parameters"`
 	}
 	decodeErr := json.NewDecoder(io.LimitReader(resp.Body, maxResponse)).Decode(&envelope)
 	if resp.StatusCode != http.StatusOK || decodeErr != nil || !envelope.OK {
-		return fmt.Errorf("%s: HTTP status %d: %s", method, resp.StatusCode, envelope.Description)
+		return &apiError{
+			method: method, status: resp.StatusCode, description: envelope.Description,
+			retryAfter: time.Duration(envelope.Parameters.RetryAfter) * time.Second,
+		}
 	}
 	if result == nil {
 		return nil
