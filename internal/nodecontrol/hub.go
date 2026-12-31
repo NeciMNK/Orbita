@@ -54,6 +54,7 @@ const (
 	maxErrorLength   = 500
 	maxVersionLength = 64
 	maxUserLength    = 256
+	maxEgressAlertGB = 1_000_000
 	maxBootsPerNode  = 16
 	// maxConfigVersion is the largest integer that JavaScript represents exactly.
 	maxConfigVersion = 1<<53 - 1
@@ -166,6 +167,8 @@ func (s NodeSpec) normalize() (NodeSpec, error) {
 		return s, fmt.Errorf("%w: role must be direct, wl_relay or gaming", ErrInvalid)
 	case s.Address != "" && !validAddress(s.Address):
 		return s, fmt.Errorf("%w: address must be a host name or an IP address", ErrInvalid)
+	case s.DailyEgressAlertGB < 0 || s.DailyEgressAlertGB > maxEgressAlertGB:
+		return s, fmt.Errorf("%w: daily_egress_alert_gb must be between 0 and %d", ErrInvalid, maxEgressAlertGB)
 	}
 	return s, nil
 }

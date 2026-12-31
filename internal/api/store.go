@@ -98,6 +98,9 @@ type Host struct {
 	DNSZoneID        string
 	DNSRecordID      string
 	Enabled          bool
+	// StandbyDomains are replacements in case Domain itself gets blocked; relays only.
+	// The slice is never changed after creation, so copies of the host may share it.
+	StandbyDomains []string
 	// Inbound terminates the connection. For a relay it is the exit inbound. It is
 	// stored with the host until inbounds become a resource of their own.
 	Inbound protocol.Inbound

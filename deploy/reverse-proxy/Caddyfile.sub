@@ -1,0 +1,80 @@
+# Caddy edge for the Orbita subscription server (SUB_LISTEN_ADDR, 127.0.0.1:8081).
+#
+# Replace sub.example.com and the trusted CIDRs. It publishes /sub/* and nothing else.
+# The admin API must use another site, and this file must never point to
+# PANEL_LISTEN_ADDR.
+
+{
+	# A redirect from HTTP would come after the token was sent in clear text.
+	auto_https disable_redirects
+
+	servers {
+		# Believe the client address of the CDN only if the connection comes from the
+		# CDN. Everyone else could forge the header to escape rate limits. List all
+		# ranges that your CDN publishes; the ones below are documentation addresses.
+		# Without a CDN, remove these three lines.
+		trusted_proxies static 192.0.2.0/24 2001:db8::/32
+		trusted_proxies_strict
+		client_ip_headers X-Forwarded-For
+	}
+
+	# Errors, for example while the panel is down, go to the default log together with
+	# the request. They need the same masking as the access log below.
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>uri replace "[masked]"
+				request>headers delete
+			}
+		}
+	}
+}
+
+sub.example.com {
+	log {
+		output file /var/log/caddy/orbita-sub.access.log {
+			roll_size 50MiB
+			roll_keep 5
+		}
+		format filter {
+			wrap json
+			fields {
+				# The path contains the user's token, which is a credential.
+				request>uri replace "[masked]"
+				# Referer can contain the same URL.
+				request>headers delete
+				# Profile-Web-Page-Url contains it as well.
+				resp_headers delete
+			}
+		}
+	}
+
+	# "defer" sets the headers last, which replaces the panel's copies instead of adding
+	# a second one. Headers not listed here pass unchanged.
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Robots-Tag "noindex, nofollow"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+		defer
+	}
+
+	@subscription {
+		method GET HEAD
+		path /sub/*
+	}
+	handle @subscription {
+		reverse_proxy 127.0.0.1:8081 {
+			# Replaces the header instead of appending to it, so the panel sees exactly
+			# the verified address. The panel needs ORBITA_TRUSTED_PROXIES=127.0.0.1.
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+
+	# Everything else, including / and /api/*.
+	handle {
+		respond 404
+	}
+}

@@ -31,6 +31,7 @@ import (
 	"github.com/NeciMNK/orbita/internal/ports"
 	"github.com/NeciMNK/orbita/internal/protocol"
 	"github.com/NeciMNK/orbita/internal/routingpreset"
+	"github.com/NeciMNK/orbita/internal/wlrelay"
 )
 
 const (
@@ -46,6 +47,8 @@ type Options struct {
 	Store    *MemoryStore
 	// DNS may be nil; relay IP swaps then fail with 503.
 	DNS ports.DNSProvider
+	// Health may be nil; the list of host health is then empty.
+	Health HostHealthSource
 	// Nodes may be nil; the node and topology routes then do not exist.
 	Nodes *nodecontrol.Hub
 	// Profiles are the regional domain lists that routing presets may refer to.
@@ -118,7 +121,8 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("GET /api/v1/squads", require(auth.PermRead, s.listSquads))
 	mux.Handle("POST /api/v1/squads", require(auth.PermWrite, s.createSquad))
 	mux.Handle("GET /api/v1/hosts", require(auth.PermRead, s.listHosts))
-	mux.Handle("POST /api/v1/hosts", require(auth.PermWrite, s.createHost))
+	mux.Handle("GET /api/v1/hosts/health", require(auth.PermRead, s.listHostHealth))
+	mux.Handle("POST /api/v1/hosts",require(auth.PermWrite, s.createHost))
 	mux.Handle("DELETE /api/v1/hosts/{id}", require(auth.PermWrite, s.deleteHost))
 	mux.Handle("POST /api/v1/hosts/{id}/swap-relay-ip", require(auth.PermWrite, s.swapRelayIP))
 	if opts.Nodes != nil {
@@ -243,7 +247,7 @@ func (s *server) swapRelayIP(w http.ResponseWriter, r *http.Request) {
 	if !s.readJSON(w, r, &req) {
 		return
 	}
-	ip, err := parsePublicIPv4(req.NewIP)
+	ip, err := wlrelay.ParsePublicIPv4(req.NewIP)
 	if err != nil {
 		s.writeError(w, http.StatusBadRequest, "new_ip "+err.Error())
 		return
@@ -287,40 +291,6 @@ func (s *server) swapRelayIP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Store.RecordRelaySwap(id, ip, s.actor(r))
 	s.writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
-}
-
-// nonPublicIPv4 lists special-purpose ranges (IANA registry, RFC 6890) that
-// netip's own predicates do not cover.
-var nonPublicIPv4 = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("192.0.0.0/24"),
-	netip.MustParsePrefix("192.0.2.0/24"),
-	netip.MustParsePrefix("192.88.99.0/24"),
-	netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("198.51.100.0/24"),
-	netip.MustParsePrefix("203.0.113.0/24"),
-	netip.MustParsePrefix("240.0.0.0/4"),
-}
-
-// parsePublicIPv4 accepts public unicast IPv4 addresses only, because the
-// address ends up in a DNS A record.
-func parsePublicIPv4(text string) (netip.Addr, error) {
-	ip, err := netip.ParseAddr(text)
-	if err != nil {
-		return netip.Addr{}, errors.New("is not a valid IP address")
-	}
-	if !ip.Is4() {
-		return netip.Addr{}, errors.New("must be an IPv4 address")
-	}
-	public := ip.IsGlobalUnicast() && !ip.IsPrivate()
-	for _, prefix := range nonPublicIPv4 {
-		public = public && !prefix.Contains(ip)
-	}
-	if !public {
-		return netip.Addr{}, errors.New("must be a public unicast address")
-	}
-	return ip, nil
 }
 
 // validName reports whether a display name is non-empty, printable, free of

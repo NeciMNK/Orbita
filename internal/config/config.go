@@ -56,6 +56,9 @@ type Config struct {
 	// RegionalProfiles (ORBITA_REGIONAL_PROFILES) is the path of a JSON file with
 	// regional direct-routing domain lists. If empty, there are none.
 	RegionalProfiles string
+	// CloudflareAPIToken (ORBITA_CLOUDFLARE_API_TOKEN) enables relay IP swaps through
+	// Cloudflare DNS. It is a credential, never log it.
+	CloudflareAPIToken string
 
 	AdminUser      string // ORBITA_ADMIN_USER, name of the initial owner
 	AdminPass       string // ORBITA_ADMIN_PASS; empty means generate one
@@ -94,6 +97,8 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 		AdminUser:       get("ORBITA_ADMIN_USER", ""),
 		AdminPass:       getenv("ORBITA_ADMIN_PASS"), // spaces may be part of a password
 		AdminTOTPSecret: get("ORBITA_ADMIN_TOTP_SECRET", ""),
+
+		CloudflareAPIToken: get("ORBITA_CLOUDFLARE_API_TOKEN", ""),
 	}
 
 	if err := checkAddr(cfg.PanelListenAddr, false); err != nil {

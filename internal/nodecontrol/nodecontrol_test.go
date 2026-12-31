@@ -201,6 +201,7 @@ func TestCreateJoinTokenRejects(t *testing.T) {
 		{"control character", "", NodeSpec{Name: "a\nb"}, 0, ErrInvalid},
 		{"bad country", "", NodeSpec{Name: "a", CountryCode: "NLD"}, 0, ErrInvalid},
 		{"bad role", "", NodeSpec{Name: "a", Role: "root"}, 0, ErrInvalid},
+		{"bad egress alert", "", NodeSpec{Name: "a", DailyEgressAlertGB: -1}, 0, ErrInvalid},
 		{"bad address", "", NodeSpec{Name: "a", Address: "a b"}, 0, ErrInvalid},
 		{"too long", "", NodeSpec{Name: "a"}, MaxTokenTTL + 1, ErrInvalid},
 		{"negative", "", NodeSpec{Name: "a"}, -time.Hour, ErrInvalid},

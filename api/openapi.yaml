@@ -244,6 +244,101 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/RoutingPreset"
+    post:
+      summary: Create a routing preset (owner and operator)
+      operationId: createRoutingPreset
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RoutingPresetInput"
+      responses:
+        "201":
+          description: Created preset with normalized domains
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoutingPreset"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /routing-presets/{id}:
+    put:
+      summary: Replace a routing preset (owner and operator)
+      operationId: updateRoutingPreset
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RoutingPresetInput"
+      responses:
+        "200":
+          description: Updated preset
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoutingPreset"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    delete:
+      summary: Delete a routing preset (owner and operator)
+      description: Squads that used the preset return to the default policy.
+      operationId: deleteRoutingPreset
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          $ref: "#/components/responses/Status"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /squads:
+    get:
+      summary: List squads, sorted by name
+      operationId: listSquads
+      responses:
+        "200":
+          description: Squad list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Squad"
+    post:
+      summary: Create a squad (owner and operator)
+      operationId: createSquad
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSquadRequest"
+      responses:
+        "201":
+          description: Created squad
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Squad"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /sub-settings:
     get:
       summary: Get global subscription settings
@@ -255,6 +350,89 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SubSettings"
+    put:
+      summary: Replace the global subscription settings (owner and operator)
+      operationId: updateSubSettings
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSubSettingsRequest"
+      responses:
+        "200":
+          description: Updated settings with the new data version
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubSettings"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /hosts:
+    get:
+      summary: List hosts in creation order
+      operationId: listHosts
+      responses:
+        "200":
+          description: Host list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Host"
+    post:
+      summary: Create a host (owner and operator)
+      operationId: createHost
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateHostRequest"
+      responses:
+        "201":
+          description: Created host
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Host"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /hosts/health:
+    get:
+      summary: List the probe results of allowlist relays
+      description: |
+        One entry per host and vantage, sorted by both. Only enabled relays that were
+        probed since the panel started are listed; without a configured prober the list
+        is empty. The results never affect the status of nodes.
+      operationId: listHostHealth
+      responses:
+        "200":
+          description: Host health
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/HostHealth"
+  /hosts/{id}:
+    delete:
+      summary: Delete a host (owner and operator)
+      description: Relays that used the host as decoy return to automatic selection.
+      operationId: deleteHost
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          $ref: "#/components/responses/Status"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /hosts/{id}/swap-relay-ip:
     post:
       summary: Swap allowlist relay DNS A-record IP (TTL=60, proxied=false)
@@ -277,6 +455,8 @@ paths:
               properties:
                 new_ip:
                   type: string
+                  format: ipv4
+                  description: Public unicast IPv4 address
       responses:
         "200":
           description: DNS record updated and cache version bumped
@@ -287,6 +467,28 @@ paths:
                 properties:
                   status:
                     type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The host is not an allowlist relay or has no DNS zone
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: The DNS provider rejected the update
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: No DNS provider is configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /nodes:
     get:
       summary: List nodes, sorted by name
@@ -442,6 +644,42 @@ components:
       description: Value of the `__Host-orbita_csrf` cookie
       schema:
         type: string
+    ResourceID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  responses:
+    Status:
+      description: The operation succeeded
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [status]
+            properties:
+              status:
+                type: string
+    BadRequest:
+      description: The input is invalid; the message says why
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: The object does not exist
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: The name is taken
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
   schemas:
     Error:
       type: object
@@ -598,9 +836,19 @@ components:
           description: ISO 3166-1 alpha-2
         role:
           $ref: "#/components/schemas/NodeRole"
+        daily_egress_alert_gb:
+          $ref: "#/components/schemas/DailyEgressAlertGB"
+    DailyEgressAlertGB:
+      type: integer
+      minimum: 0
+      maximum: 1000000
+      default: 0
+      description: |
+        Daily outgoing traffic (in units of 10^9 bytes, per UTC day) of a relay node
+        that triggers an alert; 0 means never
     Node:
       type: object
-      required: [id, name, address, country_code, role, status, enrolled, cpu_percent, ram_percent, load_score, online_users, desired_config_version, applied_config_version, config_error, agent_version, uplink_bytes, downlink_bytes, last_seen_at, created_at]
+      required: [id, name, address, country_code, role, daily_egress_alert_gb, status, enrolled, cpu_percent, ram_percent, load_score, online_users, desired_config_version, applied_config_version, config_error, agent_version, uplink_bytes, downlink_bytes, last_seen_at, created_at]
       properties:
         id:
           type: string
@@ -613,6 +861,8 @@ components:
           type: string
         role:
           $ref: "#/components/schemas/NodeRole"
+        daily_egress_alert_gb:
+          $ref: "#/components/schemas/DailyEgressAlertGB"
         status:
           $ref: "#/components/schemas/NodeStatus"
         enrolled:
@@ -667,6 +917,8 @@ components:
           type: string
         role:
           $ref: "#/components/schemas/NodeRole"
+        daily_egress_alert_gb:
+          $ref: "#/components/schemas/DailyEgressAlertGB"
         ttl_minutes:
           type: integer
           minimum: 1
@@ -775,6 +1027,236 @@ components:
           items:
             type: string
         bittorrent_direct:
+          type: boolean
+    RoutingPresetInput:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 64
+        block_quic_udp443:
+          type: boolean
+          default: true
+        direct_local_default:
+          type: boolean
+          default: true
+        regional_profile:
+          type: string
+          default: none
+          description: Name of a profile configured on the panel
+        custom_direct_domains:
+          type: array
+          items:
+            type: string
+          description: Host names only; patterns and IP addresses are refused
+        bittorrent_direct:
+          type: boolean
+          default: true
+    Squad:
+      type: object
+      required: [id, name, routing_preset_id, is_default_free, member_count]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        routing_preset_id:
+          type: [string, "null"]
+          format: uuid
+          description: Null means the default policy
+        is_default_free:
+          type: boolean
+        member_count:
+          type: integer
+    CreateSquadRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 64
+        routing_preset_id:
+          type: [string, "null"]
+          format: uuid
+        is_default_free:
+          type: boolean
+          default: false
+        user_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+    Host:
+      type: object
+      required: [id, name, domain, port, weight, is_whitelist_relay, relay_node_id, decoy_host_id, dns_provider, dns_zone_id, dns_record_id, standby_domains, enabled, inbound]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        domain:
+          type: string
+        port:
+          type: integer
+        weight:
+          type: integer
+        is_whitelist_relay:
+          type: boolean
+        relay_node_id:
+          type: [string, "null"]
+          format: uuid
+        decoy_host_id:
+          type: [string, "null"]
+          format: uuid
+        dns_provider:
+          type: string
+        dns_zone_id:
+          type: string
+        dns_record_id:
+          type: string
+        standby_domains:
+          type: array
+          items:
+            type: string
+        enabled:
+          type: boolean
+        inbound:
+          type: object
+          description: Summary of the inbound without key material
+          required: [node_id, tag, protocol, listen_port, network, security]
+          properties:
+            node_id:
+              type: [string, "null"]
+              format: uuid
+            tag:
+              type: string
+            protocol:
+              type: string
+            listen_port:
+              type: integer
+            network:
+              type: string
+            security:
+              type: string
+    CreateHostRequest:
+      type: object
+      required: [name, domain, port, inbound]
+      properties:
+        name:
+          type: string
+          maxLength: 64
+        domain:
+          type: string
+          description: Host name or IP address; an allowlist relay needs a host name
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        weight:
+          type: integer
+          minimum: 1
+          maximum: 10000
+          default: 100
+        is_whitelist_relay:
+          type: boolean
+          default: false
+        relay_node_id:
+          type: [string, "null"]
+          format: uuid
+          description: Node that runs the relay; required for an allowlist relay, else refused
+        decoy_host_id:
+          type: [string, "null"]
+          format: uuid
+          description: Direct host to try before the relay; relays only
+        dns_provider:
+          type: string
+          description: "`cloudflare`; empty means the configured provider"
+        dns_zone_id:
+          type: string
+          description: Required to swap the IP address later
+        dns_record_id:
+          type: string
+          description: If empty, the record is found by its name
+        standby_domains:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+          description: Replacement host names in case the domain itself gets blocked; relays only
+        enabled:
+          type: boolean
+          default: true
+        inbound:
+          type: object
+          additionalProperties: true
+          required: [protocol]
+          description: |
+            The inbound that terminates the connection; for a relay, the one of the exit
+            node. `protocol` selects the driver, whose `settings_schema` from
+            `listProtocols` describes the other properties.
+          properties:
+            protocol:
+              type: string
+            node_id:
+              type: string
+              format: uuid
+    HostHealth:
+      type: object
+      required: [host_id, probe_vantage, is_healthy, consecutive_failures, consecutive_successes, last_rtt_ms, last_error, checked_at, in_service, kept_by_breaker]
+      properties:
+        host_id:
+          type: string
+          format: uuid
+        probe_vantage:
+          type: string
+          enum: [master, regional]
+        is_healthy:
+          type: boolean
+          description: Turns false after 3 consecutive failures and true after 2 consecutive successes
+        consecutive_failures:
+          type: integer
+        consecutive_successes:
+          type: integer
+        last_rtt_ms:
+          type: [integer, "null"]
+          format: int64
+          description: Round-trip time of the last successful probe
+        last_error:
+          type: string
+          description: Empty after a success
+        checked_at:
+          type: string
+          format: date-time
+        in_service:
+          type: boolean
+          description: Whether subscriptions contain the host; the same for all vantages
+        kept_by_breaker:
+          type: boolean
+          description: Unhealthy but in service, because no other relay is proven to work
+    UpdateSubSettingsRequest:
+      type: object
+      required: [profile_title, update_interval_hours, shuffle_enabled]
+      properties:
+        profile_title:
+          type: string
+          maxLength: 64
+        announce_text:
+          type: string
+          maxLength: 200
+        support_url:
+          type: string
+          description: Empty or an https:// URL
+        web_page_url:
+          type: string
+          description: Empty or an https:// URL
+        update_interval_hours:
+          type: integer
+          minimum: 1
+          maximum: 168
+        shuffle_enabled:
           type: boolean
     SubSettings:
       type: object

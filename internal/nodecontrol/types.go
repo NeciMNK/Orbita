@@ -67,6 +67,10 @@ type NodeSpec struct {
 	Address     string   `json:"address"`      // host name or IP address, may be empty
 	CountryCode string   `json:"country_code"` // ISO 3166-1 alpha-2, may be empty
 	Role        NodeRole `json:"role"`         // empty means RoleDirect
+	// DailyEgressAlertGB is the daily outgoing traffic of a relay node above which the
+	// operator is alerted; 0 means never. It is not part of the node certificate and
+	// thus lost when the panel restarts, like the address.
+	DailyEgressAlertGB int `json:"daily_egress_alert_gb"`
 }
 
 // Node is the state of a node shown to admins.

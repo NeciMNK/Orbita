@@ -43,6 +43,8 @@ func TestLoadValues(t *testing.T) {
 		"ORBITA_SUB_PUBLIC_URL":    "https://sub.example.com/",
 		"ORBITA_REGIONAL_PROFILES": "/etc/orbita/regions.json",
 
+		"ORBITA_CLOUDFLARE_API_TOKEN": "cf-token",
+
 		"ORBITA_ADMIN_USER":        "root",
 		"ORBITA_ADMIN_PASS":        " spaces are kept ",
 		"ORBITA_ADMIN_TOTP_SECRET": "SECRET",
@@ -65,6 +67,8 @@ func TestLoadValues(t *testing.T) {
 		SubPublicURL:    "https://sub.example.com",
 
 		RegionalProfiles: "/etc/orbita/regions.json",
+
+		CloudflareAPIToken: "cf-token",
 
 		AdminUser:       "root",
 		AdminPass:       " spaces are kept ",

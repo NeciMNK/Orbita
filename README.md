@@ -33,6 +33,7 @@ orbita/
 │   ├── pki/             # Cluster CA & mTLS configuration
 │   ├── ports/           # Cross-package interfaces (DNS, Notifier, Cache, Metrics)
 │   ├── protocol/        # ProtocolDriver SDK & built-in protocol drivers
+│   ├── wlrelay/         # Relay health monitor & Cloudflare DNS provider
 │   └── xrayproc/        # Local Xray-core process manager
 ├── migrations/          # Numbered goose PostgreSQL migrations
 └── spec/                # Clean-room behavioral specifications
@@ -64,6 +65,14 @@ The panel creates one `owner` account at startup, configured by environment vari
 | `XRAY_BIN` | agent | Path of the `xray` executable, default `xray` |
 
 The panel keeps nodes in memory for now. After a restart, joined nodes reappear by themselves and keep running their config; open join tokens and node traffic totals are lost.
+
+## Allowlist Relays
+
+Install relays with [`deploy/wl-relay`](deploy/wl-relay/README.md). Publish the subscription server with the templates in [`deploy/reverse-proxy`](deploy/reverse-proxy/README.md).
+
+| Variable | Meaning |
+| --- | --- |
+| `ORBITA_CLOUDFLARE_API_TOKEN` | API token that may edit DNS records in the relay zones. Without it, `swap-relay-ip` answers 503 |
 
 ## License
 

@@ -29,6 +29,7 @@ const (
 	maxUpdateIntervalHours = 168 // one week
 	defaultHostWeight      = 100
 	maxHostWeight          = 10_000
+	maxStandbyDomains      = 10
 
 	// placeholderUUID stands in for a user when a new host is test-rendered.
 	placeholderUUID = "00000000-0000-4000-8000-000000000000"
@@ -258,6 +259,7 @@ type hostInfo struct {
 	DNSProvider      string      `json:"dns_provider"`
 	DNSZoneID        string      `json:"dns_zone_id"`
 	DNSRecordID      string      `json:"dns_record_id"`
+	StandbyDomains   []string    `json:"standby_domains"`
 	Enabled          bool        `json:"enabled"`
 	Inbound          inboundInfo `json:"inbound"`
 }
@@ -279,6 +281,7 @@ func newHostInfo(h Host) hostInfo {
 		ID: h.ID, Name: h.Name, Domain: h.Domain, Port: h.Port, Weight: h.Weight,
 		IsWhitelistRelay: h.IsWhitelistRelay, RelayNodeID: nullable(h.RelayNodeID), DecoyHostID: nullable(h.DecoyHostID),
 		DNSProvider: h.DNSProvider, DNSZoneID: h.DNSZoneID, DNSRecordID: h.DNSRecordID, Enabled: h.Enabled,
+		StandbyDomains: append([]string{}, h.StandbyDomains...), // never null in JSON
 		Inbound: inboundInfo{
 			NodeID: nullable(h.Inbound.NodeID), Tag: h.Inbound.Tag, Protocol: h.Inbound.Protocol,
 			ListenPort: h.Inbound.ListenPort, Network: h.Inbound.Network, Security: h.Inbound.Security,
@@ -307,6 +310,7 @@ type createHostRequest struct {
 	DNSProvider      string          `json:"dns_provider"`
 	DNSZoneID        string          `json:"dns_zone_id"`
 	DNSRecordID      string          `json:"dns_record_id"`
+	StandbyDomains   []string        `json:"standby_domains"`
 	Enabled          *bool           `json:"enabled"`
 	Inbound          json.RawMessage `json:"inbound"`
 }
@@ -351,6 +355,11 @@ func (req createHostRequest) host(registry *protocol.Registry) (Host, error) {
 		return Host{}, errors.New("dns_provider, dns_zone_id and dns_record_id may contain only letters, digits, '.', '_' and '-'")
 	}
 
+	var err error
+	if h.StandbyDomains, err = req.standbyDomains(h); err != nil {
+		return Host{}, err
+	}
+
 	var kind struct {
 		Protocol string `json:"protocol"`
 	}
@@ -378,6 +387,30 @@ func (req createHostRequest) host(registry *protocol.Registry) (Host, error) {
 		return Host{}, err
 	}
 	return h, nil
+}
+
+// standbyDomains validates the replacement domains of the relay h and returns them in
+// lower case. They must be host names for the same reason as the domain itself: users
+// are moved to one when the domain is blocked, and its address must stay changeable.
+func (req createHostRequest) standbyDomains(h Host) ([]string, error) {
+	if len(req.StandbyDomains) > 0 && !h.IsWhitelistRelay {
+		return nil, errors.New("standby_domains are only allowed for an allowlist relay")
+	}
+	if len(req.StandbyDomains) > maxStandbyDomains {
+		return nil, fmt.Errorf("standby_domains may contain at most %d domains", maxStandbyDomains)
+	}
+	out := make([]string, 0, len(req.StandbyDomains))
+	for _, domain := range req.StandbyDomains {
+		domain = strings.ToLower(domain)
+		if !protocol.IsFQDN(domain) {
+			return nil, errors.New("standby_domains must be fully qualified domain names, not IP addresses")
+		}
+		if domain == h.Domain || slices.Contains(out, domain) {
+			return nil, errors.New("standby_domains must differ from the domain and from each other")
+		}
+		out = append(out, domain)
+	}
+	return out, nil
 }
 
 // protocolHost returns the host in the form that the protocol drivers use.

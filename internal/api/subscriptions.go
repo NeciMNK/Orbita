@@ -16,6 +16,7 @@ type SubscriptionSource struct {
 	store    *MemoryStore
 	nodes    *nodecontrol.Hub
 	profiles routingpreset.Profiles
+	health   HostHealthSource // may be nil
 }
 
 var _ subserver.Source = (*SubscriptionSource)(nil)
@@ -24,6 +25,13 @@ var _ subserver.Source = (*SubscriptionSource)(nil)
 // hosts then count as idle.
 func NewSubscriptionSource(store *MemoryStore, nodes *nodecontrol.Hub, profiles routingpreset.Profiles) *SubscriptionSource {
 	return &SubscriptionSource{store: store, nodes: nodes, profiles: profiles}
+}
+
+// WithHealth leaves out the hosts that health reports as out of service. It must be
+// called before the source is used, and returns the source.
+func (s *SubscriptionSource) WithHealth(health HostHealthSource) *SubscriptionSource {
+	s.health = health
+	return s
 }
 
 // Subscription implements subserver.Source.
@@ -65,7 +73,9 @@ func (s *SubscriptionSource) Catalog(userID string) subserver.Catalog {
 	defer s.store.mu.RUnlock()
 	catalog := subserver.Catalog{Preset: s.store.presetFor(userID)}
 	for _, h := range s.store.hosts {
-		if h.Enabled {
+		// InService takes the lock of the monitor. That cannot deadlock, because the
+		// monitor never calls the store while holding it.
+		if h.Enabled && (s.health == nil || s.health.InService(h.ID)) {
 			catalog.Hosts = append(catalog.Hosts, subserver.Host{
 				Host: h.protocolHost(), Weight: h.Weight, DecoyHostID: h.DecoyHostID, LoadScore: load[h.Inbound.NodeID],
 			})

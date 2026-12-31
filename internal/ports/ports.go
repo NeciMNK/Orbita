@@ -69,8 +69,10 @@ type TrafficReader interface {
 	UserTraffic(ctx context.Context, userID string) (TrafficTotals, error)
 }
 
-// NodeMetrics exposes node load.
+// NodeMetrics exposes node load and traffic.
 type NodeMetrics interface {
 	// LoadScore returns a value in [0.0, 1.0]: 0.0 is idle, 1.0 is saturated.
 	LoadScore(ctx context.Context, nodeID string) (float64, error)
+	// DailyEgressBytes returns the bytes a node has sent since midnight UTC.
+	DailyEgressBytes(ctx context.Context, nodeID string) (int64, error)
 }

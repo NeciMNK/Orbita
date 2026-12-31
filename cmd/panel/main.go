@@ -29,9 +29,11 @@ import (
 	"github.com/NeciMNK/orbita/internal/config"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 	"github.com/NeciMNK/orbita/internal/pki"
+	"github.com/NeciMNK/orbita/internal/ports"
 	"github.com/NeciMNK/orbita/internal/protocol"
 	"github.com/NeciMNK/orbita/internal/routingpreset"
 	"github.com/NeciMNK/orbita/internal/subserver"
+	"github.com/NeciMNK/orbita/internal/wlrelay"
 )
 
 const (
@@ -123,6 +125,17 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 
+	// Assigned only on success, so that the interface stays nil without a token. The API
+	// then answers relay IP swaps with 503.
+	var dns ports.DNSProvider
+	if cfg.CloudflareAPIToken != "" {
+		cloudflare, err := wlrelay.NewCloudflare(cfg.CloudflareAPIToken)
+		if err != nil {
+			return fmt.Errorf("ORBITA_CLOUDFLARE_API_TOKEN: %w", err)
+		}
+		dns = cloudflare
+	}
+
 	listener, err := listenPlain(cfg.PanelListenAddr, logger)
 	if err != nil {
 		return err
@@ -137,6 +150,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		Handler: api.NewHandler(api.Options{
 			Registry:        registry,
 			Store:           store,
+			DNS:             dns,
 			Logger:          logger,
 			Version:         version,
 			TrustedProxies:  cfg.TrustedProxies,
