@@ -166,6 +166,26 @@ export function requiredDefaults(schema: JsonSchema, root: JsonSchema): Record<s
   return result;
 }
 
+/**
+ * Drops unset values and the containers left empty by that, before submitting.
+ * A form creates an object for every nested field, even an untouched one, and the
+ * API takes the mere presence of some objects, such as "extra", as a setting.
+ */
+export function compactValue(value: unknown): unknown {
+  if (value == null) return undefined;
+  if (Array.isArray(value)) {
+    const items = value.map(compactValue).filter((item) => item !== undefined);
+    return items.length > 0 ? items : undefined;
+  }
+  if (isRecord(value)) {
+    const entries = Object.entries(value)
+      .map(([key, item]) => [key, compactValue(item)] as const)
+      .filter(([, item]) => item !== undefined);
+    return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+  }
+  return value;
+}
+
 /** Drops unset values and masks write-only ones, for display. */
 export function previewValue(schema: JsonSchema, value: unknown, root: JsonSchema): unknown {
   const resolved = deref(schema, root);

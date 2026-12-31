@@ -73,10 +73,92 @@ export interface SubSettings {
   web_page_url?: string;
   update_interval_hours: number;
   shuffle_enabled: boolean;
+  /** Raised by the server on every change of subscription data; read-only. */
   data_version: number;
 }
 
-export type Role = 'owner' | 'operator' | 'viewer';
+/** A preset without its ID, which the server assigns or takes from the path. */
+export type RoutingPresetInput = Omit<RoutingPreset, 'id'>;
+
+/** A PUT replaces all settings, so every field is mandatory here. */
+export type SubSettingsInput = Required<Omit<SubSettings, 'data_version'>>;
+
+export interface Squad {
+  id: string;
+  name: string;
+  /** null means the default routing policy. */
+  routing_preset_id: string | null;
+  is_default_free: boolean;
+  member_count: number;
+}
+
+export interface CreateSquadRequest {
+  name: string;
+  routing_preset_id?: string | null;
+  is_default_free?: boolean;
+  user_ids?: string[];
+}
+
+/** Summary of an inbound. The API never returns its key material. */
+export interface InboundInfo {
+  node_id: string | null;
+  tag: string;
+  protocol: string;
+  listen_port: number;
+  network: string;
+  security: string;
+}
+
+export interface Host {
+  id: string;
+  name: string;
+  domain: string;
+  port: number;
+  weight: number;
+  is_whitelist_relay: boolean;
+  /** Node that forwards the traffic; set for relays only. */
+  relay_node_id: string | null;
+  /** Direct host paired with a relay; null means automatic selection. */
+  decoy_host_id: string | null;
+  dns_provider: string;
+  dns_zone_id: string;
+  dns_record_id: string;
+  enabled: boolean;
+  /** Inbound that terminates the connection. For a relay it is on the exit node. */
+  inbound: InboundInfo;
+}
+
+/** Full inbound document; the other fields follow the driver's settings_schema. */
+export interface InboundDocument extends Record<string, unknown> {
+  protocol: string;
+  node_id?: string;
+}
+
+export interface CreateHostRequest {
+  name: string;
+  domain: string;
+  port: number;
+  weight?: number;
+  is_whitelist_relay?: boolean;
+  relay_node_id?: string | null;
+  decoy_host_id?: string | null;
+  dns_provider?: string;
+  dns_zone_id?: string;
+  dns_record_id?: string;
+  enabled?: boolean;
+  inbound: InboundDocument;
+}
+
+export interface SwapRelayIPRequest {
+  /** Public unicast IPv4 address, as it becomes a DNS A record. */
+  new_ip: string;
+}
+
+export interface StatusResponse {
+  status: string;
+}
+
+export type Role= 'owner' | 'operator' | 'viewer';
 
 export interface LoginRequest {
   username: string;
@@ -240,11 +322,28 @@ function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   return request<T>(path, { signal });
 }
 
-function post<T>(path: string, body: unknown): Promise<T> {
+function send<T>(method: 'POST' | 'PUT', path: string, body: unknown): Promise<T> {
   return request<T>(path, {
-    method: 'POST',
+    method,
     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken() },
     body: JSON.stringify(body),
+  });
+}
+
+function post<T>(path: string, body: unknown): Promise<T> {
+  return send<T>('POST', path, body);
+}
+
+function put<T>(path: string, body: unknown): Promise<T> {
+  return send<T>('PUT', path, body);
+}
+
+// Named "remove" because "delete" is a reserved word. It has no body, but the API
+// demands the CSRF token for every method other than GET.
+function remove(path: string): Promise<StatusResponse> {
+  return request<StatusResponse>(path, {
+    method: 'DELETE',
+    headers: { 'X-CSRF-Token': csrfToken() },
   });
 }
 
@@ -292,6 +391,37 @@ export function getSubSettings(signal?: AbortSignal): Promise<SubSettings> {
   return get<SubSettings>('/sub-settings', signal);
 }
 
+/** Replaces all settings and returns them with the raised data_version. */
+export function updateSubSettings(body: SubSettingsInput): Promise<SubSettings> {
+  return put<SubSettings>('/sub-settings', body);
+}
+
+export function listHosts(signal?: AbortSignal): Promise<Host[]> {
+  return get<Host[]>('/hosts', signal);
+}
+
+export function createHost(body: CreateHostRequest): Promise<Host> {
+  return post<Host>('/hosts', body);
+}
+
+/** Deletes a host. Relays that used it as decoy return to automatic selection. */
+export function deleteHost(id: string): Promise<StatusResponse> {
+  return remove(`/hosts/${encodeURIComponent(id)}`);
+}
+
+/** Points the DNS A record of a relay to a new address. */
+export function swapRelayIP(id: string, body: SwapRelayIPRequest): Promise<StatusResponse> {
+  return post<StatusResponse>(`/hosts/${encodeURIComponent(id)}/swap-relay-ip`, body);
+}
+
+export function listSquads(signal?: AbortSignal): Promise<Squad[]> {
+  return get<Squad[]>('/squads', signal);
+}
+
+export function createSquad(body: CreateSquadRequest): Promise<Squad> {
+  return post<Squad>('/squads', body);
+}
+
 export function listNodes(signal?: AbortSignal): Promise<ClusterNode[]> {
   return get<ClusterNode[]>('/nodes', signal);
 }
@@ -318,4 +448,18 @@ export function openTopologyStream(): EventSource {
 
 export function listRoutingPresets(signal?: AbortSignal): Promise<RoutingPreset[]> {
   return get<RoutingPreset[]>('/routing-presets', signal);
+}
+
+export function createRoutingPreset(body: RoutingPresetInput): Promise<RoutingPreset> {
+  return post<RoutingPreset>('/routing-presets', body);
+}
+
+/** Replaces the preset; a field left out would return to its default. */
+export function updateRoutingPreset(id: string, body: RoutingPresetInput): Promise<RoutingPreset> {
+  return put<RoutingPreset>(`/routing-presets/${encodeURIComponent(id)}`, body);
+}
+
+/** Deletes a preset. Squads that used it return to the default policy. */
+export function deleteRoutingPreset(id: string): Promise<StatusResponse> {
+  return remove(`/routing-presets/${encodeURIComponent(id)}`);
 }

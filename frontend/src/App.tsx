@@ -7,6 +7,7 @@ import {
   AuditOutlined,
   CloudServerOutlined,
   DashboardOutlined,
+  GlobalOutlined,
   LinkOutlined,
   LogoutOutlined,
   TeamOutlined,
@@ -31,6 +32,7 @@ import { LoadError } from './components/LoadError';
 import { SessionContext, canWrite } from './hooks/useSession';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { HostsPage } from './pages/HostsPage';
 import { LoginPage } from './pages/LoginPage';
 import { NodesPage } from './pages/NodesPage';
 import { ProtocolsPage } from './pages/ProtocolsPage';
@@ -51,6 +53,7 @@ const PAGES: Page[] = [
   { key: 'dashboard', label: 'Dashboard', icon: <DashboardOutlined />, component: DashboardPage },
   { key: 'users', label: 'Users', icon: <TeamOutlined />, component: UsersPage },
   { key: 'nodes', label: 'Nodes', icon: <CloudServerOutlined />, component: NodesPage },
+  { key: 'hosts', label: 'Hosts', icon: <GlobalOutlined />, component: HostsPage },
   { key: 'topology', label: 'Topology', icon: <ApartmentOutlined />, component: TopologyPage },
   { key: 'protocols', label: 'Protocols', icon: <ApiOutlined />, component: ProtocolsPage },
   {

@@ -1,0 +1,68 @@
+// Form rules that mirror the checks of internal/api, so that mistakes show up next
+// to the field. They are a convenience only: the server validates everything again.
+import type { FormRule } from 'antd';
+
+export const MAX_NAME_LENGTH = 64;
+const MAX_URL_LENGTH = 2048;
+
+const FQDN_PATTERN =
+  /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i;
+const IPV4_PATTERN = /^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(?!$)|$)){4}$/;
+
+/** Whether the text is an RFC 1123 host name of at least two labels. */
+export function isFQDN(text: string): boolean {
+  // The pattern alone would accept 192.0.2.1; a numeric last label gives IPs away.
+  return text.length <= 253 && FQDN_PATTERN.test(text) && !/\.\d+$/.test(text);
+}
+
+export function isIPv4(text: string): boolean {
+  return IPV4_PATTERN.test(text);
+}
+
+export function isIPAddress(text: string): boolean {
+  if (isIPv4(text)) return true;
+  // The URL parser of the browser knows the IPv6 grammar. The character check keeps
+  // anything else, such as a closing bracket, away from it.
+  return /^[0-9a-f:.]+$/i.test(text) && URL.canParse(`http://[${text}]/`);
+}
+
+/** Whether the text is a domain or a single-label suffix, with or without leading dot. */
+export function isDomainSuffix(text: string): boolean {
+  const suffix = text.replace(/^\./, '');
+  return isFQDN(suffix) || /^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/i.test(suffix);
+}
+
+function isHttpsLink(text: string): boolean {
+  // Users open these links, so "javascript:" and the like must never pass. Only
+  // printable ASCII is allowed because the value is also sent as a response header.
+  if (text.length > MAX_URL_LENGTH || !/^https:\/\/[!-~]+$/i.test(text) || !URL.canParse(text)) {
+    return false;
+  }
+  const url = new URL(text);
+  return url.username === '' && url.password === '';
+}
+
+/** Builds a rule from a predicate. Empty values pass; combine it with "required". */
+export function textRule(isValid: (text: string) => boolean, message: string): FormRule {
+  return {
+    validator: async (_rule: unknown, value: unknown) => {
+      if (typeof value === 'string' && value !== '' && !isValid(value)) {
+        throw new Error(message);
+      }
+    },
+  };
+}
+
+/** Rules for the display name of any resource. */
+export function nameRules(label: string): FormRule[] {
+  return [
+    { required: true, message: `${label} is required` },
+    { max: MAX_NAME_LENGTH, message: `Use at most ${MAX_NAME_LENGTH} characters` },
+    textRule((text) => text === text.trim(), 'Remove the surrounding spaces'),
+  ];
+}
+
+export const httpsLinkRule = textRule(
+  isHttpsLink,
+  'Enter an https:// URL without credentials, or leave this empty',
+);
