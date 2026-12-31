@@ -1,0 +1,47 @@
+# Specification: Billing, Webhooks, Telegram Bot, Import & Static UI (Phase 8)
+
+## 1. Billing
+
+- **Plan**: `id`, `name` (unique), `price_cents`, `currency`, `duration_days` (1-3650), `traffic_limit_bytes` (0 = unlimited), `speed_tier_id` (optional), `is_free_plan`. A free plan has price 0. Deleting a speed tier clears it from plans; deleting a plan keeps the ledger entries that name it.
+- **LedgerEntry**: `id`, `kind` (`income`, `expense`), `amount_cents` (positive), `currency`, `user_id`, `plan_id` (both optional), `note`, `created_at`. Entries are never changed or deleted; a mistake is corrected with an opposite entry.
+- Amounts are integers in the minor unit. Totals are kept per currency and never converted.
+- A ledger entry only records money. It does not extend the user.
+- **Credit** ("pay later"): extends a user by 3 days, at most once per 30 days and user. Users on a free plan, without an expiry or disabled cannot take credit, and a refused request does not start the cooldown.
+- **Free plan**: issued at most once per Telegram ID, forever. The first plan with `is_free_plan` is used. The user joins the squads marked `is_default_free`.
+
+## 2. Webhooks
+
+- **WebhookEndpoint**: `id`, `url`, `events`, `secret`. The secret has at least 16 characters, is generated if left out, and is returned only by the request that creates the endpoint.
+- Events: `user.created`, `user.extended`, `user.expired`, `user.traffic_exceeded`, `payment.succeeded` (each income entry with a user), `relay.down`.
+- Body: `{"id", "event", "created_at", "data"}`. `id` stays the same across retries, so receivers can drop duplicates. `data` never contains credentials (`vless_uuid`, `sub_token`).
+- Headers: `X-Orbita-Event`, `X-Orbita-Timestamp` (Unix seconds of the attempt) and `X-Orbita-Signature: sha256=<hex>`. The signature is `HMAC-SHA256(secret, timestamp + "." + body)`. Covering the timestamp lets a receiver refuse replayed requests.
+- Any 2xx status is a success. Network errors, 408, 429 and 5xx are retried up to 5 attempts with exponentially growing pauses (1 s, doubled, at most 1 min). Other statuses are final. Redirects are not followed.
+- Deliveries to one endpoint keep their order. Endpoints do not delay each other. Queues are bounded and in memory.
+- **SSRF**: only `https://` URLs without credentials. Loopback, private, link-local, multicast and reserved addresses are refused, both as a literal in the URL and at connect time for the address the name resolved to. Environment proxies are ignored.
+
+## 3. Telegram Bot
+
+- Enabled by `ORBITA_TG_BOT_TOKEN`. Uses long polling, so it needs no public URL. Only one panel may poll with a token.
+- `ORBITA_TG_PROXY` (`http`, `https`, `socks5`, `socks5h`) carries all bot traffic if the Bot API is not reachable directly.
+- The bot answers in private chats only, because replies contain subscription links. The sender ID supplied by Telegram is the identity.
+- `/start [code]`: issues the free plan, or shows the existing account. A valid invite code is consumed and the inviter noted in the audit log. An invalid code is refused, so that a typing mistake does not lose the invite.
+- `/status`: status, remaining traffic, expiry. `/credit`: see section 1. `/invite`: a single-use code, valid 7 days, at most 5 open codes per account.
+- `/extend <user> <days>`: only for the IDs in `ORBITA_TG_ADMIN_IDS`.
+
+## 4. Import
+
+- Bundle: `{"version": 1, "users": [...]}`. User: `username`, `vless_uuid`, `sub_token`, `status` (default `active`), `expire_at` (null = never), `traffic_limit_bytes`, `traffic_used_bytes`, `is_free_plan`, `is_trusted`, `is_friend`, `is_non_paying`, `grace_days`, `telegram_id` (0 = none). Unknown fields are an error: a misspelled `expire_at` would otherwise create a user who never expires.
+- `vless_uuid` and `sub_token` are stored verbatim. Tokens need 22-128 base64url characters, the form the subscription server accepts and the shortest that can hold 128 bits.
+- Result per user: `create`, `exists` (same username, UUID and token; the stored user is not changed), `conflict` (shares only some identifiers with another user), `invalid`. Only `create` changes anything, so an import can be repeated.
+- Dry run and apply use the same code. Parity compares UUID, token, expiry, limits and flags with the account behind the token: the projected one in a dry run, the one found through the token index of the subscription server after applying.
+- An import sends no webhooks. Free-plan users with a Telegram ID count as having used their free plan.
+
+## 5. Static UI
+
+- With `ORBITA_STATIC_DIR` the panel serves that directory on `/`. Unknown paths outside `/api/` return `index.html`. The directory must contain `index.html`, else the panel does not start. Files outside the directory are not reachable, not even through symbolic links.
+
+## 6. API
+
+- `/plans` (GET, POST), `/plans/{id}` (DELETE), `/ledger` (GET, POST): writing needs owner or operator.
+- `/webhooks` (GET, POST), `/webhooks/{id}` (DELETE): owner and operator, also for reading, as URLs often contain tokens.
+- `/import/dry-run`, `/import/apply` (POST): owner only, up to 32 MiB.

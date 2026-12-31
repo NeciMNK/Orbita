@@ -2,6 +2,7 @@ package config
 
 import (
 	"net/netip"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -53,6 +54,11 @@ func TestLoadValues(t *testing.T) {
 		"ORBITA_ADMIN_TOTP_SECRET": "SECRET",
 		"ORBITA_TRUSTED_PROXIES":   "127.0.0.1, 10.0.0.0/8,",
 		"ORBITA_INSECURE_COOKIES":  "true",
+
+		"ORBITA_STATIC_DIR":   "/srv/ui",
+		"ORBITA_TG_BOT_TOKEN": "1:token",
+		"ORBITA_TG_ADMIN_IDS": "42, 43,",
+		"ORBITA_TG_PROXY":     "socks5://127.0.0.1:1080",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -80,6 +86,9 @@ func TestLoadValues(t *testing.T) {
 		AdminTOTPSecret: "SECRET",
 		TrustedProxies:  []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32"), netip.MustParsePrefix("10.0.0.0/8")},
 		InsecureCookies: true,
+
+		StaticDir: "/srv/ui", TGBotToken: "1:token", TGAdminIDs: []int64{42, 43},
+		TGProxy: &url.URL{Scheme: "socks5", Host: "127.0.0.1:1080"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
@@ -108,6 +117,10 @@ func TestLoadRejects(t *testing.T) {
 		{"ORBITA_INSECURE_COOKIES", "maybe"},
 		{"ORBITA_MASTER_PRIORITY", "high"},
 		{"ORBITA_MASTER_PRIORITY", "-1"},
+		{"ORBITA_TG_ADMIN_IDS", "alice"},
+		{"ORBITA_TG_ADMIN_IDS", "-100123"},
+		{"ORBITA_TG_PROXY", "127.0.0.1:1080"},
+		{"ORBITA_TG_PROXY", "ftp://u:hunter2@proxy"},
 	}
 	for _, tt := range tests {
 		_, err := loadFrom(map[string]string{tt.key: tt.value})

@@ -1,0 +1,291 @@
+package billing
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	// CreditDays is the length of a "pay later" extension.
+	CreditDays = 3
+	// CreditCooldown is the time a user must wait between two credits.
+	CreditCooldown = 30 * 24 * time.Hour
+
+	// MaxAmountCents bounds prices and entries. It keeps sums far away from an int64
+	// overflow and is an exact number in JavaScript.
+	MaxAmountCents = 100_000_000_000
+
+	maxDurationDays = 3650
+	maxNameLength   = 64
+	maxNoteLength   = 500
+)
+
+// Errors returned by this package. Check them with errors.Is.
+var (
+	ErrInvalid        = errors.New("invalid")
+	ErrNameTaken      = errors.New("plan name already exists")
+	ErrPlanNotFound   = errors.New("plan not found")
+	ErrCreditCooldown = errors.New("credit was already used within the last 30 days")
+	ErrFreePlanUsed   = errors.New("the free plan was already issued to this Telegram account")
+)
+
+// currencyPattern is the form of ISO 4217 codes. The list itself is not checked, so no
+// currency or region is preferred.
+var currencyPattern = regexp.MustCompile(`^[A-Z]{3}$`)
+
+// Plan is a tariff that users can be given. It is the Plan schema of api/openapi.yaml.
+type Plan struct {
+	ID                string `json:"id"`
+	Name              string `json:"name"`
+	PriceCents        int64  `json:"price_cents"`
+	Currency          string `json:"currency"`
+	DurationDays      int    `json:"duration_days"`
+	TrafficLimitBytes int64  `json:"traffic_limit_bytes"` // 0 means unlimited
+	SpeedTierID       string `json:"speed_tier_id"`       // empty means no speed limit
+	IsFreePlan        bool   `json:"is_free_plan"`
+}
+
+// Validate checks everything except the ID and whether the speed tier exists.
+func (p Plan) Validate() error {
+	switch {
+	case !printable(p.Name) || p.Name == "" || strings.TrimSpace(p.Name) != p.Name || utf8.RuneCountInString(p.Name) > maxNameLength:
+		return fmt.Errorf("%w: name must be 1-%d printable characters without surrounding spaces", ErrInvalid, maxNameLength)
+	case p.PriceCents < 0 || p.PriceCents > MaxAmountCents:
+		return fmt.Errorf("%w: price_cents must be between 0 and %d", ErrInvalid, int64(MaxAmountCents))
+	case p.IsFreePlan && p.PriceCents != 0:
+		return fmt.Errorf("%w: a free plan must have price_cents 0", ErrInvalid)
+	case !currencyPattern.MatchString(p.Currency):
+		return fmt.Errorf("%w: currency must be a three-letter upper-case code", ErrInvalid)
+	case p.DurationDays < 1 || p.DurationDays > maxDurationDays:
+		return fmt.Errorf("%w: duration_days must be between 1 and %d", ErrInvalid, maxDurationDays)
+	case p.TrafficLimitBytes < 0:
+		return fmt.Errorf("%w: traffic_limit_bytes must not be negative", ErrInvalid)
+	}
+	return nil
+}
+
+// Kind tells whether money came in or went out.
+type Kind string
+
+// Ledger entry kinds.
+const (
+	KindIncome  Kind = "income"
+	KindExpense Kind = "expense"
+)
+
+// LedgerEntry is one booking. It is the LedgerEntry schema of api/openapi.yaml.
+type LedgerEntry struct {
+	ID          string    `json:"id"`
+	Kind        Kind      `json:"kind"`
+	AmountCents int64     `json:"amount_cents"` // always positive, Kind gives the direction
+	Currency    string    `json:"currency"`
+	UserID      string    `json:"user_id"` // empty if no user is involved
+	PlanID      string    `json:"plan_id"` // empty if no plan is involved
+	Note        string    `json:"note"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// Validate checks everything except the ID, the time and whether user and plan exist.
+func (e LedgerEntry) Validate() error {
+	switch {
+	case e.Kind != KindIncome && e.Kind != KindExpense:
+		return fmt.Errorf("%w: kind must be income or expense", ErrInvalid)
+	case e.AmountCents < 1 || e.AmountCents > MaxAmountCents:
+		return fmt.Errorf("%w: amount_cents must be between 1 and %d", ErrInvalid, int64(MaxAmountCents))
+	case !currencyPattern.MatchString(e.Currency):
+		return fmt.Errorf("%w: currency must be a three-letter upper-case code", ErrInvalid)
+	case !printable(e.Note) || utf8.RuneCountInString(e.Note) > maxNoteLength:
+		return fmt.Errorf("%w: note must be at most %d printable characters", ErrInvalid, maxNoteLength)
+	}
+	return nil
+}
+
+func printable(text string) bool {
+	return utf8.ValidString(text) && !strings.ContainsFunc(text, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
+// Total is the sum of all entries in one currency. Currencies are never added up,
+// because that would need exchange rates.
+type Total struct {
+	Currency     string `json:"currency"`
+	IncomeCents  int64  `json:"income_cents"`
+	ExpenseCents int64  `json:"expense_cents"`
+	NetCents     int64  `json:"net_cents"` // income minus expense
+}
+
+// Ledger holds plans and entries in memory. The zero value is ready to use. It is safe
+// for concurrent use.
+//
+// Entries can only be added: accounts that can be rewritten prove nothing.
+type Ledger struct {
+	// mu guards the fields below. It is a leaf lock: no method calls other code while
+	// holding it, so callers may hold their own lock.
+	mu      sync.RWMutex
+	plans   []Plan           // in creation order
+	entries []LedgerEntry    // oldest first
+	totals  map[string]Total // by currency
+}
+
+// AddPlan stores a valid plan with a unique name. The caller assigns the ID.
+func (l *Ledger) AddPlan(p Plan) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if slices.ContainsFunc(l.plans, func(other Plan) bool { return other.Name == p.Name }) {
+		return ErrNameTaken
+	}
+	l.plans = append(l.plans, p)
+	return nil
+}
+
+// DeletePlan removes a plan and returns it. Entries keep its ID as history.
+func (l *Ledger) DeletePlan(id string) (Plan, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	i := slices.IndexFunc(l.plans, func(p Plan) bool { return p.ID == id })
+	if i < 0 {
+		return Plan{}, ErrPlanNotFound
+	}
+	plan := l.plans[i]
+	l.plans = slices.Delete(l.plans, i, i+1)
+	return plan, nil
+}
+
+// ClearSpeedTier removes a deleted speed tier from all plans.
+func (l *Ledger) ClearSpeedTier(id string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := range l.plans {
+		if l.plans[i].SpeedTierID == id {
+			l.plans[i].SpeedTierID = ""
+		}
+	}
+}
+
+// Plans returns all plans in creation order. The result is never nil.
+func (l *Ledger) Plans() []Plan {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return append([]Plan{}, l.plans...)
+}
+
+// Plan returns a plan by ID.
+func (l *Ledger) Plan(id string) (Plan, bool) {
+	return l.findPlan(func(p Plan) bool { return p.ID == id })
+}
+
+// FreePlan returns the plan for new free users: the oldest one marked as free.
+func (l *Ledger) FreePlan() (Plan, bool) {
+	return l.findPlan(func(p Plan) bool { return p.IsFreePlan })
+}
+
+func (l *Ledger) findPlan(match func(Plan) bool) (Plan, bool) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if i := slices.IndexFunc(l.plans, match); i >= 0 {
+		return l.plans[i], true
+	}
+	return Plan{}, false
+}
+
+// AddEntry books a valid entry. The caller assigns the ID and the time.
+func (l *Ledger) AddEntry(e LedgerEntry) error {
+	if err := e.Validate(); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.totals == nil {
+		l.totals = make(map[string]Total)
+	}
+	total := l.totals[e.Currency]
+	total.Currency = e.Currency
+	if e.Kind == KindIncome {
+		total.IncomeCents += e.AmountCents
+	} else {
+		total.ExpenseCents += e.AmountCents
+	}
+	total.NetCents = total.IncomeCents - total.ExpenseCents
+	l.totals[e.Currency] = total
+	l.entries = append(l.entries, e)
+	return nil
+}
+
+// Summary returns up to limit entries, newest first, and the totals of all entries
+// sorted by currency. Both come from the same moment and are never nil.
+func (l *Ledger) Summary(limit int) ([]LedgerEntry, []Total) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	entries := append([]LedgerEntry{}, l.entries[max(0, len(l.entries)-limit):]...)
+	slices.Reverse(entries)
+	totals := make([]Total, 0, len(l.totals))
+	for _, total := range l.totals {
+		totals = append(totals, total)
+	}
+	slices.SortFunc(totals, func(a, b Total) int { return strings.Compare(a.Currency, b.Currency) })
+	return entries, totals
+}
+
+// CreditPolicy allows each user one "pay later" extension per CreditCooldown. The zero
+// value is ready to use. It is safe for concurrent use.
+type CreditPolicy struct {
+	mu   sync.Mutex           // guards last; a leaf lock like Ledger.mu
+	last map[string]time.Time // by user ID
+}
+
+// Grant records a credit for the user, or returns ErrCreditCooldown and the time at
+// which the next one is possible. Checking and recording are one step, so two requests
+// at the same moment cannot both succeed.
+func (p *CreditPolicy) Grant(userID string, now time.Time) (next time.Time, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if last, ok := p.last[userID]; ok {
+		if next = last.Add(CreditCooldown); now.Before(next) {
+			return next, ErrCreditCooldown
+		}
+	}
+	if p.last == nil {
+		p.last = make(map[string]time.Time)
+	}
+	p.last[userID] = now
+	return now.Add(CreditCooldown), nil
+}
+
+// FreePlanGuard remembers which Telegram accounts have received a free plan. The zero
+// value is ready to use. It is safe for concurrent use.
+//
+// It is separate from the users on purpose: deleting or upgrading a user must not make
+// the Telegram account eligible again.
+type FreePlanGuard struct {
+	mu   sync.Mutex // guards used; a leaf lock like Ledger.mu
+	used map[int64]bool
+}
+
+// Claim marks the Telegram ID as served, or returns ErrFreePlanUsed. There is no way
+// back, so call it last, when nothing else can refuse the request.
+func (g *FreePlanGuard) Claim(telegramID int64) error {
+	if telegramID <= 0 {
+		// Groups and channels have negative IDs. Accepting one would open a second way
+		// to a free plan for the same person.
+		return fmt.Errorf("%w: a free plan needs the Telegram ID of a person", ErrInvalid)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.used[telegramID] {
+		return ErrFreePlanUsed
+	}
+	if g.used == nil {
+		g.used = make(map[int64]bool)
+	}
+	g.used[telegramID] = true
+	return nil
+}

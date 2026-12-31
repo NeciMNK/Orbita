@@ -14,6 +14,7 @@ import {
   LogoutOutlined,
   NodeIndexOutlined,
   TeamOutlined,
+  WalletOutlined,
 } from '@ant-design/icons';
 import {
   App as AntApp,
@@ -38,6 +39,7 @@ import { ClusterPage } from './pages/ClusterPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { HomeNetworksPage } from './pages/HomeNetworksPage';
 import { HostsPage } from './pages/HostsPage';
+import { LedgerPage } from './pages/LedgerPage';
 import { LoginPage } from './pages/LoginPage';
 import { NodesPage } from './pages/NodesPage';
 import { ProtocolsPage } from './pages/ProtocolsPage';
@@ -58,6 +60,7 @@ interface Page {
 const PAGES: Page[] = [
   { key: 'dashboard', label: 'Dashboard', icon: <DashboardOutlined />, component: DashboardPage },
   { key: 'users', label: 'Users', icon: <TeamOutlined />, component: UsersPage },
+  { key: 'ledger', label: 'Billing', icon: <WalletOutlined />, component: LedgerPage },
   { key: 'nodes', label: 'Nodes', icon: <CloudServerOutlined />, component: NodesPage },
   { key: 'hosts', label: 'Hosts', icon: <GlobalOutlined />, component: HostsPage },
   { key: 'routing', label: 'Routing', icon: <NodeIndexOutlined />, component: RoutingPage },

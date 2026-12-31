@@ -5,7 +5,8 @@
 // SIGINT or SIGTERM: the REST API and the user subscriptions (each plain HTTP behind
 // a TLS proxy) and, if MASTER_ENDPOINTS is set, the mTLS listener to which node
 // agents connect. Subscriptions have their own port, so that it can be published
-// through a CDN without exposing the admin API.
+// through a CDN without exposing the admin API. Optionally, the API listener also serves
+// the web UI (see static.go), and a Telegram bot runs in the background.
 //
 // "panel cluster status" prints the masters of the cluster instead (see cluster.go).
 package main
@@ -37,6 +38,8 @@ import (
 	"github.com/NeciMNK/orbita/internal/protocol"
 	"github.com/NeciMNK/orbita/internal/routingpreset"
 	"github.com/NeciMNK/orbita/internal/subserver"
+	"github.com/NeciMNK/orbita/internal/tgbot"
+	"github.com/NeciMNK/orbita/internal/webhooks"
 	"github.com/NeciMNK/orbita/internal/wlrelay"
 )
 
@@ -132,6 +135,23 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		logger.Warn("ORBITA_INSECURE_COOKIES is set: sessions can be stolen on the network, use it for development only")
 	}
 
+	// Opened before anything starts, so that a wrong path is noticed at once.
+	var ui http.Handler
+	if cfg.StaticDir != "" {
+		static, err := newStaticHandler(cfg.StaticDir)
+		if err != nil {
+			return fmt.Errorf("ORBITA_STATIC_DIR: %w", err)
+		}
+		defer static.close()
+		ui = static
+	}
+
+	// Connected before the listeners open, so that no event is missed.
+	hooks := webhooks.NewDispatcher(webhooks.Options{Logger: logger})
+	defer hooks.Close()
+	store.OnEvent(hooks.Publish)
+	go store.WatchLifecycle(ctx)
+
 	ca, err := pki.LoadOrCreateCA(filepath.Join(cfg.DataDir, "pki"), "Orbita Cluster CA")
 	if err != nil {
 		return err
@@ -174,6 +194,19 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		dns = cloudflare
 	}
 
+	var bot *tgbot.Bot
+	if cfg.TGBotToken != "" {
+		if cfg.SubPublicURL == "" {
+			logger.Warn("ORBITA_SUB_PUBLIC_URL is not set: the Telegram bot cannot show subscription links")
+		}
+		if bot, err = tgbot.New(tgbot.Options{
+			Token: cfg.TGBotToken, AdminIDs: cfg.TGAdminIDs, Proxy: cfg.TGProxy, Logger: logger,
+			Backend: api.NewTelegramBackend(store, cfg.SubPublicURL),
+		}); err != nil {
+			return fmt.Errorf("ORBITA_TG_BOT_TOKEN: %w", err)
+		}
+	}
+
 	listener, err := listenPlain(cfg.PanelListenAddr, logger)
 	if err != nil {
 		return err
@@ -185,7 +218,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 
 	server := &http.Server{
-		Handler: api.NewHandler(api.Options{
+		Handler: withUI(ui, api.NewHandler(api.Options{
 			Registry:        registry,
 			Store:           store,
 			DNS:             dns,
@@ -199,7 +232,8 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			Profiles:        profiles,
 			PublicURL:      cfg.PublicURL,
 			Shutdown:        ctx.Done(),
-		}),
+			Webhooks:        hooks,
+		})),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -236,6 +270,10 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		servers = append(servers, nodeServer)
 		go func() { serveErr <- nodeServer.Serve(nodeListener) }()
 		logger.Info("node listener started", "addr", nodeListener.Addr().String(), "endpoints", cfg.MasterEndpoints)
+	}
+	if bot != nil {
+		go bot.Run(ctx) // holds no resources and ends with ctx
+		logger.Info("Telegram bot started", "admins", len(cfg.TGAdminIDs), "proxy", cfg.TGProxy != nil)
 	}
 	go func() { serveErr <- subServer.Serve(subListener) }()
 	go func() { serveErr <- server.Serve(listener) }()

@@ -12,6 +12,11 @@ export function formatBytes(bytes: number): string {
   return `${Number(value.toFixed(2))} ${units[unit]}`;
 }
 
+/** Formats an amount in hundredths of a currency, for example "12.50 EUR". */
+export function formatMoney(cents: number, currency: string): string {
+  return `${(cents / 100).toFixed(2)} ${currency}`;
+}
+
 /** Formats a percentage without decimals. */
 export function formatPercent(percent: number): string {
   return `${Math.round(percent)}%`;

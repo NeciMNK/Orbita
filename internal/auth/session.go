@@ -36,16 +36,18 @@ const (
 	PermWrite                       // change resources
 	PermAudit                       // read the audit log
 	PermCluster                     // change which master leads
+	PermImport                      // import users together with their credentials
 )
 
 // Can reports whether the role grants a permission. Unknown roles and
 // permissions are denied.
 //
 // Operators manage everything that users see. Moving the leadership can interrupt the
-// panel for all admins, so it is reserved for owners.
+// panel for all admins, and an import sets the credentials of any number of users, so
+// both are reserved for owners.
 func (r Role) Can(p Permission) bool {
 	switch p {
-	case PermCluster:
+	case PermCluster, PermImport:
 		return r == RoleOwner
 	case PermRead:
 		return r == RoleOwner || r == RoleOperator || r == RoleViewer

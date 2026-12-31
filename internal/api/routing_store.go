@@ -189,6 +189,7 @@ func (s *MemoryStore) DeleteSpeedTier(id string, actor Actor) error {
 	}
 	name := s.speedTiers[i].Name
 	s.speedTiers = slices.Delete(s.speedTiers, i, i+1)
+	s.ledger.ClearSpeedTier(id) // plans must not refer to a tier that is gone
 	s.record("speed_tier.delete", "speed_tier", id, actor, map[string]any{"name": name})
 	return nil
 }

@@ -1,0 +1,125 @@
+package main
+
+// This file serves the built web UI, so that a single container is enough. Everything
+// below /api/ stays with the API handler.
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path"
+	"strings"
+	"time"
+)
+
+const indexFile = "index.html"
+
+// contentTypes fixes the types of the files in a Vite build. The mime package asks the
+// operating system, and some Windows registries map .js to text/plain, which browsers
+// refuse to run because of the nosniff header.
+var contentTypes = map[string]string{
+	".css": "text/css; charset=utf-8", ".html": "text/html; charset=utf-8", ".ico": "image/x-icon",
+	".js": "text/javascript; charset=utf-8", ".json": "application/json", ".map": "application/json",
+	".png": "image/png", ".svg": "image/svg+xml", ".txt": "text/plain; charset=utf-8",
+	".webmanifest": "application/manifest+json", ".woff2": "font/woff2",
+}
+
+// staticHandler serves files from one directory and index.html for all other paths, so
+// that a reload works on every page of the single-page application.
+type staticHandler struct {
+	root  *os.Root
+	files fs.FS // the content of root
+}
+
+// newStaticHandler opens the directory and makes sure that it contains a web UI.
+func newStaticHandler(dir string) (*staticHandler, error) {
+	// os.Root refuses to leave the directory, even through a symbolic link. The data
+	// directory with the CA key may be right next to it.
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	h := &staticHandler{root: root, files: root.FS()}
+	index, _, err := h.open(indexFile)
+	if err != nil {
+		h.close()
+		return nil, fmt.Errorf("%s contains no usable %s, build the frontend first: %w", dir, indexFile, err)
+	}
+	_ = index.Close()
+	return h, nil
+}
+
+// close releases the directory. Requests after it are answered with an error.
+func (h *staticHandler) close() { _ = h.root.Close() }
+
+// open returns the content and modification time of a regular file.
+func (h *staticHandler) open(name string) (io.ReadSeekCloser, time.Time, error) {
+	file, err := h.files.Open(name)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	info, err := file.Stat()
+	content, ok := file.(io.ReadSeekCloser)
+	if err != nil || !ok || !info.Mode().IsRegular() {
+		// Directories are not listed.
+		_ = file.Close()
+		return nil, time.Time{}, errors.New("not a regular file")
+	}
+	return content, info.ModTime(), nil
+}
+
+// ServeHTTP implements http.Handler.
+func (h *staticHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+	content, modified, err := h.open(name) // refuses "" and names that are not local
+	if err != nil {
+		name = indexFile
+		if content, modified, err = h.open(name); err != nil {
+			http.Error(w, "the web UI is not available", http.StatusInternalServerError)
+			return
+		}
+	}
+	defer func() { _ = content.Close() }()
+
+	header := w.Header()
+	if contentType, ok := contentTypes[strings.ToLower(path.Ext(name))]; ok {
+		header.Set("Content-Type", contentType)
+	}
+	// Vite puts a content hash into the names below assets/, so they never change. All
+	// other files must be revalidated, or browsers would keep the old UI after an update.
+	if strings.HasPrefix(name, "assets/") {
+		header.Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		header.Set("Cache-Control", "no-cache")
+	}
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("Referrer-Policy", "same-origin")
+	// Other sites must not embed the panel and trick a logged-in admin into clicking.
+	header.Set("Content-Security-Policy", "frame-ancestors 'none'")
+	http.ServeContent(w, r, name, modified, content)
+}
+
+// withUI sends requests below /api/ to the API and all others to the UI. Without a UI,
+// the API handler gets everything. Unknown API paths never return index.html, which
+// clients would try to parse as JSON.
+func withUI(ui, api http.Handler) http.Handler {
+	if ui == nil {
+		return api
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Cleaned like in the UI handler, so that "//api/v1" is not a third case.
+		if p := path.Clean("/" + r.URL.Path); p == "/api" || strings.HasPrefix(p, "/api/") {
+			api.ServeHTTP(w, r)
+			return
+		}
+		ui.ServeHTTP(w, r)
+	})
+}

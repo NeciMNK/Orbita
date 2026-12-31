@@ -5,8 +5,8 @@ info:
   description: |
     Every operation except `getHealth`, `login`, `joinNode` and
     `getInstallScript` requires a session cookie and answers 401 without one. The role must permit the operation, else the answer
-    is 403: `viewer` may only read and cannot see the audit log, `operator` and
-    `owner` may do everything.
+    is 403: `viewer` may only read and sees neither the audit log nor webhooks,
+    `operator` may do everything except for the operations marked "(owner)".
 
     Requests other than GET must repeat the value of the CSRF cookie in the
     `X-CSRF-Token` header, else the answer is 403.
@@ -1009,6 +1009,200 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /plans:
+    get:
+      summary: List plans in creation order
+      operationId: listPlans
+      responses:
+        "200":
+          description: Plan list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Plan"
+    post:
+      summary: Create a plan (owner and operator)
+      operationId: createPlan
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePlanRequest"
+      responses:
+        "201":
+          description: Created plan
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plan"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /plans/{id}:
+    delete:
+      summary: Delete a plan (owner and operator)
+      description: Users who got the plan and ledger entries stay as they are.
+      operationId: deletePlan
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          $ref: "#/components/responses/Status"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /ledger:
+    get:
+      summary: Get the newest ledger entries and the totals of all entries
+      operationId: getLedger
+      parameters:
+        - name: limit
+          in: query
+          description: Number of entries; the totals always cover all of them
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
+      responses:
+        "200":
+          description: Ledger
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerSummary"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+    post:
+      summary: Book an income or expense (owner and operator)
+      description: |
+        Does not extend the user. Income with a `user_id` sends the webhook
+        `payment.succeeded`. Entries cannot be changed or deleted.
+      operationId: createLedgerEntry
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateLedgerEntryRequest"
+      responses:
+        "201":
+          description: Booked entry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerEntry"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /webhooks:
+    get:
+      summary: List webhooks without their secrets (owner and operator)
+      operationId: listWebhooks
+      responses:
+        "200":
+          description: Webhook list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Webhook"
+    post:
+      summary: Create a webhook (owner and operator)
+      description: |
+        Events are sent as POST requests with the headers `X-Orbita-Event`,
+        `X-Orbita-Timestamp` (Unix seconds) and `X-Orbita-Signature`. The signature is
+        `sha256=` and the hexadecimal HMAC-SHA256 of timestamp, a dot and the raw body.
+        Temporary failures are retried up to 5 attempts.
+      operationId: createWebhook
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateWebhookRequest"
+      responses:
+        "201":
+          description: Created webhook with its secret, which is not returned again
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Webhook"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          description: The maximum number of webhooks is reached
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /webhooks/{id}:
+    delete:
+      summary: Delete a webhook and drop its queued events (owner and operator)
+      operationId: deleteWebhook
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          $ref: "#/components/responses/Status"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /import/dry-run:
+    post:
+      summary: Predict the result of a user import (owner)
+      operationId: importDryRun
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImportBundle"
+      responses:
+        "200":
+          description: Predicted result; nothing was changed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportReport"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /import/apply:
+    post:
+      summary: Import users with their credentials (owner)
+      description: |
+        Users who cannot be imported do not stop the others; the report names them.
+        Existing users are never changed, so the request can be repeated.
+      operationId: importApply
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImportBundle"
+      responses:
+        "200":
+          description: Result for each user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportReport"
+        "400":
+          $ref: "#/components/responses/BadRequest"
 components:
   securitySchemes:
     sessionCookie:
@@ -1181,6 +1375,251 @@ components:
           type: boolean
         grace_days:
           type: integer
+        telegram_id:
+          type: integer
+          format: int64
+          description: Absent if no Telegram account is linked
+    CreatePlanRequest:
+      type: object
+      required: [name, currency, duration_days]
+      properties:
+        name:
+          type: string
+          maxLength: 64
+        price_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 100000000000
+          description: Must be 0 for a free plan
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        duration_days:
+          type: integer
+          minimum: 1
+          maximum: 3650
+        traffic_limit_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 0 means unlimited
+        speed_tier_id:
+          type: string
+          description: ID of a speed tier, or empty for none
+        is_free_plan:
+          type: boolean
+          description: The oldest free plan is issued by the Telegram bot
+    Plan:
+      allOf:
+        - $ref: "#/components/schemas/CreatePlanRequest"
+        - type: object
+          required: [id, price_cents, traffic_limit_bytes, speed_tier_id, is_free_plan]
+          properties:
+            id:
+              type: string
+              format: uuid
+    CreateLedgerEntryRequest:
+      type: object
+      required: [kind, amount_cents, currency]
+      properties:
+        kind:
+          type: string
+          enum: [income, expense]
+        amount_cents:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 100000000000
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        user_id:
+          type: string
+          description: ID of an existing user, or empty
+        plan_id:
+          type: string
+          description: ID of an existing plan, or empty
+        note:
+          type: string
+          maxLength: 500
+    LedgerEntry:
+      allOf:
+        - $ref: "#/components/schemas/CreateLedgerEntryRequest"
+        - type: object
+          required: [id, user_id, plan_id, note, created_at]
+          properties:
+            id:
+              type: string
+              format: uuid
+            created_at:
+              type: string
+              format: date-time
+    LedgerSummary:
+      type: object
+      required: [entries, totals]
+      properties:
+        entries:
+          type: array
+          description: Newest first
+          items:
+            $ref: "#/components/schemas/LedgerEntry"
+        totals:
+          type: array
+          description: Sums of all entries, one item per currency
+          items:
+            type: object
+            required: [currency, income_cents, expense_cents, net_cents]
+            properties:
+              currency:
+                type: string
+              income_cents:
+                type: integer
+                format: int64
+              expense_cents:
+                type: integer
+                format: int64
+              net_cents:
+                type: integer
+                format: int64
+    WebhookEvent:
+      type: string
+      enum: [user.created, user.extended, user.expired, user.traffic_exceeded, payment.succeeded, relay.down]
+    CreateWebhookRequest:
+      type: object
+      required: [url, events]
+      properties:
+        url:
+          type: string
+          description: https:// URL without credentials. Private, loopback and link-local targets are refused.
+        events:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/WebhookEvent"
+        secret:
+          type: string
+          minLength: 16
+          maxLength: 256
+          description: HMAC key; generated if left out
+    Webhook:
+      type: object
+      required: [id, url, events]
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/WebhookEvent"
+        secret:
+          type: string
+          description: Only in the response that creates the webhook
+    ImportBundle:
+      type: object
+      additionalProperties: false
+      required: [version, users]
+      properties:
+        version:
+          type: integer
+          const: 1
+        users:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [username, vless_uuid, sub_token]
+            properties:
+              username:
+                type: string
+                maxLength: 64
+              vless_uuid:
+                type: string
+                format: uuid
+                description: Stored verbatim
+              sub_token:
+                type: string
+                pattern: "^[A-Za-z0-9_-]{22,128}$"
+                description: Stored verbatim
+              status:
+                type: string
+                enum: [active, disabled, expired, limited]
+                default: active
+              expire_at:
+                type: [string, "null"]
+                format: date-time
+                description: Null or absent means never
+              traffic_limit_bytes:
+                type: integer
+                format: int64
+                minimum: 0
+              traffic_used_bytes:
+                type: integer
+                format: int64
+                minimum: 0
+              is_free_plan:
+                type: boolean
+              is_trusted:
+                type: boolean
+              is_friend:
+                type: boolean
+              is_non_paying:
+                type: boolean
+              grace_days:
+                type: integer
+                minimum: 0
+                maximum: 3650
+              telegram_id:
+                type: integer
+                format: int64
+                minimum: 0
+    ImportReport:
+      type: object
+      required: [mode, total, created, existing, conflicts, invalid, parity_ok, results]
+      properties:
+        mode:
+          type: string
+          enum: [dry_run, apply]
+        total:
+          type: integer
+        created:
+          type: integer
+          description: In a dry run, the number that would be created
+        existing:
+          type: integer
+        conflicts:
+          type: integer
+        invalid:
+          type: integer
+        parity_ok:
+          type: boolean
+          description: True if the subscription of every user in the bundle is the same as before
+        results:
+          type: array
+          items:
+            type: object
+            required: [index, username, outcome, reason, parity_ok, differences]
+            properties:
+              index:
+                type: integer
+              username:
+                type: string
+              outcome:
+                type: string
+                enum: [create, exists, conflict, invalid]
+              reason:
+                type: string
+              parity_ok:
+                type: boolean
+              differences:
+                type: array
+                description: Names of the fields that differ from the bundle
+                items:
+                  type: string
     CreateUserRequest:
       type: object
       required: [username]

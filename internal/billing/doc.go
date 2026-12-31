@@ -1,0 +1,11 @@
+// Package billing contains the money-related rules of Orbita: plans, the income and
+// expense ledger, "pay later" credit and the one-time free plan.
+//
+// Data flow: internal/api validates requests with the Validate methods and stores the
+// results in a Ledger. Before it extends a user on credit or issues a free plan, it asks
+// CreditPolicy or FreePlanGuard, which decide and record in one atomic step.
+//
+// Boundaries: the package knows users only by their ID, never changes an account and
+// does not talk to payment providers. Its state is in memory until PostgreSQL replaces
+// the in-memory store. See spec/features/billing-and-integrations.md.
+package billing

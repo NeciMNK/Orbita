@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -79,6 +80,19 @@ type Config struct {
 	// InsecureCookies (ORBITA_INSECURE_COOKIES) allows login over plain HTTP. For
 	// development only.
 	InsecureCookies bool
+
+	// StaticDir (ORBITA_STATIC_DIR) is the directory of the built web UI, which the panel
+	// then serves on "/". If empty, a separate web server must do so.
+	StaticDir string
+	// TGBotToken (ORBITA_TG_BOT_TOKEN) enables the Telegram bot. It is a credential, never
+	// log it.
+	TGBotToken string
+	// TGAdminIDs (ORBITA_TG_ADMIN_IDS, comma-separated) are the Telegram users who may
+	// extend others through the bot.
+	TGAdminIDs []int64
+	// TGProxy (ORBITA_TG_PROXY) carries the requests of the bot if Telegram cannot be
+	// reached directly. It may contain credentials, never log it. It may be nil.
+	TGProxy *url.URL
 }
 
 // Load reads the configuration from the process environment.
@@ -110,6 +124,8 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 
 		PluginsDir:         get("ORBITA_PLUGINS_DIR", defaultPluginsDir),
 		CloudflareAPIToken: get("ORBITA_CLOUDFLARE_API_TOKEN", ""),
+		StaticDir:          get("ORBITA_STATIC_DIR", ""),
+		TGBotToken:         get("ORBITA_TG_BOT_TOKEN", ""),
 	}
 
 	if err := checkAddr(cfg.PanelListenAddr, false); err != nil {
@@ -160,6 +176,26 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 			return Config{}, fmt.Errorf("ORBITA_TRUSTED_PROXIES: %q is not an IP address or CIDR", text)
 		}
 		cfg.TrustedProxies = append(cfg.TrustedProxies, prefix)
+	}
+	for _, text := range strings.Split(getenv("ORBITA_TG_ADMIN_IDS"), ",") {
+		text = strings.TrimSpace(text)
+		if text == "" {
+			continue
+		}
+		// Negative IDs belong to groups, never to a person who sends commands.
+		id, err := strconv.ParseInt(text, 10, 64)
+		if err != nil || id <= 0 {
+			return Config{}, fmt.Errorf("ORBITA_TG_ADMIN_IDS: %q is not the numeric ID of a person", text)
+		}
+		cfg.TGAdminIDs = append(cfg.TGAdminIDs, id)
+	}
+	if text := get("ORBITA_TG_PROXY", ""); text != "" {
+		// Like DATABASE_URL, the value may contain a password and is not quoted.
+		u, err := url.Parse(text)
+		if err != nil || u.Host == "" || !slices.Contains([]string{"http", "https", "socks5", "socks5h"}, u.Scheme) {
+			return Config{}, errors.New("ORBITA_TG_PROXY: must be an http, https, socks5 or socks5h URL")
+		}
+		cfg.TGProxy = u
 	}
 	insecure, err := strconv.ParseBool(get("ORBITA_INSECURE_COOKIES", "false"))
 	if err != nil {

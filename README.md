@@ -27,14 +27,18 @@ orbita/
 ├── internal/
 │   ├── api/             # HTTP router, handlers & access policy
 │   ├── auth/            # Password hashing, TOTP, sessions, CSRF, rate limiting & RBAC
+│   ├── billing/         # Plans, ledger, credit & free-plan rules
 │   ├── cluster/         # Leader election among masters
 │   ├── config/          # Environment & file configuration
 │   ├── db/              # sqlc-generated PostgreSQL access layer
 │   ├── homenet/         # Home networks, access rules & tunnel configuration
+│   ├── importer/        # User import that keeps UUIDs & subscription tokens
 │   ├── nodecontrol/     # Master-side node hub & node-side sync agent
 │   ├── pki/             # Cluster CA & mTLS configuration
 │   ├── ports/           # Cross-package interfaces (DNS, Notifier, Cache, Metrics)
 │   ├── protocol/        # ProtocolDriver SDK & built-in protocol drivers
+│   ├── tgbot/           # Built-in Telegram bot
+│   ├── webhooks/        # Signed webhook delivery
 │   ├── wlrelay/         # Relay health monitor & Cloudflare DNS provider
 │   └── xrayproc/        # Local Xray-core process manager
 ├── migrations/          # Numbered goose PostgreSQL migrations
@@ -87,6 +91,19 @@ Templates for two masters and a witness are in [`deploy/ha`](deploy/ha/README.md
 | Variable | Meaning |
 | --- | --- |
 | `ORBITA_MASTER_PRIORITY` | Rank in the leader election from 0 to 10000, default `100`. The lowest number is preferred |
+
+## Web UI, Telegram Bot & Import
+
+| Variable | Meaning |
+| --- | --- |
+| `ORBITA_STATIC_DIR` | Directory of the built UI (`frontend/dist`), which the panel then serves on `/`. If unset, a separate web server must do so |
+| `ORBITA_TG_BOT_TOKEN` | Enables the Telegram bot. Set it on one panel only |
+| `ORBITA_TG_ADMIN_IDS` | Comma-separated Telegram user IDs that may use `/extend` |
+| `ORBITA_TG_PROXY` | `http`, `https`, `socks5` or `socks5h` URL for all bot traffic if Telegram cannot be reached directly |
+
+The bot shows subscription links only if `ORBITA_SUB_PUBLIC_URL` is set, and issues the free plan only if a plan marked as free exists.
+
+To move users from another installation, convert them to the [bundle format](spec/features/billing-and-integrations.md#4-import), send the bundle to `POST /api/v1/import/dry-run`, check the report, and send it to `/api/v1/import/apply`. UUIDs and subscription tokens stay the same. Like all other data, imported users, plans, the ledger and webhooks are kept in memory for now and are lost on restart.
 
 ## Protocol Plugins
 

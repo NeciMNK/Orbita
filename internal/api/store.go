@@ -16,11 +16,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/NeciMNK/orbita/internal/billing"
 	"github.com/NeciMNK/orbita/internal/homenet"
 	"github.com/NeciMNK/orbita/internal/ports"
 	"github.com/NeciMNK/orbita/internal/protocol"
 	"github.com/NeciMNK/orbita/internal/routing"
 	"github.com/NeciMNK/orbita/internal/shaper"
+	"github.com/NeciMNK/orbita/internal/webhooks"
 )
 
 var (
@@ -54,6 +56,7 @@ type User struct {
 	IsFriend          bool       `json:"is_friend"`
 	IsNonPaying       bool       `json:"is_non_paying"`
 	GraceDays         int        `json:"grace_days"`
+	TelegramID        int64      `json:"telegram_id,omitempty"` // 0 means not linked
 }
 
 // NewUser holds the parameters for creating a user.
@@ -169,6 +172,16 @@ type MemoryStore struct {
 
 	homeNetworks []homenet.HomeNetwork // in creation order; contains credentials
 	accessRules  []homenet.AccessRule  // in creation order
+
+	// The billing types have leaf locks of their own. Changing them with mu held keeps a
+	// booking and its audit entry together.
+	ledger    billing.Ledger
+	credit    billing.CreditPolicy
+	freePlans billing.FreePlanGuard
+	invites   map[string]invite // by code
+
+	publish   EventSink            // nil until OnEvent is called
+	announced map[string]announced // by user ID; see WatchLifecycle
 }
 
 var _ ports.CacheInvalidator = (*MemoryStore)(nil)
@@ -187,6 +200,8 @@ func NewMemoryStore() *MemoryStore {
 		},
 		serviceLinks: make(map[string]routing.ServiceLink),
 		warp:         make(map[string]routing.WarpConfig),
+		invites:      make(map[string]invite),
+		announced:    make(map[string]announced),
 		// Off, but with a useful list, so that enabling it only needs an exit.
 		aiDomains: routing.AIDomainConfig{Domains: routing.DefaultAIDomains(), FallbackNodeIDs: []string{}},
 	}
@@ -209,6 +224,17 @@ func (s *MemoryStore) snapshot(u *User) User {
 	out := *u
 	if out.Status == StatusActive && out.ExpireAt != nil && !out.ExpireAt.After(s.now()) {
 		out.Status = StatusExpired
+	}
+	return out
+}
+
+// effective is like snapshot but also shows a used-up quota as status "limited". Like a
+// lapsed expiry, it takes effect at once and does not wait for a job to update the
+// stored status.
+func (s *MemoryStore) effective(u *User) User {
+	out := s.snapshot(u)
+	if out.Status == StatusActive && out.TrafficLimitBytes > 0 && out.TrafficUsedBytes >= out.TrafficLimitBytes {
+		out.Status = StatusLimited
 	}
 	return out
 }
@@ -269,10 +295,17 @@ func (s *MemoryStore) CreateUser(in NewUser, actor Actor) (User, error) {
 		expireAt := addDays(s.now(), in.ExpireDays)
 		u.ExpireAt = &expireAt
 	}
+	s.insertUser(u)
+	s.record("user.create", "user", u.ID, actor, map[string]any{"username": u.Username})
+	s.publishUser(webhooks.EventUserCreated, u, nil)
+	return s.snapshot(u), nil
+}
+
+// insertUser adds a user whose identifiers are known to be unique. It requires s.mu to
+// be held for writing.
+func (s *MemoryStore) insertUser(u *User) {
 	s.users = append(s.users, u)
 	s.byToken[sha256.Sum256([]byte(u.SubToken))] = u
-	s.record("user.create", "user", u.ID, actor, map[string]any{"username": u.Username})
-	return s.snapshot(u), nil
 }
 
 // extend requires s.mu to be held for writing. As in the ExtendUserExpiry
@@ -311,9 +344,16 @@ func (s *MemoryStore) ExtendUser(id string, days int, actor Actor) (User, error)
 	if u == nil {
 		return User{}, fmt.Errorf("user %w", errNotFound)
 	}
-	s.extend(u, days)
-	s.record("user.extend", "user", id, actor, map[string]any{"days": days})
+	s.extendAs("user.extend", u, days, actor)
 	return s.snapshot(u), nil
+}
+
+// extendAs extends one user, writes the audit entry under the given action and publishes
+// the event. It requires s.mu to be held for writing.
+func (s *MemoryStore) extendAs(action string, u *User, days int, actor Actor) {
+	s.extend(u, days)
+	s.record(action, "user", u.ID, actor, map[string]any{"days": days})
+	s.publishUser(webhooks.EventUserExtended, u, map[string]any{"days": days})
 }
 
 // BulkExtend shifts the expiry of all users in a squad and returns their number.
@@ -328,6 +368,7 @@ func (s *MemoryStore) BulkExtend(squadID string, days int, actor Actor) (int, er
 	for _, u := range s.users {
 		if s.squads[i].members[u.ID] {
 			s.extend(u, days)
+			s.publishUser(webhooks.EventUserExtended, u, map[string]any{"days": days})
 			updated++
 		}
 	}

@@ -1,0 +1,271 @@
+package tgbot
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const (
+	testToken = "123:secret-token"
+	adminID   = 1
+	userID    = 42
+)
+
+// fakeTelegram is a Bot API server that hands out one message per poll.
+type fakeTelegram struct {
+	t       *testing.T
+	pending chan string // raw updates
+	sent    chan string // texts of sendMessage
+
+	mu      sync.Mutex
+	offsets []int64
+}
+
+func newFakeTelegram(t *testing.T) *fakeTelegram {
+	return &fakeTelegram{t: t, pending: make(chan string, 100), sent: make(chan string, 100)}
+}
+
+func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Offset int64  `json:"offset"`
+		ChatID int64  `json:"chat_id"`
+		Text   string `json:"text"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		f.t.Errorf("bad request body: %v", err)
+	}
+	switch r.URL.Path {
+	case "/bot" + testToken + "/getUpdates":
+		f.mu.Lock()
+		f.offsets = append(f.offsets, req.Offset)
+		f.mu.Unlock()
+		select {
+		case u := <-f.pending:
+			fmt.Fprintf(w, `{"ok":true,"result":[%s]}`, u)
+		case <-r.Context().Done():
+		}
+	case "/bot" + testToken + "/sendMessage":
+		f.sent <- fmt.Sprintf("%d: %s", req.ChatID, req.Text)
+		fmt.Fprint(w, `{"ok":true,"result":{}}`)
+	default:
+		f.t.Errorf("unexpected path %s", r.URL.Path)
+		http.NotFound(w, r)
+	}
+}
+
+func messageUpdate(id int, chatType string, sender int, text string) string {
+	return fmt.Sprintf(`{"update_id":%d,"message":{"from":{"id":%d},"chat":{"id":%d,"type":%q},"text":%q}}`,
+		id, sender, sender, chatType, text)
+}
+
+func (f *fakeTelegram) wantAnswer(parts ...string) {
+	f.t.Helper()
+	select {
+	case got := <-f.sent:
+		for _, part := range parts {
+			if !strings.Contains(got, part) {
+				f.t.Errorf("answer %q lacks %q", got, part)
+			}
+		}
+	case <-time.After(10 * time.Second):
+		f.t.Fatal("the bot did not answer")
+	}
+}
+
+// fakeBackend knows no accounts at first and applies the rules in the simplest form.
+type fakeBackend struct {
+	accounts map[int64]Account
+	credited bool
+	extended string
+	code     string
+}
+
+func (b *fakeBackend) Start(_ context.Context, id int64, code string) (Account, bool, error) {
+	b.code = code
+	if a, ok := b.accounts[id]; ok {
+		return a, false, nil
+	}
+	b.accounts[id] = Account{
+		Username: "tg", Status: "active", TrafficLimitBytes: 5 << 30, TrafficUsedBytes: 1 << 30,
+		SubscriptionURL: "https://sub.example.com/sub/token",
+	}
+	return b.accounts[id], true, nil
+}
+
+func (b *fakeBackend) Status(_ context.Context, id int64) (Account, error) {
+	if a, ok := b.accounts[id]; ok {
+		return a, nil
+	}
+	return Account{}, UserError("no account")
+}
+
+func (b *fakeBackend) Credit(_ context.Context, id int64) (Account, error) {
+	if b.credited {
+		return Account{}, fmt.Errorf("wrapped: %w", UserError("next credit in 30 days"))
+	}
+	b.credited = true
+	return b.accounts[id], nil
+}
+
+func (b *fakeBackend) Extend(_ context.Context, admin int64, username string, days int) (Account, error) {
+	b.extended = fmt.Sprintf("%d %s %d", admin, username, days)
+	return Account{Username: username, SubscriptionURL: "https://sub.example.com/sub/foreign"}, nil
+}
+
+func (b *fakeBackend) Invite(context.Context, int64) (string, time.Time, error) {
+	return "", time.Time{}, errors.New("internal detail")
+}
+
+// startBot runs a bot until the end of the test and returns its log.
+func startBot(t *testing.T, opts Options) *bytes.Buffer {
+	t.Helper()
+	log := &bytes.Buffer{}
+	opts.Token, opts.AdminIDs = testToken, []int64{adminID}
+	opts.Logger = slog.New(slog.NewTextHandler(log, nil))
+	bot, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); bot.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("the bot did not stop")
+		}
+		if strings.Contains(log.String(), "secret-token") {
+			t.Errorf("the log contains the bot token: %s", log)
+		}
+	})
+	return log
+}
+
+func TestCommands(t *testing.T) {
+	telegram := newFakeTelegram(t)
+	server := httptest.NewServer(telegram)
+	defer server.Close()
+	backend := &fakeBackend{accounts: map[int64]Account{}}
+	startBot(t, Options{Backend: backend, baseURL: server.URL})
+
+	next := 100
+	say := func(sender int, text string) {
+		telegram.pending <- messageUpdate(next, "private", sender, text)
+		next++
+	}
+	say(userID, "/status")
+	telegram.wantAnswer("42: no account")
+	say(userID, "/start CODE")
+	telegram.wantAnswer("free plan is active", "https://sub.example.com/sub/token", "4 GiB of 5 GiB left", "Expires: never")
+	if backend.code != "CODE" {
+		t.Errorf("invite code: got %q", backend.code)
+	}
+	say(userID, "/start@OrbitaBot")
+	telegram.wantAnswer("Welcome back")
+	say(userID, "/status")
+	telegram.wantAnswer("Status: active")
+	say(userID, "/credit")
+	telegram.wantAnswer("extended")
+	say(userID, "/credit")
+	telegram.wantAnswer("42: next credit in 30 days")
+	say(userID, "/unknown")
+	telegram.wantAnswer("Commands:")
+
+	say(userID, "/extend bob 7")
+	telegram.wantAnswer("administrators only")
+	if backend.extended != "" {
+		t.Fatal("a user without admin rights extended somebody")
+	}
+	for _, args := range []string{"", " bob", " bob x", " bob 0", " bob 99999"} {
+		say(adminID, "/extend"+args)
+		telegram.wantAnswer("1: ")
+		if backend.extended != "" {
+			t.Errorf("%q was accepted", args)
+		}
+	}
+	say(adminID, "/extend Bob Smith -7")
+	telegram.wantAnswer("Bob Smith: -7 days")
+	if backend.extended != "1 Bob Smith -7" {
+		t.Errorf("got %q", backend.extended)
+	}
+
+	telegram.mu.Lock()
+	defer telegram.mu.Unlock()
+	if telegram.offsets[0] != 0 || telegram.offsets[1] != 101 {
+		t.Errorf("messages are not confirmed: offsets %v", telegram.offsets)
+	}
+}
+
+func TestInternalErrorsAreHidden(t *testing.T) {
+	telegram := newFakeTelegram(t)
+	server := httptest.NewServer(telegram)
+	defer server.Close()
+	startBot(t, Options{Backend: &fakeBackend{}, baseURL: server.URL})
+	telegram.pending <- messageUpdate(1, "private", userID, "/invite")
+	telegram.wantAnswer("Something went wrong")
+}
+
+func TestIgnoresGroupsAndPlainText(t *testing.T) {
+	telegram := newFakeTelegram(t)
+	server := httptest.NewServer(telegram)
+	defer server.Close()
+	startBot(t, Options{Backend: &fakeBackend{accounts: map[int64]Account{}}, baseURL: server.URL})
+	telegram.pending <- messageUpdate(1, "group", userID, "/start")
+	telegram.pending <- messageUpdate(2, "private", userID, "hello")
+	telegram.pending <- `{"update_id":3}`
+	telegram.pending <- messageUpdate(4, "private", userID, "/status")
+	telegram.wantAnswer("no account") // the answer to the last message is the first one
+}
+
+// TestProxy uses a server name that cannot be resolved, so only the proxy can answer.
+func TestProxy(t *testing.T) {
+	telegram := newFakeTelegram(t)
+	proxy := httptest.NewServer(telegram) // sees the plain HTTP request in absolute form
+	defer proxy.Close()
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startBot(t, Options{Backend: &fakeBackend{}, Proxy: proxyURL, baseURL: "http://telegram.invalid"})
+	telegram.pending <- messageUpdate(1, "private", userID, "/status")
+	telegram.wantAnswer("no account")
+}
+
+// TestErrorsDoNotContainToken covers network errors, which quote the URL by default.
+func TestErrorsDoNotContainToken(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	server.Close() // refuses connections from now on
+	bot, err := New(Options{Token: testToken, Backend: &fakeBackend{}, baseURL: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bot.poll(context.Background(), 0); err == nil || strings.Contains(err.Error(), "secret-token") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestNewRejects(t *testing.T) {
+	for name, opts := range map[string]Options{
+		"no token":   {Backend: &fakeBackend{}},
+		"path token": {Token: "1:a/../b", Backend: &fakeBackend{}},
+		"no backend": {Token: testToken},
+		"proxy":      {Token: testToken, Backend: &fakeBackend{}, Proxy: &url.URL{Scheme: "ftp", Host: "x"}},
+	} {
+		if _, err := New(opts); err == nil || strings.Contains(err.Error(), "../") {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}

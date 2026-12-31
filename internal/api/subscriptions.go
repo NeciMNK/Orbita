@@ -45,12 +45,7 @@ func (s *SubscriptionSource) Subscription(token string) (subserver.Account, subs
 	if stored == nil {
 		return subserver.Account{}, subserver.Settings{}, false
 	}
-	user := s.store.snapshot(stored)
-	if user.Status == StatusActive && user.TrafficLimitBytes > 0 && user.TrafficUsedBytes >= user.TrafficLimitBytes {
-		// Like a lapsed expiry, a used-up quota takes effect at once and does not wait
-		// for a job to update the stored status.
-		user.Status = StatusLimited
-	}
+	user := s.store.effective(stored)
 	settings := s.store.settings
 	return subserver.Account{
 			ID: user.ID, VLESSUUID: user.VLESSUUID, Status: string(user.Status), ExpireAt: user.ExpireAt,

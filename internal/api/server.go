@@ -27,11 +27,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/NeciMNK/orbita/internal/auth"
+	"github.com/NeciMNK/orbita/internal/billing"
 	"github.com/NeciMNK/orbita/internal/cluster"
+	"github.com/NeciMNK/orbita/internal/importer"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 	"github.com/NeciMNK/orbita/internal/ports"
 	"github.com/NeciMNK/orbita/internal/protocol"
 	"github.com/NeciMNK/orbita/internal/routingpreset"
+	"github.com/NeciMNK/orbita/internal/webhooks"
 	"github.com/NeciMNK/orbita/internal/wlrelay"
 )
 
@@ -58,6 +61,9 @@ type Options struct {
 	Routing *RoutingService
 	// Cluster may be nil; the cluster routes then do not exist. The caller runs its loop.
 	Cluster *cluster.Coordinator
+	// Webhooks may be nil; the webhook routes then do not exist. The caller connects it
+	// to the store with MemoryStore.OnEvent and closes it.
+	Webhooks *webhooks.Dispatcher
 	// Profiles are the regional domain lists that routing presets may refer to.
 	Profiles routingpreset.Profiles
 	Logger   *slog.Logger // defaults to slog.Default()
@@ -138,6 +144,19 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("GET /api/v1/speed-tiers", require(auth.PermRead, s.listSpeedTiers))
 	mux.Handle("POST /api/v1/speed-tiers", require(auth.PermWrite, s.createSpeedTier))
 	mux.Handle("DELETE /api/v1/speed-tiers/{id}", require(auth.PermWrite, s.deleteSpeedTier))
+	mux.Handle("GET /api/v1/plans", require(auth.PermRead, s.listPlans))
+	mux.Handle("POST /api/v1/plans", require(auth.PermWrite, s.createPlan))
+	mux.Handle("DELETE /api/v1/plans/{id}", require(auth.PermWrite, s.deletePlan))
+	mux.Handle("GET /api/v1/ledger", require(auth.PermRead, s.getLedger))
+	mux.Handle("POST /api/v1/ledger", require(auth.PermWrite, s.createLedgerEntry))
+	mux.Handle("POST /api/v1/import/dry-run", require(auth.PermImport, s.importUsers(importer.ModeDryRun)))
+	mux.Handle("POST /api/v1/import/apply", require(auth.PermImport, s.importUsers(importer.ModeApply)))
+	if opts.Webhooks != nil {
+		// Reading needs PermWrite too: URLs of receivers often contain access tokens.
+		mux.Handle("GET /api/v1/webhooks", require(auth.PermWrite, s.listWebhooks))
+		mux.Handle("POST /api/v1/webhooks", require(auth.PermWrite, s.createWebhook))
+		mux.Handle("DELETE /api/v1/webhooks/{id}", require(auth.PermWrite, s.deleteWebhook))
+	}
 	if opts.Nodes != nil {
 		mux.Handle("GET /api/v1/cascades", require(auth.PermRead, s.listCascades))
 		mux.Handle("POST /api/v1/cascades", require(auth.PermWrite, s.createCascade))
@@ -365,13 +384,11 @@ func (s *server) clientIP(r *http.Request) string {
 // Requiring a JSON content type also stops browsers from sending cross-site
 // form posts without a CORS preflight.
 func (s *server) readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || mediaType != "application/json" {
-		s.writeError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+	if !s.requireJSON(w, r) {
 		return false
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	err = dec.Decode(v)
+	err := dec.Decode(v)
 	if err == nil {
 		if _, err = dec.Token(); errors.Is(err, io.EOF) {
 			return true
@@ -386,13 +403,24 @@ func (s *server) readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	return false
 }
 
+// requireJSON checks the content type, or writes an error and returns false.
+func (s *server) requireJSON(w http.ResponseWriter, r *http.Request) bool {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		s.writeError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+		return false
+	}
+	return true
+}
+
 func (s *server) writeStoreError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, errNotFound):
+	case errors.Is(err, errNotFound), errors.Is(err, billing.ErrPlanNotFound), errors.Is(err, webhooks.ErrNotFound):
 		s.writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, errConflict):
+	case errors.Is(err, errConflict), errors.Is(err, billing.ErrNameTaken), errors.Is(err, webhooks.ErrTooMany):
 		s.writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, errInvalidReference):
+	case errors.Is(err, errInvalidReference), errors.Is(err, billing.ErrInvalid), errors.Is(err, webhooks.ErrInvalid),
+		errors.Is(err, importer.ErrInvalidBundle):
 		s.writeError(w, http.StatusBadRequest, err.Error())
 	default:
 		s.Logger.Error("store operation failed", "error", err)
