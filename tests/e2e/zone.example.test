@@ -1,0 +1,21 @@
+; Zone of the E2E testbed. The test copies it to a scratch directory, where the stub
+; rewrites the address of "wl" during a relay swap. This file itself never changes.
+;
+; Keep one record per line and the "; serial" comment: the stub edits both by pattern.
+; The addresses must match docker-compose.wl.yml.
+$ORIGIN example.test.
+; 2 seconds instead of the 60 used in production, so that a swap is quick to observe.
+$TTL 2
+@       IN SOA  ns.example.test. admin.example.test. (
+                1 ; serial
+                60 ; refresh
+                60 ; retry
+                3600 ; expire
+                2 ; negative TTL
+                )
+@       IN NS   ns.example.test.
+ns      IN A    192.175.48.53
+; Direct exit node, blocked in scenario 2.
+direct  IN A    192.175.48.11
+; Allowlist relay. Starts at wl-relay-1 and is moved to wl-relay-2 in scenario 3.
+wl      IN A    192.175.48.21

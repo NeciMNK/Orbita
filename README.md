@@ -45,6 +45,10 @@ orbita/
 └── spec/                # Clean-room behavioral specifications
 ```
 
+## Deployment
+
+[`deploy/panel`](deploy/panel) contains a `Dockerfile`, a hardened systemd unit and a documented environment file; the usage is described at the top of each file. Go through [`docs/verification-checklist.md`](docs/verification-checklist.md) before a release: it also lists what still prevents production use.
+
 ## Admin Login
 
 The panel creates one `owner` account at startup, configured by environment variables:

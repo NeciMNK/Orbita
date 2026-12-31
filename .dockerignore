@@ -1,0 +1,17 @@
+# Allowlist for the build context of deploy/panel/Dockerfile. Everything else stays out,
+# above all local secrets such as data/ (cluster CA key) and env files.
+*
+!LICENSE
+!go.mod
+!go.sum
+!cmd
+!internal
+!deploy/node
+!frontend
+frontend/node_modules
+frontend/dist
+frontend/.vite
+**/.env
+**/.env.*
+**/*.key
+**/*.pem

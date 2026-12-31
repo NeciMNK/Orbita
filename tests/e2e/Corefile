@@ -1,0 +1,13 @@
+# CoreDNS configuration of the E2E testbed: the only resolver of the client.
+#
+# There is no "forward" and no "cache" plugin. Other names must fail instead of leaving
+# the testbed, and a cache would hide the DNS swap that is being tested.
+example.test:53 {
+    file /zones/zone.example.test {
+        # Check the SOA serial every second. The default of one minute would dominate
+        # the measured recovery time.
+        reload 1s
+    }
+    log
+    errors
+}

@@ -1,0 +1,65 @@
+# systemd unit of the Orbita panel.
+#
+#   install -m 0755 orbita-panel /usr/local/bin/orbita-panel
+#   install -d /etc/orbita /srv/orbita && cp -r frontend/dist /srv/orbita/dist
+#   install -m 0600 panel.env.example /etc/orbita/panel.env    # then edit it
+#   install -m 0644 orbita-panel.service /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now orbita-panel
+[Unit]
+Description=Orbita panel
+Documentation=https://github.com/NeciMNK/orbita
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# Defaults; the environment file below overrides them.
+Environment=ORBITA_DATA_DIR=/var/lib/orbita
+Environment=ORBITA_PLUGINS_DIR=/etc/orbita/plugins.d
+# Read by systemd before it drops privileges, so the file can stay root-only (0600).
+# There is no "-" prefix: a missing file must prevent the start, or the panel would run
+# with defaults that the operator did not choose.
+EnvironmentFile=/etc/orbita/panel.env
+ExecStart=/usr/local/bin/orbita-panel
+Restart=always
+RestartSec=3
+# The panel waits up to 20 seconds for open requests.
+TimeoutStopSec=30
+LimitNOFILE=65535
+
+# A temporary user that owns nothing but the state directory. It contains the private key
+# of the cluster CA: include it in backups. As root it is found under the same path.
+DynamicUser=yes
+StateDirectory=orbita
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/orbita
+UMask=0077
+
+# The panel is reachable from the internet. It needs outgoing connections, its state
+# directory and ports above 1023, and nothing else.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,173 @@
+# E2E testbed for allowlist failover and the DNS swap of a relay.
+#
+#   go test -tags e2e -count=1 -timeout 30m -v ./tests/e2e
+#
+# Start it through the test, not by hand: the test creates the certificates, the Xray
+# configs and the zone copy in ORBITA_E2E_RUNTIME that the containers mount.
+#
+#   client --+--> exit-direct ------------------------+--> stub (probe target, whoami)
+#            |                                        |
+#            +--> wl-relay-1 or wl-relay-2 --> exit-wl +
+#            |
+#            +--> coredns (wl.example.test, TTL 2s) <-- zone file <-- stub <-- panel (swap)
+#
+# The client cannot reach exit-wl directly, so an answer from exit-wl proves that the
+# traffic went through a relay.
+name: orbita-e2e
+
+services:
+  # Control plane, built from the production Dockerfile.
+  panel:
+    build:
+      context: ../..
+      dockerfile: deploy/panel/Dockerfile
+    environment:
+      ORBITA_ADMIN_PASS: e2e-only-password
+      # The test logs in over plain HTTP on the loopback interface.
+      ORBITA_INSECURE_COOKIES: "true"
+      ORBITA_CLOUDFLARE_API_TOKEN: e2e-dns-token
+      # Trust only the CA of the test. api.cloudflare.com is an alias of the stub, so a
+      # misconfigured testbed can never reach the real service.
+      SSL_CERT_FILE: /e2e/ca/ca.crt
+    volumes:
+      - ${ORBITA_E2E_RUNTIME:-./.runtime}/ca:/e2e/ca:ro
+    ports:
+      - 127.0.0.1:${ORBITA_E2E_PANEL_PORT:-18080}:8080
+      - 127.0.0.1:${ORBITA_E2E_SUB_PORT:-18081}:8081
+    networks: [core, mgmt]
+    depends_on:
+      stub:
+        condition: service_healthy
+
+  # Exit node for direct traffic. Scenario 2 removes it from the access network.
+  exit-direct:
+    image: ${XRAY_IMAGE:-ghcr.io/xtls/xray-core:25.3.6}
+    command: [run, -c, /etc/orbita-e2e/config.json]
+    volumes:
+      - ${ORBITA_E2E_RUNTIME:-./.runtime}/exit-direct:/etc/orbita-e2e:ro
+      - ${ORBITA_E2E_RUNTIME:-./.runtime}/tls:/e2e/tls:ro
+    networks:
+      access:
+        ipv4_address: 192.175.48.11
+      core:
+        ipv4_address: 198.51.100.11
+
+  # Exit node behind the relays. Deliberately not in the access network.
+  exit-wl:
+    image: ${XRAY_IMAGE:-ghcr.io/xtls/xray-core:25.3.6}
+    command: [run, -c, /etc/orbita-e2e/config.json]
+    volumes:
+      - ${ORBITA_E2E_RUNTIME:-./.runtime}/exit-wl:/etc/orbita-e2e:ro
+      - ${ORBITA_E2E_RUNTIME:-./.runtime}/tls:/e2e/tls:ro
+    networks:
+      core:
+        ipv4_address: 198.51.100.12
+
+  # The relays forward TCP only, like those of deploy/wl-relay/install-relay.sh.
+  wl-relay-1:
+    image: ${REALM_IMAGE:-ghcr.io/zhboner/realm:v2.7.0}
+    command: [-l, "0.0.0.0:443", -r, "exit-wl:443"]
+    init: true # realm would ignore the stop signal as process 1
+    networks:
+      access:
+        ipv4_address: 192.175.48.21
+      core: {}
+    depends_on: [exit-wl]
+
+  # Replacement relay. It runs from the start, but no DNS record points to it.
+  wl-relay-2:
+    image: ${REALM_IMAGE:-ghcr.io/zhboner/realm:v2.7.0}
+    command: [-l, "0.0.0.0:443", -r, "exit-wl:443"]
+    init: true
+    networks:
+      access:
+        ipv4_address: 192.175.48.22
+      core: {}
+    depends_on: [exit-wl]
+
+  coredns:
+    image: ${COREDNS_IMAGE:-coredns/coredns:1.12.0}
+    command: [-conf, /etc/coredns/Corefile]
+    volumes:
+      - ./Corefile:/etc/coredns/Corefile:ro
+      # The directory and not the file: a bind mount of a single file would keep
+      # showing the old content after the stub replaces it.
+      - ${ORBITA_E2E_RUNTIME:-./.runtime}/zones:/zones:ro
+    networks:
+      access:
+        ipv4_address: 192.175.48.53
+
+  # DNS provider API, probe target and whoami service, see stub/main.go.
+  stub:
+    image: ${GO_IMAGE:-golang:1.24-alpine}
+    working_dir: /stub
+    command: [go, run, main.go]
+    environment:
+      GOTOOLCHAIN: local # never download another toolchain
+      STUB_ZONE_FILE: /zones/zone.example.test
+      STUB_ZONE_ID: 0123456789abcdef0123456789abcdef
+      STUB_API_TOKEN: e2e-dns-token
+      STUB_CERT: /e2e/tls/server.crt
+      STUB_KEY: /e2e/tls/server.key
+    volumes:
+      - ./stub:/stub:ro
+      - ${ORBITA_E2E_RUNTIME:-./.runtime}/zones:/zones
+      - ${ORBITA_E2E_RUNTIME:-./.runtime}/tls:/e2e/tls:ro
+    networks:
+      core:
+        aliases: [api.cloudflare.com, www.gstatic.com, whoami.example.test]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1/healthz"]
+      interval: 2s
+      timeout: 2s
+      retries: 60 # the first start compiles the program
+
+  # A user's device: Xray with a profile of the real subscription, not modified.
+  client:
+    image: ${XRAY_IMAGE:-ghcr.io/xtls/xray-core:25.3.6}
+    command: [run, -c, /etc/orbita-e2e/config.json]
+    environment:
+      SSL_CERT_FILE: /e2e/ca/ca.crt
+    volumes:
+      - ${ORBITA_E2E_RUNTIME:-./.runtime}/client:/etc/orbita-e2e:ro
+      # Asks CoreDNS directly. The resolver built into Docker does not reliably forward
+      # queries from internal networks.
+      - ${ORBITA_E2E_RUNTIME:-./.runtime}/client/resolv.conf:/etc/resolv.conf:ro
+      - ${ORBITA_E2E_RUNTIME:-./.runtime}/ca:/e2e/ca:ro
+    networks:
+      access:
+        ipv4_address: 192.175.48.100
+    depends_on: [coredns, exit-direct, wl-relay-1, wl-relay-2]
+
+  # Shares the network of the client, because its proxy ports listen on loopback only
+  # and the Xray image has no HTTP tool.
+  client-shell:
+    image: ${GO_IMAGE:-golang:1.24-alpine}
+    command: [sleep, infinity]
+    init: true
+    network_mode: service:client
+    depends_on: [client]
+
+networks:
+  # What the client's provider lets through. "internal" keeps all traffic in the testbed.
+  #
+  # The panel accepts only public addresses for a swap, so private or documentation
+  # ranges do not work here. 192.175.48.0/24 is the AS112 sink for reverse lookups of
+  # private addresses (RFC 7534): it belongs to no operator, and hiding it from this
+  # machine during the test has no side effects.
+  access:
+    name: orbita-e2e-access
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.175.48.0/24
+  # The open internet behind the exit nodes. Documentation range (RFC 5737).
+  core:
+    name: orbita-e2e-core
+    internal: true
+    ipam:
+      config:
+        - subnet: 198.51.100.0/24
+  # Only for the published ports of the panel, which internal networks do not support.
+  mgmt:
+    name: orbita-e2e-mgmt

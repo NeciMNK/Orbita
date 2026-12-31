@@ -1,3 +1,9 @@
 # The installer is embedded into the panel and runs on Linux, where CRLF line
 # endings from a Windows checkout would break it.
 *.sh text eol=lf
+# Read by Linux programs that would take the CR for a part of the value.
+*.service text eol=lf
+*.env.example text eol=lf
+Dockerfile text eol=lf
+Corefile text eol=lf
+zone.example.test text eol=lf
