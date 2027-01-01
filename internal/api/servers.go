@@ -1,6 +1,6 @@
 package api
 
-// This file implements the endpoints for the recurring costs of servers. The rules for discounts,
+// This file implements the endpoints for the recurring costs of servers and domains. The rules for discounts,
 // dates and bookings live in internal/billing.
 
 import (
@@ -22,6 +22,7 @@ type serverCostList struct {
 // serverCostRequest is the ServerCostRequest schema of api/openapi.yaml. Missing fields keep
 // their value in an update, so that a client which does not know a field cannot erase it.
 type serverCostRequest struct {
+	Kind             *string                 `json:"kind"`
 	Name             *string                 `json:"name"`
 	NodeID           *string                 `json:"node_id"`
 	MonthlyCostCents *int64                  `json:"monthly_cost_cents"`
@@ -33,6 +34,7 @@ type serverCostRequest struct {
 }
 
 func (r serverCostRequest) apply(c *billing.ServerCost) {
+	assign(&c.Kind, r.Kind)
 	assign(&c.Name, r.Name)
 	assign(&c.NodeID, r.NodeID)
 	assign(&c.MonthlyCostCents, r.MonthlyCostCents)
@@ -192,7 +194,7 @@ func (s *MemoryStore) PayServerCost(id string, p billing.ServerPayment, actor Ac
 
 func serverCostAudit(c billing.ServerCost) map[string]any {
 	return map[string]any{
-		"name": c.Name, "node_id": c.NodeID, "monthly_cost_cents": c.MonthlyCostCents, "currency": c.Currency,
+		"kind": c.Kind, "name": c.Name, "node_id": c.NodeID, "monthly_cost_cents": c.MonthlyCostCents, "currency": c.Currency,
 		"billing_day": c.BillingDay, "next_payment_date": c.NextPaymentDate, "paid_through": c.PaidThrough,
 	}
 }

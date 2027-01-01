@@ -380,7 +380,7 @@ export function LedgerPage() {
               <Statistic title={t('Net ({currency})', { currency: total.currency })} value={total.net_cents / 100} precision={2} />
               {monthlyServers(total.currency) > 0 && (
                 <Statistic
-                  title={t('Servers per month ({currency})', { currency: total.currency })}
+                  title={t('Servers & domains per month ({currency})', { currency: total.currency })}
                   value={monthlyServers(total.currency) / 100}
                   precision={2}
                 />

@@ -828,11 +828,12 @@ export interface TermDiscount {
   discount_pct: number;
 }
 
-/** A server that is paid regularly. Dates are YYYY-MM-DD. */
+/** A server or a domain that is paid regularly. Dates are YYYY-MM-DD. */
 export interface ServerCost {
   id: string;
+  kind: 'server' | 'domain';
   name: string;
-  /** Empty if no node is linked. */
+  /** Empty if no node is linked, and always for a domain. */
   node_id: string;
   /** Without any discount. */
   monthly_cost_cents: number;

@@ -59,6 +59,41 @@ func TestServerCosts(t *testing.T) {
 	p.wantError("POST", path+"/pay", `{"months":1}`, http.StatusNotFound)
 }
 
+// TestServerCostsDomain checks the kind of a cost from the request to the state file.
+func TestServerCostsDomain(t *testing.T) {
+	p := newPanel(t)
+	domain := call[billing.ServerCost](p.testAPI, "POST", "/ledger/servers",
+		`{"kind":"domain","name":"example.com","monthly_cost_cents":125,"currency":"EUR","billing_day":1}`, http.StatusCreated)
+	if domain.Kind != billing.CostKindDomain || domain.NodeID != "" {
+		t.Errorf("unexpected domain: %+v", domain)
+	}
+	server := call[billing.ServerCost](p.testAPI, "POST", "/ledger/servers",
+		`{"name":"Main","monthly_cost_cents":1000,"currency":"EUR","billing_day":1}`, http.StatusCreated)
+	if server.Kind != billing.CostKindServer {
+		t.Errorf("a missing kind became %q", server.Kind)
+	}
+	path := "/ledger/servers/" + domain.ID
+	paid := call[struct {
+		Server billing.ServerCost
+		Entry  billing.LedgerEntry
+	}](p.testAPI, "POST", path+"/pay", `{"months":12}`, http.StatusCreated)
+	if paid.Entry.AmountCents != 1500 || paid.Entry.Kind != billing.KindExpense || paid.Server.LastTermMonths != 12 {
+		t.Errorf("unexpected payment: %+v", paid)
+	}
+	// Clients that do not know the kind leave it out and must not turn the domain into a server.
+	if got := call[billing.ServerCost](p.testAPI, "PUT", path, `{"name":"example.org"}`, http.StatusOK); got.Kind != billing.CostKindDomain {
+		t.Errorf("an update changed the kind: %+v", got)
+	}
+	list := call[serverCostList](p.testAPI, "GET", "/ledger/servers", "", http.StatusOK)
+	if !reflect.DeepEqual(list.MonthlyTotals, []billing.ServerTotal{{Currency: "EUR", MonthlyCents: 1125}}) {
+		t.Errorf("unexpected totals: %+v", list.MonthlyTotals)
+	}
+	if got := call[serverCostList](p.restart().testAPI, "GET", "/ledger/servers", "", http.StatusOK); !reflect.DeepEqual(got, list) {
+		t.Errorf("after a restart: got %+v, want %+v", got, list)
+	}
+	p.wantError("PUT", path, `{"kind":"vps"}`, http.StatusBadRequest)
+}
+
 // TestNetAmountOfPayment checks that the term follows from what the client paid, while the ledger
 // counts what arrived.
 func TestNetAmountOfPayment(t *testing.T) {

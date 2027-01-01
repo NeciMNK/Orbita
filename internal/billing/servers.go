@@ -1,7 +1,8 @@
 package billing
 
-// This file keeps the recurring costs of servers. Paying for a server books an expense in the
-// same step, so the schedule and the ledger cannot disagree.
+// This file keeps the recurring costs of servers and domains. Paying for one books an expense in
+// the same step, so the schedule and the ledger cannot disagree. A domain is a ServerCost of
+// another kind, because its schedule, discounts and payments follow the same rules.
 
 import (
 	"cmp"
@@ -14,8 +15,12 @@ import (
 )
 
 const (
-	// MaxTermMonths bounds a single payment for a server to ten years.
+	// MaxTermMonths bounds a single payment to ten years, the longest registration of a domain.
 	MaxTermMonths = 120
+
+	// CostKindServer and CostKindDomain are the values of ServerCost.Kind.
+	CostKindServer = "server"
+	CostKindDomain = "domain"
 
 	maxTermDiscounts = 12
 	maxDiscountPct   = 99 // a payment of nothing cannot be booked
@@ -30,12 +35,13 @@ type TermDiscount struct {
 	DiscountPct int `json:"discount_pct"`
 }
 
-// ServerCost is a server that is paid regularly. It is the ServerCost schema of api/openapi.yaml.
+// ServerCost is a server or a domain that is paid regularly. It is the ServerCost schema of api/openapi.yaml.
 // Dates have the form YYYY-MM-DD and no time zone.
 type ServerCost struct {
 	ID               string `json:"id"`
+	Kind             string `json:"kind"` // CostKindServer or CostKindDomain; Normalize turns empty into server
 	Name             string `json:"name"`
-	NodeID           string `json:"node_id"`            // node that runs on the server; may be empty
+	NodeID           string `json:"node_id"`            // node that runs on the server; may be empty, always is for a domain
 	MonthlyCostCents int64  `json:"monthly_cost_cents"` // without any discount
 	Currency         string `json:"currency"`
 	BillingDay       int    `json:"billing_day"` // 1-31; shorter months use their last day
@@ -64,7 +70,14 @@ type ServerTotal struct {
 // Normalize validates everything except the ID and whether the node exists. It sorts the
 // discounts and fills in the next payment: the first billing day that is not before today.
 func (c ServerCost) Normalize(now time.Time) (ServerCost, error) {
+	// Clients and state files from before the kinds existed do not send one.
+	c.Kind = cmp.Or(c.Kind, CostKindServer)
+	if c.Kind == CostKindDomain {
+		c.NodeID = "" // no node runs on a domain; also drops the link of a server that becomes one
+	}
 	switch {
+	case c.Kind != CostKindServer && c.Kind != CostKindDomain:
+		return c, fmt.Errorf("%w: kind must be server or domain", ErrInvalid)
 	case !printable(c.Name) || c.Name == "" || strings.TrimSpace(c.Name) != c.Name || utf8.RuneCountInString(c.Name) > maxNameLength:
 		return c, fmt.Errorf("%w: name must be 1-%d printable characters without surrounding spaces", ErrInvalid, maxNameLength)
 	case c.MonthlyCostCents < 1 || c.MonthlyCostCents > MaxAmountCents:
@@ -287,7 +300,11 @@ func (l *Ledger) PayServer(id string, p ServerPayment, now time.Time) (ServerCos
 		entry.AmountCents = *p.PaidAmountCents
 	}
 	if entry.Note == "" {
-		entry.Note = fmt.Sprintf("Server %s: %d mo., paid through %s", server.Name, p.Months, server.PaidThrough)
+		label := "Server"
+		if server.Kind == CostKindDomain {
+			label = "Domain"
+		}
+		entry.Note = fmt.Sprintf("%s %s: %d mo., paid through %s", label, server.Name, p.Months, server.PaidThrough)
 	}
 	if err := l.addEntry(entry); err != nil { // the last step that can fail
 		return fail(err)

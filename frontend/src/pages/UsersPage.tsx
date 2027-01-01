@@ -347,6 +347,19 @@ function UserSquadsModal({ user, squads, onClose, onSaved }: UserSquadsModalProp
   );
 }
 
+const USERS_PAGE_SIZE_KEY = 'orbita.users.pageSize';
+const USERS_PAGE_SIZE_OPTIONS = ['10', '20', '50', '100', '200'];
+
+function loadUsersPageSize(): number {
+  try {
+    const parsed = Number(localStorage.getItem(USERS_PAGE_SIZE_KEY));
+    if (USERS_PAGE_SIZE_OPTIONS.includes(String(parsed))) return parsed;
+  } catch {
+    // Storage may be blocked; fall back to default.
+  }
+  return 20;
+}
+
 export function UsersPage() {
   const { t, locale } = useI18n();
   const { message } = App.useApp();
@@ -358,6 +371,7 @@ export function UsersPage() {
   const session = useSession();
   const writable = canWrite(session);
   const [creating, setCreating] = useState(false);
+  const [pageSize, setPageSize] = useState<number>(loadUsersPageSize);
   const [qrUser, setQRUser] = useState<User | null>(null);
   const [squadsUser, setSquadsUser] = useState<User | null>(null);
   // IDs, so that the dialogs follow changes of the user.
@@ -552,6 +566,20 @@ export function UsersPage() {
           dataSource={users.data ?? []}
           loading={users.loading}
           scroll={{ x: 'max-content' }}
+          pagination={{
+            pageSize,
+            showSizeChanger: true,
+            pageSizeOptions: USERS_PAGE_SIZE_OPTIONS,
+            showTotal: (total, [from, to]) => `${from}–${to} / ${total}`,
+            onShowSizeChange: (_current, size) => {
+              setPageSize(size);
+              try {
+                localStorage.setItem(USERS_PAGE_SIZE_KEY, String(size));
+              } catch {
+                // Ignore storage write errors.
+              }
+            },
+          }}
         />
       </Card>
       {creating && (

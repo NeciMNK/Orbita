@@ -189,7 +189,7 @@ type shaperRecord struct {
 type billingRecord struct {
 	Plans         []billing.Plan        `json:"plans"`
 	LedgerEntries []billing.LedgerEntry `json:"ledger_entries"` // oldest first
-	ServerCosts   []billing.ServerCost  `json:"server_costs"`   // missing in files of older versions
+	ServerCosts   []billing.ServerCost  `json:"server_costs"`   // missing in files of older versions, as is the kind of each
 	// Credits and FreePlanClaims keep a restart from granting either a second time.
 	Credits        map[string]time.Time `json:"credits"` // by user ID
 	FreePlanClaims []int64              `json:"free_plan_claims"`

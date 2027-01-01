@@ -2,6 +2,7 @@ package billing
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -20,6 +21,9 @@ func TestServerQuoteTerm(t *testing.T) {
 	c, err := testServer().Normalize(serverNow)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if c.Kind != CostKindServer {
+		t.Errorf("a missing kind became %q", c.Kind)
 	}
 	for months, want := range map[int]ServerQuote{
 		1: {1000, 0, 1000}, 2: {2000, 0, 2000}, 3: {3000, 5, 2850}, 5: {5000, 5, 4750},
@@ -44,6 +48,7 @@ func TestServerNormalize(t *testing.T) {
 		}
 	}
 	for name, change := range map[string]func(*ServerCost){
+		"kind":    func(c *ServerCost) { c.Kind = "vps" },
 		"no name": func(c *ServerCost) { c.Name = "" }, "no cost": func(c *ServerCost) { c.MonthlyCostCents = 0 },
 		"currency": func(c *ServerCost) { c.Currency = "eur" }, "day 0": func(c *ServerCost) { c.BillingDay = 0 },
 		"day 32": func(c *ServerCost) { c.BillingDay = 32 }, "date": func(c *ServerCost) { c.NextPaymentDate = "2030-02-30" },
@@ -56,6 +61,35 @@ func TestServerNormalize(t *testing.T) {
 		change(&c)
 		if _, err := c.Normalize(serverNow); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}
+
+// TestServerDomain checks that a domain is paid by the year like a server, but has no node.
+func TestServerDomain(t *testing.T) {
+	for months, paidThrough := range map[int]string{
+		1: "2030-02-19", 12: "2031-01-19", 24: "2032-01-19", 36: "2033-01-19", 48: "2034-01-19", 60: "2035-01-19", MaxTermMonths: "2040-01-19",
+	} {
+		var l Ledger
+		c, err := l.AddServer(ServerCost{
+			ID: "d1", Kind: CostKindDomain, Name: "example.com", NodeID: "n1", MonthlyCostCents: 125, Currency: "EUR", BillingDay: 20,
+		}, serverNow)
+		if err != nil || c.Kind != CostKindDomain || c.NodeID != "" {
+			t.Fatalf("unexpected domain: %+v, %v", c, err)
+		}
+		paid, entry, err := l.PayServer("d1", ServerPayment{EntryID: "e", Months: months}, serverNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if paid.PaidThrough != paidThrough || paid.LastTermMonths != months || entry.AmountCents != 125*int64(months) {
+			t.Errorf("%d months: unexpected payment: %+v, %+v", months, paid, entry)
+		}
+		if want := fmt.Sprintf("Domain example.com: %d mo., paid through %s", months, paidThrough); entry.Note != want {
+			t.Errorf("got note %q, want %q", entry.Note, want)
+		}
+		// A long term must not change what the domain costs per month.
+		if got := l.ServerTotals(); !reflect.DeepEqual(got, []ServerTotal{{"EUR", 125}}) {
+			t.Errorf("%d months: unexpected totals: %+v", months, got)
 		}
 	}
 }

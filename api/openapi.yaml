@@ -2091,17 +2091,17 @@ paths:
           $ref: "#/components/responses/BadRequest"
   /ledger/servers:
     get:
-      summary: List the recurring costs of servers and their monthly sums
+      summary: List the recurring costs of servers and domains and their monthly sums
       operationId: listServerCosts
       responses:
         "200":
-          description: Servers in creation order
+          description: Servers and domains in creation order
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ServerCostList"
     post:
-      summary: Add a server (owner and operator)
+      summary: Add a server or domain (owner and operator)
       description: Requires `name`, `monthly_cost_cents`, `currency` and `billing_day`.
       operationId: createServerCost
       parameters:
@@ -2123,7 +2123,7 @@ paths:
           $ref: "#/components/responses/BadRequest"
   /ledger/servers/{id}:
     put:
-      summary: Change a server (owner and operator)
+      summary: Change a server or domain (owner and operator)
       description: Fields that are left out keep their value.
       operationId: updateServerCost
       parameters:
@@ -2147,7 +2147,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
     delete:
-      summary: Delete a server (owner and operator)
+      summary: Delete a server or domain (owner and operator)
       description: Payments that were booked stay in the ledger.
       operationId: deleteServerCost
       parameters:
@@ -2160,7 +2160,7 @@ paths:
           $ref: "#/components/responses/NotFound"
   /ledger/servers/{id}/pay:
     post:
-      summary: Record a payment for a server (owner and operator)
+      summary: Record a payment for a server or domain (owner and operator)
       description: |
         Books an expense and moves `next_payment_date` and `paid_through` in one step. The new term
         follows the paid one without a gap. Whole months without a payment are skipped.
@@ -3444,12 +3444,16 @@ components:
     ServerCostRequest:
       type: object
       properties:
+        kind:
+          type: string
+          enum: [server, domain]
+          description: Left out or empty when adding, it is `server`
         name:
           type: string
           maxLength: 64
         node_id:
           type: string
-          description: ID of the node on the server, or empty
+          description: ID of the node on the server, or empty. Always empty for a domain
         monthly_cost_cents:
           type: integer
           format: int64
@@ -3480,7 +3484,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/ServerCostRequest"
         - type: object
-          required: [id, name, node_id, monthly_cost_cents, currency, billing_day, next_payment_date, paid_through, last_term_months, term_discounts]
+          required: [id, kind, name, node_id, monthly_cost_cents, currency, billing_day, next_payment_date, paid_through, last_term_months, term_discounts]
           properties:
             id:
               type: string
@@ -3497,7 +3501,7 @@ components:
         monthly_cents:
           type: integer
           format: int64
-          description: Costs of all servers in this currency per month, without discounts
+          description: Costs of all servers and domains in this currency per month, without discounts
     ServerCostList:
       type: object
       required: [servers, monthly_totals]

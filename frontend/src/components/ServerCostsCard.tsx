@@ -1,4 +1,4 @@
-// Server expenses on the billing page: what each server costs per month, which discounts longer
+// Server and domain expenses on the billing page: what each one costs per month, which discounts longer
 // terms get, and when the next payment is due.
 //
 // Data flow: the card loads the servers itself and reloads them after a change. The ledger shows
@@ -31,6 +31,16 @@ const MAX_TERM_MONTHS = 120;
 const MAX_DISCOUNTS = 12;
 const MAX_DISCOUNT_PCT = 99;
 
+// Registrars sell whole years, so these terms are one click away when paying for a domain.
+const DOMAIN_TERMS = [12, 24, 36, 48, 60];
+
+/** Suggested for a new server. Domains start without discounts, which registrars rarely give. */
+const SERVER_DISCOUNTS: TermDiscount[] = [
+  { min_months: 3, discount_pct: 5 },
+  { min_months: 6, discount_pct: 10 },
+  { min_months: 12, discount_pct: 20 },
+];
+
 /** The price of a term. It mirrors QuoteTerm of internal/billing, which has the last word. */
 function quoteTerm(server: ServerCost, months: number) {
   const gross = server.monthly_cost_cents * months;
@@ -39,9 +49,12 @@ function quoteTerm(server: ServerCost, months: number) {
 }
 
 interface ServerForm {
+  kind: ServerCost['kind'];
   name: string;
   node_id?: string;
-  monthly_cost: number;
+  /** Only shown for domains; servers are always priced per month. */
+  cost_period?: 'month' | 'year';
+  cost: number;
   currency: string;
   billing_day: number;
   next_payment_date?: string;
@@ -62,12 +75,15 @@ function ServerModal({ server, nodes, onClose, onSaved }: ServerModalProps) {
   const { message } = App.useApp();
   const [form] = Form.useForm<ServerForm>();
   const [saving, setSaving] = useState(false);
+  const isDomain = (Form.useWatch('kind', form) ?? server?.kind) === 'domain';
+  const yearly = Form.useWatch('cost_period', form) === 'year' && isDomain;
 
-  const submit = async ({ monthly_cost, ...values }: ServerForm) => {
+  const submit = async ({ cost, cost_period, ...values }: ServerForm) => {
     const body = {
       ...values,
       node_id: values.node_id ?? '',
-      monthly_cost_cents: toCents(monthly_cost),
+      // The API keeps monthly costs only, which makes the monthly totals comparable.
+      monthly_cost_cents: cost_period === 'year' ? Math.round(toCents(cost) / 12) : toCents(cost),
       next_payment_date: values.next_payment_date ?? '',
       paid_through: values.paid_through ?? '',
       term_discounts: values.term_discounts ?? [],
@@ -86,7 +102,7 @@ function ServerModal({ server, nodes, onClose, onSaved }: ServerModalProps) {
   return (
     <Modal
       open
-      title={server ? t('Edit {name}', { name: server.name }) : t('Add server')}
+      title={server ? t('Edit {name}', { name: server.name }) : t('Add server or domain')}
       okText={server ? t('Save') : t('Add')}
       confirmLoading={saving}
       onOk={() => form.submit()}
@@ -97,31 +113,56 @@ function ServerModal({ server, nodes, onClose, onSaved }: ServerModalProps) {
         layout="vertical"
         initialValues={
           server
-            ? { ...server, node_id: server.node_id || undefined, monthly_cost: server.monthly_cost_cents / 100 }
+            ? { ...server, node_id: server.node_id || undefined, cost_period: 'month', cost: server.monthly_cost_cents / 100 }
             : {
+                kind: 'server',
+                cost_period: 'year',
                 billing_day: Number(localToday().slice(8)),
-                term_discounts: [
-                  { min_months: 3, discount_pct: 5 },
-                  { min_months: 6, discount_pct: 10 },
-                  { min_months: 12, discount_pct: 20 },
-                ],
+                term_discounts: SERVER_DISCOUNTS,
               }
         }
         onFinish={(values) => void submit(values)}
       >
+        <Form.Item name="kind" label={t('Type')}>
+          <Select<ServerCost['kind']>
+            options={[
+              { value: 'server', label: t('Server') },
+              { value: 'domain', label: t('Domain') },
+            ]}
+            onChange={(kind) => {
+              // The suggested discounts of servers would make the price of a new domain wrong.
+              if (!server) form.setFieldValue('term_discounts', kind === 'domain' ? [] : SERVER_DISCOUNTS);
+            }}
+          />
+        </Form.Item>
         <Form.Item name="name" label={t('Name')} rules={nameRules(t, t('Name'))}>
           <Input autoFocus autoComplete="off" />
         </Form.Item>
-        <Form.Item name="node_id" label={t('Linked node')}>
-          <Select allowClear placeholder={t('None')} options={nodes} showSearch={{ optionFilterProp: 'label' }} />
-        </Form.Item>
+        {isDomain ? (
+          <Form.Item name="cost_period" label={t('Price period')}>
+            <Select
+              options={[
+                { value: 'year', label: t('Cost per year') },
+                { value: 'month', label: t('Cost per month') },
+              ]}
+            />
+          </Form.Item>
+        ) : (
+          <Form.Item name="node_id" label={t('Linked node')}>
+            <Select allowClear placeholder={t('None')} options={nodes} showSearch={{ optionFilterProp: 'label' }} />
+          </Form.Item>
+        )}
         <Form.Item
-          name="monthly_cost"
-          label={t('Cost per month')}
-          extra={t('Without any discount')}
+          name="cost"
+          label={yearly ? t('Cost per year') : t('Cost per month')}
+          extra={
+            yearly
+              ? t('Stored as a monthly cost rounded to the cent. The exact amount can be entered when paying.')
+              : t('Without any discount')
+          }
           rules={[{ required: true, message: t('Amount is required') }]}
         >
-          <InputNumber min={0.01} max={MAX_AMOUNT} precision={2} style={{ width: '100%' }} />
+          <InputNumber min={yearly ? 0.12 : 0.01} max={MAX_AMOUNT} precision={2} style={{ width: '100%' }} />
         </Form.Item>
         <Form.Item name="currency" label={t('Currency')} normalize={upperCase} rules={currencyRules(t)}>
           <Input autoComplete="off" maxLength={3} />
@@ -200,9 +241,13 @@ function PayModal({ server, onClose, onPaid }: PayModalProps) {
   const { message } = App.useApp();
   const [form] = Form.useForm<PayForm>();
   const [saving, setSaving] = useState(false);
-  const initial: PayForm = { payment_date: localToday(), months: server.last_term_months || 1 };
+  const isDomain = server.kind === 'domain';
+  const initial: PayForm = { payment_date: localToday(), months: server.last_term_months || (isDomain ? 12 : 1) };
   const months = Form.useWatch('months', form) ?? initial.months;
   const quote = quoteTerm(server, months);
+  const presets = [...new Set([...(isDomain ? DOMAIN_TERMS : []), ...server.term_discounts.map((d) => d.min_months)])]
+    .sort((a, b) => a - b)
+    .map((term) => ({ term, discount: quoteTerm(server, term).discount }));
 
   const submit = async (values: PayForm) => {
     setSaving(true);
@@ -211,7 +256,9 @@ function PayModal({ server, onClose, onPaid }: PayModalProps) {
         months: values.months,
         payment_date: values.payment_date,
         paid_amount_cents: values.paid_amount == null ? undefined : toCents(values.paid_amount),
-        note: values.note || t('Server {name}: {months} mo.', { name: server.name, months: values.months }),
+        note:
+          values.note ||
+          t(isDomain ? 'Domain {name}: {months} mo.' : 'Server {name}: {months} mo.', { name: server.name, months: values.months }),
       });
       message.success(t('{name} is paid through {date}', { name: paid.name, date: formatDate(paid.paid_through, locale) }));
       onPaid();
@@ -237,11 +284,13 @@ function PayModal({ server, onClose, onPaid }: PayModalProps) {
         <Form.Item name="months" label={t('Term (months)')} rules={[{ required: true, message: t('Term is required') }]}>
           <InputNumber min={1} max={MAX_TERM_MONTHS} precision={0} style={{ width: '100%' }} />
         </Form.Item>
-        {server.term_discounts.length > 0 && (
+        {presets.length > 0 && (
           <Flex wrap gap="small" style={{ marginBottom: 24 }}>
-            {server.term_discounts.map((d) => (
-              <Button key={d.min_months} size="small" onClick={() => form.setFieldValue('months', d.min_months)}>
-                {t('{months} mo.: −{percent}%', { months: d.min_months, percent: d.discount_pct })}
+            {presets.map(({ term, discount }) => (
+              <Button key={term} size="small" onClick={() => form.setFieldValue('months', term)}>
+                {discount > 0
+                  ? t('{months} mo.: −{percent}%', { months: term, percent: discount })
+                  : t('{months} mo.', { months: term })}
               </Button>
             ))}
           </Flex>
@@ -273,7 +322,7 @@ interface ServerCostsCardProps {
   onChanged: () => void;
 }
 
-/** Shows the recurring costs of all servers and lets operators change and pay them. */
+/** Shows the recurring costs of all servers and domains and lets operators change and pay them. */
 export function ServerCostsCard({ writable, onChanged }: ServerCostsCardProps) {
   const { t, locale } = useI18n();
   const { message } = App.useApp();
@@ -300,6 +349,12 @@ export function ServerCostsCard({ writable, onChanged }: ServerCostsCardProps) {
 
   const columns: TableProps<ServerCost>['columns'] = [
     { title: t('Name'), dataIndex: 'name' },
+    {
+      title: t('Type'),
+      dataIndex: 'kind',
+      render: (kind: ServerCost['kind']) =>
+        kind === 'domain' ? <Tag color="purple">{t('Domain')}</Tag> : <Tag color="blue">{t('Server')}</Tag>,
+    },
     {
       title: t('Node'),
       dataIndex: 'node_id',
@@ -373,15 +428,15 @@ export function ServerCostsCard({ writable, onChanged }: ServerCostsCardProps) {
   return (
     <Card
       id="servers"
-      title={t('Server expenses')}
+      title={t('Server & domain expenses')}
       extra={
         <Button type="primary" icon={<PlusOutlined />} disabled={!writable} onClick={() => setEditing('new')}>
-          {t('Add server')}
+          {t('Add server or domain')}
         </Button>
       }
     >
       <Flex vertical gap="middle">
-        <LoadError what={t('server expenses')} error={costs.error} onRetry={costs.reload} />
+        <LoadError what={t('server & domain expenses')} error={costs.error} onRetry={costs.reload} />
         <LoadError what={t('nodes')} error={nodes.error} onRetry={nodes.reload} />
         {(costs.data?.monthly_totals.length ?? 0) > 0 && (
           <Flex wrap gap="large">
