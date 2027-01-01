@@ -2505,6 +2505,16 @@ components:
           type: boolean
         grace_days:
           type: integer
+          description: The user keeps access for the longer of this and the grace period of the squads
+        plan_id:
+          type: string
+          description: Empty means no plan
+        speed_tier_id:
+          type: string
+          description: Empty means none besides that of the plan
+        speed_tier_from_free_plan:
+          type: boolean
+          description: Present and true while `speed_tier_id` is that of the free plan and ends with it
         telegram_id:
           type: integer
           format: int64
@@ -2557,8 +2567,11 @@ components:
           pattern: "^[A-Z]{3}$"
         duration_days:
           type: integer
-          minimum: 1
+          minimum: 0
           maximum: 3650
+          description: |
+            0 means perpetual and is only allowed for a free plan, whose usage is then limited by the
+            monthly traffic and the speed tier. Other plans need at least 1.
         traffic_limit_bytes:
           type: integer
           format: int64
@@ -2902,7 +2915,7 @@ components:
         that triggers an alert; 0 means never
     Node:
       type: object
-      required: [id, name, address, country_code, role, daily_egress_alert_gb, access_policy, status, enrolled, cpu_percent, ram_percent, load_score, online_users, desired_config_version, applied_config_version, config_error, agent_version, uplink_bytes, downlink_bytes, last_seen_at, created_at]
+      required: [id, name, address, country_code, role, daily_egress_alert_gb, access_policy, status, enrolled, cpu_percent, ram_percent, load_score, online_users, desired_config_version, applied_config_version, config_error, agent_version, uplink_bytes, downlink_bytes, last_seen_at, created_at, remote_ip]
       properties:
         id:
           type: string
@@ -2955,6 +2968,9 @@ components:
         created_at:
           type: string
           format: date-time
+        remote_ip:
+          type: string
+          description: Address from which the agent connects, as seen by the panel; empty until it has joined
         edge_proxy_port:
           type: integer
           description: Loopback HTTPS port of Nginx if the agent may manage it, else 0
@@ -4020,6 +4036,14 @@ components:
         grants_trusted:
           type: boolean
           description: Makes all members trusted
+        grace_days:
+          type: integer
+          minimum: 0
+          maximum: 3650
+          default: 0
+          description: |
+            Days after the expiry in which members keep access before they are locked out or moved to
+            the free plan. The longest period of all squads and of the user itself counts.
         features:
           type: array
           maxItems: 32
@@ -4029,7 +4053,7 @@ components:
     EffectivePolicy:
       type: object
       description: What all squads of a user result in together
-      required: [billing_exempt, hide_billing, unlimited_while_member, discount_pct, effective_price_cents, currency, features]
+      required: [billing_exempt, hide_billing, unlimited_while_member, discount_pct, grace_days, effective_price_cents, currency, features]
       properties:
         billing_exempt:
           type: boolean
@@ -4039,6 +4063,9 @@ components:
           type: boolean
         discount_pct:
           type: integer
+        grace_days:
+          type: integer
+          description: The longest grace period of all squads
         effective_price_cents:
           type: integer
           format: int64

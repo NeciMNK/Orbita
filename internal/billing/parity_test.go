@@ -22,6 +22,12 @@ func TestQuote(t *testing.T) {
 	if got := QuoteTerm(plan, "fast", 100); got.SurchargeCents != 4 {
 		t.Errorf("a fraction must be rounded up, got %d", got.SurchargeCents)
 	}
+	free := Plan{Currency: "EUR", IsFreePlan: true} // perpetual
+	if got := QuoteTerm(free, "fast", 100); got.TotalCents != 0 || got.DurationDays != 0 {
+		t.Errorf("perpetual plan: got %+v", got)
+	} else if _, err := got.DaysFor(5); !errors.Is(err, ErrInvalid) {
+		t.Errorf("perpetual plan: a payment buys days: %v", err)
+	}
 	q := Quote{DurationDays: 30, TotalCents: 500}
 	for amount, want := range map[int64]int{500: 30, 1000: 60, 250: 15, 499: 29, 1: 0, MaxAmountCents: maxDurationDays} {
 		if got, err := q.DaysFor(amount); err != nil || got != want {

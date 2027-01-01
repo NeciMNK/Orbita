@@ -109,19 +109,21 @@ func TestEffectiveGroupPolicy(t *testing.T) {
 	half := add(`{"name":"half","discount_pct":50,"features":["speed_boost","ai_pin","ai_pin"]}`)
 	cheap := add(`{"name":"cheap","monthly_price_cents":999,"currency":"EUR","discount_pct":10}`)
 	hidden := add(`{"name":"hidden","hide_billing_ui":true}`)
+	patient, brief := add(`{"name":"patient","grace_days":7}`), add(`{"name":"brief","grace_days":3}`)
 	paidFeatures := "[ai_pin all_nodes speed_boost]"
 	for _, tt := range []struct {
 		name   string
 		squads []string
 		want   string
 	}{
-		{"none", nil, "{false false false 0 0  []}"},
-		{"paid", []string{ids["paid"]}, "{false false false 0 50000 RUB " + paidFeatures + "}"},
-		{"highest discount", []string{ids["paid"], half}, "{false false false 50 25000 RUB " + paidFeatures + "}"},
-		{"lowest price", []string{ids["paid"], cheap}, "{false false false 10 899 EUR " + paidFeatures + "}"},
-		{"hidden only", []string{ids["paid"], hidden}, "{false true false 0 50000 RUB " + paidFeatures + "}"},
+		{"none", nil, "{false false false 0 0 0  []}"},
+		{"paid", []string{ids["paid"]}, "{false false false 0 0 50000 RUB " + paidFeatures + "}"},
+		{"highest discount", []string{ids["paid"], half}, "{false false false 50 0 25000 RUB " + paidFeatures + "}"},
+		{"lowest price", []string{ids["paid"], cheap}, "{false false false 10 0 899 EUR " + paidFeatures + "}"},
+		{"hidden only", []string{ids["paid"], hidden}, "{false true false 0 0 50000 RUB " + paidFeatures + "}"},
+		{"longest grace", []string{patient, brief}, "{false false false 0 7 0  []}"},
 		// The exempt group wins although the user is also in a paying one.
-		{"paid and admin", []string{ids["paid"], ids["admins"]}, "{true true true 100 0 RUB [ai_pin all_nodes home_networks priority_routing speed_boost]}"},
+		{"paid and admin", []string{ids["paid"], ids["admins"]}, "{true true true 100 0 0 RUB [ai_pin all_nodes home_networks priority_routing speed_boost]}"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			user := a.addUser(tt.name, StatusActive, nil)
@@ -134,7 +136,7 @@ func TestEffectiveGroupPolicy(t *testing.T) {
 			}
 		})
 	}
-	if got := fmt.Sprint(a.store.EffectiveGroupPolicy(unknownID)); got != "{false false false 0 0  []}" {
+	if got := fmt.Sprint(a.store.EffectiveGroupPolicy(unknownID)); got != "{false false false 0 0 0  []}" {
 		t.Errorf("unknown user: %s", got)
 	}
 }
@@ -202,7 +204,8 @@ func TestUpdateSquad(t *testing.T) {
 		`{"name":"Платные"}`: http.StatusConflict, `{"slug":"paid"}`: http.StatusConflict, `{"name":""}`: http.StatusBadRequest,
 		`{"slug":"A b"}`: http.StatusBadRequest, `{"monthly_price_cents":-1}`: http.StatusBadRequest,
 		`{"monthly_price_cents":5,"currency":""}`: http.StatusBadRequest, `{"currency":"rub"}`: http.StatusBadRequest,
-		`{"discount_pct":101}`: http.StatusBadRequest, `{"routing_preset_id":"` + unknownID + `"}`: http.StatusBadRequest,
+		`{"discount_pct":101}`: http.StatusBadRequest,
+		`{"grace_days":-1}`:    http.StatusBadRequest, `{"grace_days":3651}`: http.StatusBadRequest, `{"routing_preset_id":"` + unknownID + `"}`: http.StatusBadRequest,
 		`{"user_ids":["` + unknownID + `"]}`: http.StatusBadRequest,
 	} {
 		a.wantError("PUT", path, body, status)

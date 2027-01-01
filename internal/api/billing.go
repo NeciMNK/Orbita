@@ -26,11 +26,20 @@ func (s *server) listPlans(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *server) createPlan(w http.ResponseWriter, r *http.Request) {
-	var plan billing.Plan
-	if !s.readJSON(w, r, &plan) {
+	var req struct {
+		billing.Plan
+		// A pointer tells a missing value from 0: forgetting it must not create a perpetual plan.
+		DurationDays *int `json:"duration_days"`
+	}
+	if !s.readJSON(w, r, &req) {
 		return
 	}
-	created, err := s.Store.CreatePlan(plan, s.actor(r)) // assigns the ID
+	if req.DurationDays == nil {
+		s.writeError(w, http.StatusBadRequest, "duration_days is required; 0 makes a free plan perpetual")
+		return
+	}
+	req.Plan.DurationDays = *req.DurationDays
+	created, err := s.Store.CreatePlan(req.Plan, s.actor(r)) // assigns the ID
 	if err != nil {
 		s.writeStoreError(w, err)
 		return
@@ -160,7 +169,8 @@ func (s *MemoryStore) CreatePlan(p billing.Plan, actor Actor) (billing.Plan, err
 		return billing.Plan{}, err
 	}
 	s.record("plan.create", "plan", p.ID, actor, map[string]any{
-		"name": p.Name, "price_cents": p.PriceCents, "currency": p.Currency, "is_free_plan": p.IsFreePlan})
+		"name": p.Name, "price_cents": p.PriceCents, "currency": p.Currency, "is_free_plan": p.IsFreePlan,
+		"duration_days": p.DurationDays, "traffic_limit_bytes": p.TrafficLimitBytes, "speed_tier_id": p.SpeedTierID})
 	return p, nil
 }
 

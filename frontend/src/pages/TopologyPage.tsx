@@ -17,7 +17,7 @@ import type {
 } from '../api/client';
 import { LoadError } from '../components/LoadError';
 import { NodeStatusDot, ROLE_LABELS, STATUS_COLORS, statusLabel } from '../components/NodeStatusDot';
-import { formatBytes, formatPercent } from '../format';
+import { formatBytes, formatNodeAddress, formatPercent } from '../format';
 import { useTopology } from '../hooks/useTopology';
 import { useI18n } from '../i18n';
 import type { MessageKey } from '../i18n';
@@ -501,10 +501,7 @@ function NodeDetails({ node, snapshot }: { node: ClusterNode; snapshot: Topology
         {
           key: 'address',
           label: t('Address'),
-          children:
-            node.address && node.remote_ip && node.address !== node.remote_ip
-              ? `${node.address} (${node.remote_ip})`
-              : node.address || node.remote_ip || '—',
+          children: formatNodeAddress(node) || '—',
         },
         ...(aiExit ? [{ key: 'ai', label: t('AI domains'), children: t(aiText(aiExit)) }] : []),
         ...(warp ? [{ key: 'warp', label: 'WARP', children: t(warpText(warp)) }] : []),

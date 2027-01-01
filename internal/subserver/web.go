@@ -259,6 +259,9 @@ func (h *handler) servePage(w http.ResponseWriter, account Account, settings Set
 	if account.ExpireAt != nil {
 		data.Expires = account.ExpireAt.UTC().Format("2 Jan 2006 15:04 UTC")
 		data.ExpiresIn = formatRemaining(account.ExpireAt.Sub(h.now()))
+		if data.Active && !account.ExpireAt.After(h.now()) {
+			data.ExpiresIn = "grace period" // "expired" would contradict the working connection
+		}
 	}
 	var b bytes.Buffer
 	if err := pageTemplate.Execute(&b, data); err != nil {

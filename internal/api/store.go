@@ -71,6 +71,9 @@ type User struct {
 	TrafficDownloadBytes int64  `json:"traffic_download_bytes"`
 	PlanID               string `json:"plan_id"`       // empty means none; see payments.go
 	SpeedTierID          string `json:"speed_tier_id"` // in addition to the plan, for a surcharge
+	// SpeedTierFromFreePlan is true while SpeedTierID belongs to the free plan. The tier then ends
+	// with that plan, see paidTier; one that an admin has chosen stays.
+	SpeedTierFromFreePlan bool `json:"speed_tier_from_free_plan,omitempty"`
 	// RemindDaysBefore is how early the Telegram bot reminds of a payment: 0 means never, nil
 	// means the default of BillingSettings.
 	RemindDaysBefore *int `json:"remind_days_before"`
@@ -340,8 +343,23 @@ func addDays(t time.Time, days int) time.Time {
 	return t
 }
 
+// termOver reports whether the term of a user and the grace days after it have passed. The longer
+// of the user's own grace period and that of the groups counts. A free plan has none, since no
+// payment is late. It requires s.mu to be held.
+func (s *MemoryStore) termOver(u *User) bool {
+	now := s.now()
+	if u.ExpireAt == nil || u.ExpireAt.After(now) {
+		return false
+	}
+	if u.IsFreePlan {
+		return true
+	}
+	return !now.Before(addDays(*u.ExpireAt, max(u.GraceDays, s.policyFor(u.ID).GraceDays)))
+}
+
 // snapshot returns a copy of u in which a lapsed expiry is visible as status
-// "expired", even when no background job has updated the stored status yet. A group that
+// "expired", even when no background job has updated the stored status yet. During the grace
+// days the user stays active, or grace would only delay the downgrade but not the lockout. A group that
 // suspends the expiry hides it in both forms; ExpireAt stays, as it applies again after the user
 // has left the group. It requires s.mu to be held.
 func (s *MemoryStore) snapshot(u *User) User {
@@ -352,7 +370,7 @@ func (s *MemoryStore) snapshot(u *User) User {
 		}
 		return out
 	}
-	if out.Status == StatusActive && out.ExpireAt != nil && !out.ExpireAt.After(s.now()) {
+	if out.Status == StatusActive && s.termOver(u) {
 		out.Status = StatusExpired
 	}
 	return out
@@ -447,7 +465,7 @@ func (s *MemoryStore) insertUser(u *User) {
 
 // extend requires s.mu to be held for writing. As in the ExtendUserExpiry
 // query, days count from the current expiry when it lies in the future and from
-// now otherwise. The status then follows the new expiry; disabled and limited
+// now otherwise. The visible status then follows the new expiry; disabled and limited
 // users keep their status. Users without an expiry stay unlimited.
 func (s *MemoryStore) extend(u *User, days int) {
 	if u.ExpireAt == nil {
@@ -465,11 +483,9 @@ func (s *MemoryStore) extend(u *User, days int) {
 	u.ExpireAt = &expireAt
 
 	if u.Status == StatusActive || u.Status == StatusExpired {
-		if expireAt.After(now) {
-			u.Status = StatusActive
-		} else {
-			u.Status = StatusExpired
-		}
+		// Also if the new expiry has passed: snapshot derives the state "expired", while a stored
+		// one would hide the grace days.
+		u.Status = StatusActive
 	}
 }
 

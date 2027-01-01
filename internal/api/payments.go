@@ -36,8 +36,9 @@ type BillingSettings struct {
 // downgradedUser is what a user had before the move to the free plan, so that the next
 // payment restores it.
 type downgradedUser struct {
-	PlanID   string   `json:"plan_id"`
-	SquadIDs []string `json:"squad_ids"`
+	PlanID      string   `json:"plan_id"`
+	SpeedTierID string   `json:"speed_tier_id"`
+	SquadIDs    []string `json:"squad_ids"`
 }
 
 // setSquads makes the user a member of exactly the squads for which member is true. It
@@ -157,8 +158,7 @@ func (s *MemoryStore) downgradeDue(u *User) bool {
 	if policy.UnlimitedWhileMember || policy.BillingExempt {
 		return false
 	}
-	graceDays := max(u.GraceDays, policy.GraceDays)
-	return !s.now().Before(addDays(*u.ExpireAt, graceDays))
+	return s.termOver(u)
 }
 
 // downgradeAll moves all users whose time is over to the free plan. It requires s.mu to be
@@ -181,7 +181,7 @@ func (s *MemoryStore) downgradeAll(plan billing.Plan, actor Actor) int {
 // would be the very lockout that the move avoids. Its traffic limit applies to each month.
 // It requires s.mu to be held for writing.
 func (s *MemoryStore) downgrade(u *User, plan billing.Plan, actor Actor) {
-	before := downgradedUser{PlanID: u.PlanID, SquadIDs: []string{}}
+	before := downgradedUser{PlanID: u.PlanID, SpeedTierID: u.SpeedTierID, SquadIDs: []string{}}
 	for _, squad := range s.squads {
 		if squad.members[u.ID] {
 			before.SquadIDs = append(before.SquadIDs, squad.ID)
@@ -191,9 +191,11 @@ func (s *MemoryStore) downgrade(u *User, plan billing.Plan, actor Actor) {
 	// The traffic of the paid term must not use up the quota of the free plan.
 	s.archiveTraffic(u, s.period())
 	u.IsFreePlan, u.PlanID, u.SpeedTierID, u.ExpireAt = true, plan.ID, plan.SpeedTierID, nil
+	u.SpeedTierFromFreePlan = true // also without a tier, so that a payment restores the old one
 	u.TrafficLimitBytes, u.Status = plan.TrafficLimitBytes, StatusActive
 	s.setSquads(u.ID, func(squad *Squad) bool { return squad.IsDefaultFree })
-	s.record("user.downgrade", "user", u.ID, actor, map[string]any{"plan_id": plan.ID, "previous_plan_id": before.PlanID})
+	s.record("user.downgrade", "user", u.ID, actor, map[string]any{
+		"plan_id": plan.ID, "previous_plan_id": before.PlanID, "speed_tier_id": plan.SpeedTierID, "previous_speed_tier_id": before.SpeedTierID})
 	s.publishUser(webhooks.EventUserDowngraded, u, nil)
 }
 
@@ -295,9 +297,23 @@ func (s *MemoryStore) tier(id string) (shaper.SpeedTier, bool) {
 	return s.speedTiers[i], true
 }
 
+// paidTier returns the speed tier of a user in a paid term. The tier of the free plan is replaced
+// by the one from before the downgrade, if any: nobody has ordered it, so it must neither slow
+// down a paying user nor cost a surcharge. It requires s.mu to be held.
+func (s *MemoryStore) paidTier(u *User) string {
+	if u.SpeedTierFromFreePlan {
+		return s.downgraded[u.ID].SpeedTierID
+	}
+	return u.SpeedTierID
+}
+
 // quote returns what the next term of a user costs under a plan. It requires s.mu to be held.
 func (s *MemoryStore) quote(u *User, plan billing.Plan) billing.Quote {
-	tier, _ := s.tier(u.SpeedTierID) // without a tier there is no surcharge
+	tierID := u.SpeedTierID
+	if !plan.IsFreePlan {
+		tierID = s.paidTier(u)
+	}
+	tier, _ := s.tier(tierID) // without a tier there is no surcharge
 	return billing.QuoteTerm(plan, tier.ID, tier.MonthlySurchargeCents)
 }
 
@@ -325,6 +341,9 @@ func (s *MemoryStore) UpdateUserBilling(id string, change UserBilling, actor Act
 	}
 	if _, ok := s.tier(tierID); tierID != "" && !ok {
 		return User{}, nil, fmt.Errorf("%w: speed_tier_id does not exist", errInvalidReference)
+	}
+	if tierID != u.SpeedTierID {
+		u.SpeedTierFromFreePlan = false // chosen on purpose, so a payment must keep it
 	}
 	u.PlanID, u.SpeedTierID = planID, tierID
 	if change.GraceDays != nil {
@@ -476,6 +495,7 @@ func (s *MemoryStore) startPaidTerm(u *User, plan billing.Plan, days int, actor 
 		// Days of the free plan are not worth money, so the paid term starts now.
 		now := s.now()
 		u.IsFreePlan, u.ExpireAt, u.PlanID = false, &now, ""
+		u.SpeedTierID, u.SpeedTierFromFreePlan = s.paidTier(u), false // before the record is deleted
 		if before, ok := s.downgraded[u.ID]; ok {
 			// Groups that an admin assigned after the downgrade stay; only the free one ends.
 			s.setSquads(u.ID, func(squad *Squad) bool {

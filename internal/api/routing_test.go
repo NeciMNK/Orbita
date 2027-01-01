@@ -51,6 +51,18 @@ func newRoutingAPI(t *testing.T) *routingAPI {
 	return a
 }
 
+// TestTopologyShowsRemoteIP checks the address that the UI shows for nodes without one of their own.
+// The event stream encodes the same snapshot.
+func TestTopologyShowsRemoteIP(t *testing.T) {
+	a := newRoutingAPI(t)
+	a.addNode("n", "DE")
+	for _, n := range call[struct{ Nodes []map[string]any }](a.testAPI, "GET", "/topology", "", http.StatusOK).Nodes {
+		if n["remote_ip"] != "192.0.2.1" { // the sender of httptest requests
+			t.Errorf("unexpected node: %v", n)
+		}
+	}
+}
+
 // addNode enrolls a node through the API and lets it report as healthy.
 func (a *routingAPI) addNode(name, country string) string {
 	a.t.Helper()

@@ -177,7 +177,7 @@ func (s *MemoryStore) CreateSquad(squad Squad, userIDs []string, actor Actor) (S
 	if err != nil {
 		return Squad{}, fmt.Errorf("%w: user_ids contains an unknown user", errInvalidReference)
 	}
-	s.changed("squad.create", "squad", squad.ID, actor, map[string]any{"name": squad.Name, "members": len(squad.members)})
+	s.changed("squad.create", "squad", squad.ID, actor, squadAudit(&squad))
 	return squad, nil
 }
 

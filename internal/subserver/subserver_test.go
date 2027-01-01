@@ -638,6 +638,20 @@ func TestResponseHeaders(t *testing.T) {
 	}
 }
 
+// TestGracePeriodPage covers a user who keeps access although the term has ended.
+func TestGracePeriodPage(t *testing.T) {
+	s := newTestServer(t)
+	expireAt := testNow.AddDate(0, 0, -1)
+	s.source.account.ExpireAt = &expireAt
+	path := "/sub/" + testToken
+	if code := s.get(path).Code; code != http.StatusOK {
+		t.Errorf("got status %d", code)
+	}
+	if body := s.get(path, "Accept: text/html").Body.String(); !strings.Contains(body, "(grace period)") || strings.Contains(body, "(expired)") {
+		t.Errorf("unexpected page: %s", body)
+	}
+}
+
 func TestInactiveUser(t *testing.T) {
 	s := newTestServer(t)
 	path := "/sub/" + testToken

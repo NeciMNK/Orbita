@@ -188,6 +188,8 @@ export interface EffectivePolicy {
   hide_billing: boolean;
   unlimited_while_member: boolean;
   discount_pct: number;
+  /** The longest grace period of all squads. */
+  grace_days: number;
   effective_price_cents: number;
   currency: string;
   features: string[];
@@ -404,8 +406,8 @@ export interface ClusterNode extends Required<NodeSpec> {
   /** Why the node refused the desired config; empty if it did not. */
   config_error: string;
   agent_version: string;
-  /** Real IP address of the latest agent connection, when reported. */
-  remote_ip?: string;
+  /** Real IP address of the latest agent connection; empty until the node has joined. */
+  remote_ip: string;
   uplink_bytes: number;
   downlink_bytes: number;
   last_seen_at: string | null;
@@ -701,6 +703,7 @@ export interface Plan {
   price_cents: number;
   /** Three-letter upper-case code. */
   currency: string;
+  /** 0 means perpetual; free plans only. */
   duration_days: number;
   /** 0 means unlimited. */
   traffic_limit_bytes: number;

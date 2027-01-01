@@ -63,7 +63,8 @@ function signedDays(days: number, t: Translate): string {
 
 function FlagTags({ user }: { user: User }) {
   const { t } = useI18n();
-  const graceDays = user.grace_days ?? 0;
+  // The longer period counts, as on the server, which grants none on a free plan.
+  const graceDays = user.is_free_plan ? 0 : Math.max(user.grace_days ?? 0, user.effective_policy.grace_days);
   return (
     <Flex wrap gap={4}>
       {user.is_free_plan && <Tag color="blue">{t('Free')}</Tag>}

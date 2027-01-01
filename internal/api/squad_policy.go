@@ -44,7 +44,8 @@ type SquadPolicy struct {
 	UnlimitedWhileMember bool `json:"unlimited_while_member"`
 	// GrantsTrusted makes all members trusted; see UserInfo.EffectiveIsTrusted.
 	GrantsTrusted bool `json:"grants_trusted"`
-	// GraceDays extends the payment grace period of members beyond expiry; 0 means none.
+	// GraceDays is how long members keep access after the expiry before they are locked out or
+	// moved to the free plan; 0 means none. A longer period of the user wins; see termOver.
 	GraceDays int `json:"grace_days"`
 	// Features is sorted and never nil. The slice is replaced as a whole and never changed.
 	Features []string `json:"features"`
@@ -225,13 +226,18 @@ func (s *MemoryStore) UpdateSquad(squad Squad, userIDs []string, actor Actor) (S
 	}
 	stored.Name, stored.RoutingPresetID, stored.IsDefaultFree = squad.Name, squad.RoutingPresetID, squad.IsDefaultFree
 	stored.SquadPolicy, stored.members, stored.BoundHostIDs = squad.SquadPolicy, members, uniqueStrings(squad.BoundHostIDs)
-	s.changed("squad.update", "squad", squad.ID, actor, map[string]any{
-		"name": squad.Name, "members": len(members), "monthly_price_cents": squad.MonthlyPriceCents, "currency": squad.Currency,
-		"discount_pct": squad.DiscountPct, "billing_exempt": squad.BillingExempt, "hide_billing_ui": squad.HideBillingUI,
-		"unlimited_while_member": squad.UnlimitedWhileMember, "grants_trusted": squad.GrantsTrusted,
-		"bound_host_ids": stored.BoundHostIDs,
-	})
+	s.changed("squad.update", "squad", squad.ID, actor, squadAudit(stored))
 	return *stored, nil
+}
+
+// squadAudit returns the payload of an audit entry about the settings of a squad.
+func squadAudit(squad *Squad) map[string]any {
+	return map[string]any{
+		"name": squad.Name, "members": len(squad.members), "monthly_price_cents": squad.MonthlyPriceCents, "currency": squad.Currency,
+		"discount_pct": squad.DiscountPct, "grace_days": squad.GraceDays, "billing_exempt": squad.BillingExempt,
+		"hide_billing_ui": squad.HideBillingUI, "unlimited_while_member": squad.UnlimitedWhileMember,
+		"grants_trusted": squad.GrantsTrusted, "features": squad.Features, "bound_host_ids": squad.BoundHostIDs,
+	}
 }
 
 // UserInfo is the User schema of api/openapi.yaml with everything that follows from the groups.

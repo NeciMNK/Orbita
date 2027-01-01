@@ -107,7 +107,7 @@ func (b *TelegramBackend) Start(_ context.Context, telegramID int64, code string
 	}
 	delete(s.invites, code)
 
-	var expireAt *time.Time
+	var expireAt *time.Time // stays nil for a perpetual plan, which has no duration
 	if plan.DurationDays > 0 {
 		t := addDays(s.now(), plan.DurationDays)
 		expireAt = &t
@@ -115,7 +115,7 @@ func (b *TelegramBackend) Start(_ context.Context, telegramID int64, code string
 	u := &User{
 		ID: newUUID(), Username: username, VLESSUUID: newUUID(), SubToken: newSubToken(), Status: StatusActive,
 		ExpireAt: expireAt, TrafficLimitBytes: plan.TrafficLimitBytes, SpeedTierID: plan.SpeedTierID,
-		IsFreePlan: true, TelegramID: telegramID, PlanID: plan.ID,
+		IsFreePlan: true, TelegramID: telegramID, PlanID: plan.ID, SpeedTierFromFreePlan: true,
 	}
 	s.insertUser(u)
 	s.setSquads(u.ID, func(squad *Squad) bool { return squad.IsDefaultFree })

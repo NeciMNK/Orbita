@@ -169,7 +169,7 @@ func TestStateSurvivesRestart(t *testing.T) {
 	network := post("/home-networks", homeBody("Home", exit, "192.168.1.0/24"))
 	post("/home-networks/"+network["id"].(string)+"/rules",
 		fmt.Sprintf(`{"principal_type":"squad","principal_id":%q,"allowed_cidrs":["192.168.1.0/24"]}`, squad["id"]))
-	free := post("/plans", `{"name":"Free","currency":"EUR","duration_days":3,"is_free_plan":true}`)
+	free := post("/plans", `{"name":"Free","currency":"EUR","duration_days":0,"is_free_plan":true}`)
 	post("/plans", fmt.Sprintf(`{"name":"Paid","price_cents":500,"currency":"EUR","duration_days":30,"speed_tier_id":%q}`, tier["id"]))
 	post("/ledger", fmt.Sprintf(`{"kind":"income","amount_cents":500,"currency":"EUR","user_id":%q,"plan_id":%q,"note":"n"}`, alice["id"], free["id"]))
 	hook := post("/webhooks", `{"url":"https://hooks.example.com/x","events":["user.created"]}`)

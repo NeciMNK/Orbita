@@ -196,6 +196,12 @@ func (s *MemoryStore) DeleteSpeedTier(id string, actor Actor) error {
 			u.SpeedTierID = ""
 		}
 	}
+	for userID, before := range s.downgraded { // or a payment would bring the tier back
+		if before.SpeedTierID == id {
+			before.SpeedTierID = ""
+			s.downgraded[userID] = before
+		}
+	}
 	s.record("speed_tier.delete", "speed_tier", id, actor, map[string]any{"name": name})
 	return nil
 }

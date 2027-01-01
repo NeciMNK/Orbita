@@ -48,7 +48,7 @@ type Plan struct {
 	Name              string `json:"name"`
 	PriceCents        int64  `json:"price_cents"`
 	Currency          string `json:"currency"`
-	DurationDays      int    `json:"duration_days"`
+	DurationDays      int    `json:"duration_days"`       // 0 means perpetual, for free plans only
 	TrafficLimitBytes int64  `json:"traffic_limit_bytes"` // 0 means unlimited
 	SpeedTierID       string `json:"speed_tier_id"`       // empty means no speed limit
 	IsFreePlan        bool   `json:"is_free_plan"`

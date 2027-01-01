@@ -2,12 +2,13 @@
 
 ## 1. Billing
 
-- **Plan**: `id`, `name` (unique), `price_cents`, `currency`, `duration_days` (1-3650), `traffic_limit_bytes` (0 = unlimited), `speed_tier_id` (optional), `is_free_plan`. A free plan has price 0. Deleting a speed tier clears it from plans; deleting a plan keeps the ledger entries that name it.
+- **Plan**: `id`, `name` (unique), `price_cents`, `currency`, `duration_days` (1-3650; a free plan also allows 0, which means perpetual), `traffic_limit_bytes` (0 = unlimited), `speed_tier_id` (optional), `is_free_plan`. A free plan has price 0. Deleting a speed tier clears it from plans; deleting a plan keeps the ledger entries that name it.
 - **LedgerEntry**: `id`, `kind` (`income`, `expense`), `amount_cents` (positive), `currency`, `user_id`, `plan_id` (both optional), `note`, `created_at`. Entries are never changed or deleted; a mistake is corrected with an opposite entry.
 - Amounts are integers in the minor unit. Totals are kept per currency and never converted.
 - A ledger entry only records money. It does not extend the user.
 - **Credit** ("pay later"): extends a user by 3 days, at most once per 30 days and user. Users on a free plan, without an expiry or disabled cannot take credit, and a refused request does not start the cooldown.
-- **Free plan**: issued at most once per Telegram ID, forever. The first plan with `is_free_plan` is used. The user joins the squads marked `is_default_free`.
+- **Free plan**: issued at most once per Telegram ID, forever. The first plan with `is_free_plan` is used. The user joins the squads marked `is_default_free`. A perpetual plan (`duration_days` 0) sets no expiry; the monthly traffic limit and the speed tier of the plan limit its use. The tier of the free plan ends with the next payment, which restores the tier from before a downgrade and charges no surcharge for the free one.
+- **Grace period**: `grace_days` exists on users and squads, and the largest value counts. Until it is over, an expired user keeps access, is not reported as expired and is not moved to the free plan. Users on a free plan have no grace period.
 
 ## 2. Webhooks
 

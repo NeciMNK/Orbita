@@ -179,12 +179,13 @@ func (s *MemoryStore) UpdateUser(id string, e UserEdit, actor Actor) (UserInfo, 
 		}
 		// An import may have stored the state "expired". It must follow the new term like in extend;
 		// the opposite direction is derived, see snapshot.
-		if u.Status == StatusExpired && (u.ExpireAt == nil || u.ExpireAt.After(s.now())) {
+		if u.Status == StatusExpired && !s.termOver(u) {
 			u.Status = StatusActive
 		}
 		changed = append(changed, "expire_at")
 	}
 	if !u.IsFreePlan {
+		u.SpeedTierID, u.SpeedTierFromFreePlan = s.paidTier(u), false
 		delete(s.downgraded, u.ID) // an admin ended the free plan, so there is nothing to restore
 	}
 	if e.ResetTraffic {

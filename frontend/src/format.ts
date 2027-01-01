@@ -17,6 +17,14 @@ export function formatMoney(cents: number, currency: string): string {
   return `${(cents / 100).toFixed(2)} ${currency}`;
 }
 
+/**
+ * Address of a node for display. The IP address of the agent connection is added if it differs, and
+ * replaces an address that nobody entered. Empty if neither is known.
+ */
+export function formatNodeAddress({ address, remote_ip: remoteIP }: { address: string; remote_ip: string }): string {
+  return address && remoteIP && address !== remoteIP ? `${address} (${remoteIP})` : address || remoteIP;
+}
+
 /** Formats a percentage without decimals. */
 export function formatPercent(percent: number): string {
   return `${Math.round(percent)}%`;

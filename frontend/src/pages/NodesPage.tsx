@@ -10,7 +10,7 @@ import type { ClusterNode, CreateJoinTokenRequest, JoinToken, NodeRestoreBundle,
 import { AccessPolicyModal, AccessTag } from '../components/AccessPolicyModal';
 import { LoadError } from '../components/LoadError';
 import { NodeStatusDot, ROLE_LABELS } from '../components/NodeStatusDot';
-import { formatPercent } from '../format';
+import { formatNodeAddress, formatPercent } from '../format';
 import { useApi } from '../hooks/useApi';
 import { canWrite, canWriteNodes, isOwner, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
@@ -290,13 +290,7 @@ export function NodesPage() {
       render: (name: string, node) => (
         <Flex vertical>
           {name}
-          {(node.address || node.remote_ip) && (
-            <Typography.Text type="secondary">
-              {node.address && node.remote_ip && node.address !== node.remote_ip
-                ? `${node.address} (${node.remote_ip})`
-                : node.address || node.remote_ip}
-            </Typography.Text>
-          )}
+          {formatNodeAddress(node) && <Typography.Text type="secondary">{formatNodeAddress(node)}</Typography.Text>}
         </Flex>
       ),
     },
