@@ -20,7 +20,17 @@ export function isOwner(session: Session): boolean {
   return session.role === 'owner';
 }
 
-/** Whether the admin may change resources and read the audit log. */
+/** Whether the account is limited to some nodes. The API then refuses everything but nodes and hosts. */
+export function isScoped(session: Session): boolean {
+  return session.role === 'node_admin' || session.allowed_node_ids.length > 0;
+}
+
+/** Whether the admin may change resources of the whole cluster and read the audit log. */
 export function canWrite(session: Session): boolean {
-  return session.role === 'owner' || session.role === 'operator';
+  return canWriteNodes(session) && !isScoped(session);
+}
+
+/** Whether the admin may change the nodes and hosts that the API lists, which are only the own ones. */
+export function canWriteNodes(session: Session): boolean {
+  return session.role !== 'viewer';
 }

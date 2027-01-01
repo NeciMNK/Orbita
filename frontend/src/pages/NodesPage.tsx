@@ -1,17 +1,18 @@
-// Nodes page: the table of all nodes, the "Add node" flow and the restore bundle for a lost
-// node. Both flows only create a join token; the node appears once its server has run the
-// command.
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+// Nodes page: the table of all nodes, their access policies, the "Add node" flow and the restore
+// bundle for a lost node. Both flows only create a join token; the node appears once its server has
+// run the command.
+import { LockOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Alert, App, Button, Card, Descriptions, Flex, Form, Input, Modal, Popconfirm, Progress, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import type { TableProps } from 'antd';
 import { useState } from 'react';
-import { createJoinToken, createRestoreBundle, errorMessage, listNodes } from '../api/client';
+import { createJoinToken, createRestoreBundle, errorMessage, listNodes, updateNodeAccess } from '../api/client';
 import type { ClusterNode, CreateJoinTokenRequest, JoinToken, NodeRestoreBundle, NodeRole } from '../api/client';
+import { AccessPolicyModal, AccessTag } from '../components/AccessPolicyModal';
 import { LoadError } from '../components/LoadError';
 import { NodeStatusDot, ROLE_LABELS } from '../components/NodeStatusDot';
 import { formatPercent } from '../format';
 import { useApi } from '../hooks/useApi';
-import { canWrite, isOwner, useSession } from '../hooks/useSession';
+import { canWrite, canWriteNodes, isOwner, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
 import type { MessageKey } from '../i18n';
 
@@ -263,9 +264,10 @@ export function NodesPage() {
   const nodes = useApi(listNodes, POLL_MS);
   const { message } = App.useApp();
   const session = useSession();
-  const writable = canWrite(session);
+  const writable = canWriteNodes(session);
   const owner = isOwner(session);
   const [joining, setJoining] = useState<{ node?: ClusterNode } | null>(null);
+  const [accessNode, setAccessNode] = useState<ClusterNode | null>(null);
   const [bundle, setBundle] = useState<NodeRestoreBundle | null>(null);
   const [restoringId, setRestoringId] = useState<string | null>(null);
 
@@ -320,6 +322,7 @@ export function NodesPage() {
       key: 'online_users',
       render: (_, node) => (node.status === 'offline' ? '—' : node.online_users),
     },
+    { title: t('Access'), key: 'access', render: (_, node) => <AccessTag policy={node.access_policy} /> },
     { title: t('Config'), key: 'config', render: (_, node) => <ConfigVersion node={node} /> },
     {
       title: t('Last seen'),
@@ -331,6 +334,9 @@ export function NodesPage() {
       key: 'actions',
       render: (_, node) => (
         <Space>
+          <Button size="small" icon={<LockOutlined />} disabled={!writable} onClick={() => setAccessNode(node)}>
+            {t('Access')}
+          </Button>
           <Button size="small" disabled={!writable} onClick={() => setJoining({ node })}>
             {t('Join command')}
           </Button>
@@ -363,7 +369,8 @@ export function NodesPage() {
             <Button
               type="primary"
               icon={<PlusOutlined />}
-              disabled={!writable}
+              // An admin who is limited to some nodes cannot add others.
+              disabled={!canWrite(session)}
               onClick={() => setJoining({})}
             >
               {t('Add node')}
@@ -379,6 +386,18 @@ export function NodesPage() {
           scroll={{ x: 'max-content' }}
         />
       </Card>
+      {accessNode && (
+        <AccessPolicyModal
+          name={accessNode.name}
+          policy={accessNode.access_policy}
+          save={(policy) => updateNodeAccess(accessNode.id, policy)}
+          onClose={() => setAccessNode(null)}
+          onSaved={() => {
+            setAccessNode(null);
+            nodes.reload();
+          }}
+        />
+      )}
       {bundle && (
         <RestoreModal
           bundle={bundle}

@@ -24,6 +24,7 @@ import {
   Table,
   Tabs,
   Tag,
+  Typography,
 } from 'antd';
 import type { FormRule, TableProps } from 'antd';
 import { useState } from 'react';
@@ -241,7 +242,35 @@ function CascadeModal({ nodes, usedEntries, onClose, onCreated }: CascadeModalPr
   );
 }
 
+/** What a fixed exit applies to; the API has the flag ai_only for it. */
+type TrafficMode = 'all' | 'ai_only';
+
+interface TrafficModeSelectProps {
+  /** All but the label are injected when used in a Form.Item. */
+  id?: string;
+  value?: TrafficMode;
+  onChange?: (mode: TrafficMode) => void;
+  disabled?: boolean;
+  loading?: boolean;
+  'aria-label'?: string;
+}
+
+function TrafficModeSelect(props: TrafficModeSelectProps) {
+  const { t } = useI18n();
+  return (
+    <Select<TrafficMode>
+      {...props}
+      style={{ minWidth: 190 }}
+      options={[
+        { value: 'all', label: t('All traffic') },
+        { value: 'ai_only', label: t('Only AI sites') },
+      ]}
+    />
+  );
+}
+
 interface FixedExitForm {
+  traffic_mode: TrafficMode;
   kind: 'user' | 'squad';
   subject_id: string;
   exit_node_id: string;
@@ -268,6 +297,7 @@ function FixedExitModal({ nodes, users, squads, onClose, onCreated }: FixedExitM
       await createFixedExit({
         ...(values.kind === 'user' ? { user_id: values.subject_id } : { squad_id: values.subject_id }),
         exit_node_id: values.exit_node_id,
+        ai_only: values.traffic_mode === 'ai_only',
       });
       message.success(t('Exit pinned'));
       onCreated();
@@ -289,7 +319,7 @@ function FixedExitModal({ nodes, users, squads, onClose, onCreated }: FixedExitM
       <Form<FixedExitForm>
         form={form}
         layout="vertical"
-        initialValues={{ kind: 'user' }}
+        initialValues={{ kind: 'user', traffic_mode: 'all' }}
         onFinish={(values) => void submit(values)}
       >
         <Form.Item name="kind" label={t('Applies to')}>
@@ -316,6 +346,13 @@ function FixedExitModal({ nodes, users, squads, onClose, onCreated }: FixedExitM
         >
           <Select options={exitOptions(nodes)} showSearch={{ optionFilterProp: 'label' }} />
         </Form.Item>
+        <Form.Item
+          name="traffic_mode"
+          label={t('Traffic')}
+          extra={t('"Only AI sites" is the same setting as the AI server button in the Telegram bot.')}
+        >
+          <TrafficModeSelect />
+        </Form.Item>
       </Form>
     </Modal>
   );
@@ -329,6 +366,28 @@ function CascadesTab({ writable }: { writable: boolean }) {
   const users = useApi(listUsers);
   const squads = useApi(listSquads);
   const removeItem = useRemove();
+  const { message } = App.useApp();
+  const [changingId, setChangingId] = useState<string | null>(null);
+
+  // The API cannot change a fixed exit and allows one per user or squad, so it is deleted first.
+  const changeTrafficMode = async ({ id, ...pin }: FixedExit, mode: TrafficMode) => {
+    setChangingId(id);
+    try {
+      await deleteFixedExit(id);
+      try {
+        await createFixedExit({ ...pin, ai_only: mode === 'ai_only' });
+      } catch (error) {
+        await createFixedExit(pin); // better the old pin than none
+        throw error;
+      }
+      message.success(t('Settings saved'));
+    } catch (error) {
+      message.error(errorMessage(error));
+    } finally {
+      setChangingId(null);
+      fixedExits.reload(); // also after a failure, as the ID may have changed
+    }
+  };
   const [creating, setCreating] = useState<'cascade' | 'fixed-exit' | null>(null);
 
   const userName = (id: string) => users.data?.find((user) => user.id === id)?.username ?? id;
@@ -385,6 +444,19 @@ function CascadesTab({ writable }: { writable: boolean }) {
     },
     { title: t('Exit'), dataIndex: 'exit_node_id', render: (id: string) => nodeName(nodes.data, id) },
     {
+      title: t('Traffic'),
+      key: 'traffic_mode',
+      render: (_, fixed) => (
+        <TrafficModeSelect
+          aria-label={t('Traffic')}
+          value={fixed.ai_only ? 'ai_only' : 'all'}
+          loading={changingId === fixed.id}
+          disabled={!writable || changingId !== null || fixedExits.loading}
+          onChange={(mode) => void changeTrafficMode(fixed, mode)}
+        />
+      ),
+    },
+    {
       title: '',
       key: 'actions',
       render: (_, fixed) => (
@@ -439,6 +511,9 @@ function CascadesTab({ writable }: { writable: boolean }) {
           </Button>
         }
       >
+        <Typography.Paragraph type="secondary">
+          {t('"Only AI sites" is the same setting as the AI server button in the Telegram bot.')}
+        </Typography.Paragraph>
         <Table<FixedExit>
           rowKey="id"
           columns={fixedExitColumns}

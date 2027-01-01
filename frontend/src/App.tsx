@@ -60,10 +60,10 @@ import { LoadError } from './components/LoadError';
 import { OrbitaLogo } from './components/OrbitaLogo';
 import { useApi } from './hooks/useApi';
 import { navigate, useHash } from './hooks/useHash';
-import { SessionContext, canWrite } from './hooks/useSession';
+import { SessionContext, canWrite, isScoped } from './hooks/useSession';
 import { I18nProvider, useI18n } from './i18n';
 import type { Lang, MessageKey } from './i18n';
-import { SETTINGS_SECTIONS, XRAY_SECTIONS, findSection } from './navigation';
+import { SCOPED_SETTINGS_SECTIONS, SETTINGS_SECTIONS, XRAY_SECTIONS, findSection } from './navigation';
 import type { NavSection } from './navigation';
 import { ApiDocsPage } from './pages/ApiDocsPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
@@ -98,6 +98,8 @@ interface Page {
   component: ComponentType;
   /** Hidden from viewers, for whom the API would answer 403. */
   privileged?: boolean;
+  /** Also works for admins who are limited to some nodes; the API refuses them the data of the others. */
+  scoped?: boolean;
   /**
    * Settings on the page that the quick search offers. A section is either the ID of an element,
    * to which the shell scrolls, or a tab that the page opens itself.
@@ -114,7 +116,7 @@ interface Page {
 
 const PAGES: Page[] = [
   { key: 'dashboard', label: 'Dashboard', icon: <DashboardOutlined />, component: DashboardPage },
-  { key: 'hosts', label: 'Hosts & Inbounds', icon: <GlobalOutlined />, component: HostsPage },
+  { key: 'hosts', label: 'Hosts & Inbounds', icon: <GlobalOutlined />, component: HostsPage, scoped: true },
   { key: 'users', label: 'Users', icon: <UserOutlined />, component: UsersPage },
   { key: 'squads', label: 'Squads', icon: <TeamOutlined />, component: SquadsPage },
   {
@@ -123,12 +125,13 @@ const PAGES: Page[] = [
     icon: <WalletOutlined />,
     component: LedgerPage,
     settings: [
+      { label: 'Free plan', section: 'free-plan' },
       { label: 'Plans', section: 'plans' },
       { label: 'Webhooks', section: 'webhooks' },
     ],
   },
   { key: 'traffic-history', label: 'Traffic History', icon: <BarChartOutlined />, component: TrafficHistoryPage },
-  { key: 'nodes', label: 'Nodes', icon: <CloudServerOutlined />, component: NodesPage },
+  { key: 'nodes', label: 'Nodes', icon: <CloudServerOutlined />, component: NodesPage, scoped: true },
   { key: 'topology', label: 'Topology', icon: <ApartmentOutlined />, component: TopologyPage },
   {
     key: 'routing',
@@ -166,8 +169,14 @@ const PAGES: Page[] = [
     privileged: true,
     place: 'search',
   },
-  { key: 'api-docs', label: 'API Docs', icon: <ReadOutlined />, component: ApiDocsPage, place: 'footer' },
+  { key: 'api-docs', label: 'API Docs', icon: <ReadOutlined />, component: ApiDocsPage, place: 'footer', scoped: true },
 ];
+
+// A constant, so that the pages keep their identity between renders.
+const SCOPED_PAGES: Page[] = PAGES.flatMap((page) => {
+  if (page.key === 'settings') return [{ ...page, sections: SCOPED_SETTINGS_SECTIONS }];
+  return page.scoped ? [page] : [];
+});
 
 // Browsers may block storage. The sidebar then simply starts expanded.
 function storedCollapsed(): boolean {
@@ -251,7 +260,7 @@ function Shell({ session, onLoggedOut }: ShellProps) {
   const [collapsed, setCollapsed] = useState(storedCollapsed);
   const [searching, setSearching] = useState(false);
   const hash = useHash();
-  const pages = PAGES.filter((item) => !item.privileged || canWrite(session));
+  const pages = (isScoped(session) ? SCOPED_PAGES : PAGES).filter((item) => !item.privileged || canWrite(session));
   const page = pages.find(({ key }) => hash.page === key) ?? pages[0];
   const PageComponent = page.component;
   const section = page.sections && findSection(page.sections, hash.section);

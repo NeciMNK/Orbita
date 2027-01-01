@@ -1064,6 +1064,125 @@ export const ru = {
   'Remove entries until at most {max} are left': 'Удалите записи, чтобы осталось не более {max}',
   'Some settings are missing or invalid': 'Некоторые настройки не заполнены или неверны',
 
+  // ----- Admin accounts -----
+  node_admin: 'администратор узлов',
+  'Add admin': 'Добавить администратора',
+  'Admin accounts': 'Учётные записи администраторов',
+  'Allowed nodes': 'Доступные узлы',
+  'Block the login': 'Запретить вход',
+  'Can only look': 'Только просмотр',
+  'Empty means all nodes. With a selection, the admin sees only these nodes and their hosts.':
+    'Пусто — все узлы. Если узлы выбраны, администратор видит только их и подключения на них.',
+  'Full access, including admins and panel settings': 'Полный доступ, включая администраторов и настройки панели',
+  'Leave empty to keep the current password': 'Оставьте пустым, чтобы не менять пароль',
+  'Manages only the selected nodes and the hosts on them': 'Управляет только выбранными узлами и подключениями на них',
+  'Manages users, nodes and hosts': 'Управляет клиентами, узлами и подключениями',
+  'Saving logs the admin out everywhere.': 'После сохранения администратору придётся войти заново на всех устройствах.',
+  'Select at least one node': 'Выберите хотя бы один узел',
+  'Set by the environment of the panel. It can only be changed on the server.':
+    'Задана переменными окружения панели. Изменить её можно только на сервере.',
+  'The admin is logged out at once.': 'Администратор сразу потеряет доступ.',
+  'The admin sees and manages nothing else': 'Больше ничего администратор не видит и не меняет',
+  'the admin accounts': 'учётные записи администраторов',
+
+  // ----- Access policies and bound connections -----
+  'All connections': 'Все подключения',
+  'Bound connections': 'Привязанные входящие',
+  'Clear all': 'Очистить всё',
+  'Empty means no limit': 'Пусто — без ограничений',
+  Everyone: 'Все',
+  'It is enough to be selected or to be in a selected squad': 'Достаточно быть в списке клиентов или состоять в выбранной группе',
+  'Nobody is selected, so nobody can connect': 'Никто не выбран, поэтому никто не сможет подключиться',
+  'Only admins without a node limit can select users and squads':
+    'Выбирать клиентов и группы могут только администраторы без ограничения по узлам',
+  'Only selected': 'Только выбранные',
+  'Select all': 'Выбрать всё',
+  'Who may connect': 'Кто может подключаться',
+  'All members are treated as trusted': 'Все участники считаются доверенными',
+  'Connections: {count}': 'Входящих: {count}',
+  'Members get only these. With several squads, the lists are combined and each connection appears once.':
+    'Участники получают только эти подключения. Если групп несколько, списки объединяются, и каждое подключение встречается один раз.',
+  'Trusted user': 'Доверенный пользователь',
+
+  // ----- Details and editing of a user -----
+  '"{value}" is not a valid link': '«{value}» — недопустимая ссылка',
+  '0 means unlimited. Not enforced yet.': '0 — без ограничений. Пока не применяется.',
+  'A note for admins: the panel does not fetch them.': 'Заметка для администраторов: панель их не загружает.',
+  'Access of {name}': 'Доступ клиента {name}',
+  'Added to the connections of the squads; each appears only once.':
+    'Добавляются к подключениям групп; каждое встречается только один раз.',
+  'Apps stop connecting until they have updated the subscription.': 'Приложения не смогут подключиться, пока не обновят подписку.',
+  Comment: 'Комментарий',
+  'Connections in the subscription': 'Подключения в подписке',
+  Credentials: 'Учётные данные',
+  'Download file': 'Скачать',
+  'Edit user {name}': 'Изменить клиента {name}',
+  'Empty means never': 'Пусто — бессрочно',
+  'Empty removes the link': 'Пусто — отвязать',
+  'External links': 'Внешние ссылки',
+  'External subscription URLs': 'Внешние подписки (URL)',
+  General: 'Основные',
+  'Grace days': 'Дни отсрочки',
+  'HWID limit': 'Лимит HWID',
+  'IP limit': 'Лимит IP',
+  Info: 'Инфо',
+  Links: 'Ссылки',
+  'No connection is available to this user': 'Этому клиенту не доступно ни одно подключение',
+  'Only admins see it': 'Виден только администраторам',
+  'Proxy links such as vless://, which are appended to the link list (SUB) of this user.':
+    'Прокси-ссылки, например vless://, которые добавляются в список ссылок (SUB) этого клиента.',
+  'QR code': 'QR-код',
+  'Reset the traffic of {name}?': 'Сбросить трафик клиента {name}?',
+  'Reset traffic': 'Сбросить трафик',
+  'Subscription ID': 'ID подписки',
+  'Subscription details': 'Информация о подписке',
+  'The access ends at once. Ledger entries stay. This cannot be undone.':
+    'Доступ прекратится сразу. Финансовые записи останутся. Это действие нельзя отменить.',
+  'The actions on this tab apply at once.': 'Действия на этой вкладке применяются сразу.',
+  'The browser did not allow copying': 'Браузер не разрешил копирование',
+  'The old subscription link stops working at once. The user needs the new one.':
+    'Старая ссылка на подписку сразу перестанет работать. Клиенту понадобится новая.',
+  'The used traffic moves to the history.': 'Использованный трафик перейдёт в историю.',
+  'The user is trusted through a squad already': 'Клиент уже считается доверенным благодаря группе',
+  'Use at most {max} links': 'Не более {max} ссылок',
+  'User details': 'Информация о клиенте',
+
+  // ----- Offered subscription formats -----
+  'An app whose format is off gets another one that it may understand. A link that names a disabled format stops working.':
+    'Приложение, формат которого выключен, получит другой, который оно, возможно, поймёт. Ссылка с указанием выключенного формата перестанет работать.',
+  'At least one of SUB, JSON and CLASH must stay on': 'Хотя бы один из форматов SUB, JSON и CLASH должен быть включён',
+  'Offered formats': 'Включённые форматы',
+
+  // ----- Free plan -----
+  'Create free plan': 'Создать бесплатный тариф',
+  'Free plan saved': 'Бесплатный тариф сохранён',
+  'If this is off, they are locked out until they pay. Grace days still apply.':
+    'Если выключено, доступ закрывается до оплаты. Дни отсрочки действуют в любом случае.',
+  'Move users to the free plan after their paid term': 'Переводить на бесплатный тариф после окончания оплаченного срока',
+  'Replace the free plan?': 'Заменить бесплатный тариф?',
+  'The plan is deleted and created again. Current free users keep their limits and term, but are no longer linked to a plan. The new values apply to users who get the plan from now on.':
+    'Тариф будет удалён и создан заново. Текущие бесплатные клиенты сохранят лимиты и срок, но потеряют привязку к тарифу. Новые значения действуют для тех, кто получит тариф после этого.',
+  'There are several free plans. Only the oldest is used; delete the others to edit it here.':
+    'Бесплатных тарифов несколько. Используется только самый старый; чтобы изменить его здесь, удалите остальные.',
+  'There is no free plan yet': 'Бесплатного тарифа пока нет',
+  'billing settings': 'настройки оплаты',
+
+  // ----- Egress bridge -----
+  'Active through {node}': 'Активен через {node}',
+  'Automatic tunnel of the panel (`panel-tech`)': 'Авто-туннель панели (`panel-tech`)',
+  'For servers on which Telegram is blocked: the Telegram bot then connects through a healthy node in another network and changes the node by itself. The technical account panel-tech does not appear among the users.':
+    'Для серверов, где Telegram заблокирован: Telegram-бот подключается через исправный узел в другой сети и сам переключается между узлами. Технический аккаунт panel-tech не виден среди клиентов.',
+  'If Telegram is blocked on this server, the bot can connect through one of the nodes.':
+    'Если на этом сервере Telegram заблокирован, бот может подключаться через один из узлов.',
+  'Looking for a node...': 'Поиск узла...',
+  'Not connected': 'Не подключён',
+  'State of the tunnel': 'Состояние туннеля',
+
+  // ----- Traffic of fixed exits -----
+  '"Only AI sites" is the same setting as the AI server button in the Telegram bot.':
+    '«Только сайты ИИ» — та же настройка, что и кнопка выбора сервера ИИ в Telegram-боте.',
+  'Only AI sites': 'Только сайты ИИ',
+
   // ----- Text of the server, looked up with tx() -----
   'HTTP proxy': 'HTTP-прокси',
   'SOCKS5 proxy': 'SOCKS5-прокси',

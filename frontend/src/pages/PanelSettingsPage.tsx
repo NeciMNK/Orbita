@@ -5,13 +5,15 @@
 // same component there. The API enforces the permissions.
 import { Button, Flex } from 'antd';
 import type { ComponentType } from 'react';
-import { getSubSettings } from '../api/client';
+import { getSubSettings, listPlans, listSpeedTiers } from '../api/client';
 import { AccountCard } from '../components/AccountCard';
 import { AlertRoutingCard } from '../components/AlertRoutingCard';
 import { BackupsCard } from '../components/BackupsCard';
 import { BalancersOverview } from '../components/BalancersOverview';
 import { EdgeProxyCard } from '../components/EdgeProxyCard';
+import { FreePlanCard } from '../components/FreePlanCard';
 import { ImportMigrationCard } from '../components/ImportMigrationCard';
+import { LoadError } from '../components/LoadError';
 import { PanelProxyCard } from '../components/PanelProxyCard';
 import { SplitTunnelingCard } from '../components/SplitTunnelingCard';
 import { SubFormatsCard } from '../components/SubFormatsCard';
@@ -21,9 +23,9 @@ import { UpdatesCard } from '../components/UpdatesCard';
 import { WebhooksCard } from '../components/WebhooksCard';
 import { useApi } from '../hooks/useApi';
 import { navigate, useHash } from '../hooks/useHash';
-import { canWrite, useSession } from '../hooks/useSession';
+import { canWrite, isScoped, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
-import { SETTINGS_SECTIONS, findSection } from '../navigation';
+import { SCOPED_SETTINGS_SECTIONS, SETTINGS_SECTIONS, findSection } from '../navigation';
 import type { SettingsSection } from '../navigation';
 import { CertificatesPage } from './CertificatesPage';
 
@@ -61,9 +63,15 @@ function NotificationsSection() {
 }
 
 function SubscriptionSection() {
+  const { t } = useI18n();
+  const plans = useApi(listPlans);
+  const tiers = useApi(listSpeedTiers);
   return (
     <Flex vertical gap="middle">
       <SubSettingsCard settings={useApi(getSubSettings)} />
+      <LoadError what={t('plans')} error={plans.error} onRetry={plans.reload} />
+      <LoadError what={t('speed tiers')} error={tiers.error} onRetry={tiers.reload} />
+      <FreePlanCard plans={plans} tiers={tiers.data ?? []} />
     </Flex>
   );
 }
@@ -92,6 +100,7 @@ const CONTENT: Record<SettingsSection, ComponentType> = {
 
 /** Shows the section named in the URL. */
 export function PanelSettingsPage() {
-  const Content = CONTENT[findSection(SETTINGS_SECTIONS, useHash().section).key];
+  const sections = isScoped(useSession()) ? SCOPED_SETTINGS_SECTIONS : SETTINGS_SECTIONS;
+  const Content = CONTENT[findSection<SettingsSection>(sections, useHash().section).key];
   return <Content />;
 }

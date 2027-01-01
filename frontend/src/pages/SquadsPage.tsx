@@ -1,4 +1,4 @@
-// Squads page: groups of users that share a routing preset and a billing policy.
+// Squads page: groups of users that share a routing preset, a billing policy and connections.
 //
 // Data flow: squads, presets and users are loaded separately. A squad refers to its preset by ID,
 // and its members are found through the squad_ids of the users. The server combines the policies of
@@ -7,8 +7,9 @@ import { EditOutlined, PlusOutlined } from '@ant-design/icons';
 import { App, Button, Card, Col, Flex, Form, Input, InputNumber, Modal, Row, Select, Switch, Table, Tag } from 'antd';
 import type { TableProps } from 'antd';
 import { useEffect, useRef, useState } from 'react';
-import { createSquad, errorMessage, listRoutingPresets, listSquads, listUsers, updateSquad } from '../api/client';
-import type { RoutingPreset, Squad, User } from '../api/client';
+import { createSquad, errorMessage, listHosts, listRoutingPresets, listSquads, listUsers, updateSquad } from '../api/client';
+import type { Host, RoutingPreset, Squad, User } from '../api/client';
+import { HostSelect } from '../components/HostSelect';
 import { LoadError } from '../components/LoadError';
 import { formatMoney, toCents } from '../format';
 import { useApi } from '../hooks/useApi';
@@ -40,6 +41,8 @@ interface SquadForm {
   billing_exempt: boolean;
   hide_billing_ui: boolean;
   unlimited_while_member: boolean;
+  grants_trusted: boolean;
+  bound_host_ids?: string[];
   features?: string[];
   routing_preset_id?: string | null;
   is_default_free: boolean;
@@ -53,6 +56,8 @@ const NEW_SQUAD: Partial<SquadForm> = {
   billing_exempt: false,
   hide_billing_ui: false,
   unlimited_while_member: false,
+  grants_trusted: false,
+  bound_host_ids: [],
   features: [],
   is_default_free: false,
 };
@@ -62,11 +67,12 @@ interface SquadModalProps {
   squad?: Squad;
   presets: RoutingPreset[];
   users: ApiState<User[]>;
+  hosts: ApiState<Host[]>;
   onClose: () => void;
   onSaved: () => void;
 }
 
-function SquadModal({ squad, presets, users, onClose, onSaved }: SquadModalProps) {
+function SquadModal({ squad, presets, users, hosts, onClose, onSaved }: SquadModalProps) {
   const { t } = useI18n();
   const { message } = App.useApp();
   const [form] = Form.useForm<SquadForm>();
@@ -93,6 +99,8 @@ function SquadModal({ squad, presets, users, onClose, onSaved }: SquadModalProps
       billing_exempt: values.billing_exempt,
       hide_billing_ui: values.hide_billing_ui,
       unlimited_while_member: values.unlimited_while_member,
+      grants_trusted: values.grants_trusted,
+      bound_host_ids: values.bound_host_ids ?? [],
       features: values.features ?? [],
       routing_preset_id: values.routing_preset_id ?? null,
       is_default_free: values.is_default_free,
@@ -121,6 +129,7 @@ function SquadModal({ squad, presets, users, onClose, onSaved }: SquadModalProps
       maskClosable={false}
     >
       <LoadError what={t('users')} error={users.error} onRetry={users.reload} />
+      <LoadError what={t('hosts')} error={hosts.error} onRetry={hosts.reload} />
       <Form<SquadForm>
         form={form}
         layout="vertical"
@@ -204,7 +213,24 @@ function SquadModal({ squad, presets, users, onClose, onSaved }: SquadModalProps
               <Switch />
             </Form.Item>
           </Col>
+          <Col xs={24} md={8}>
+            <Form.Item
+              name="grants_trusted"
+              label={t('Trusted user')}
+              extra={t('All members are treated as trusted')}
+              valuePropName="checked"
+            >
+              <Switch />
+            </Form.Item>
+          </Col>
         </Row>
+        <Form.Item
+          name="bound_host_ids"
+          label={t('Bound connections')}
+          extra={t('Members get only these. With several squads, the lists are combined and each connection appears once.')}
+        >
+          <HostSelect hosts={hosts.data} />
+        </Form.Item>
         <Form.Item name="features" label={t('Extra features')}>
           <Select
             mode="multiple"
@@ -248,6 +274,8 @@ function PolicyTags({ squad }: { squad: Squad }) {
       {squad.billing_exempt && <Tag color="green">{t('Does not pay')}</Tag>}
       {squad.hide_billing_ui && <Tag color="purple">{t('Billing hidden')}</Tag>}
       {squad.unlimited_while_member && <Tag color="cyan">{t('No expiry')}</Tag>}
+      {squad.grants_trusted && <Tag color="green">{t('Trusted')}</Tag>}
+      {squad.bound_host_ids.length > 0 && <Tag>{t('Connections: {count}', { count: squad.bound_host_ids.length })}</Tag>}
       {squad.discount_pct > 0 && <Tag color="gold">{t('Discount {percent}%', { percent: squad.discount_pct })}</Tag>}
     </Flex>
   );
@@ -258,6 +286,7 @@ export function SquadsPage() {
   const presets = useApi(listRoutingPresets);
   const squads = useApi(listSquads);
   const users = useApi(listUsers);
+  const hosts = useApi(listHosts);
   const writable = canWrite(useSession());
   const [editing, setEditing] = useState<Squad | 'new' | null>(null);
 
@@ -332,6 +361,7 @@ export function SquadsPage() {
           squad={editing === 'new' ? undefined : editing}
           presets={presets.data ?? []}
           users={users}
+          hosts={hosts}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);

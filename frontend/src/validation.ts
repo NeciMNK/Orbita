@@ -33,7 +33,8 @@ export function isDomainSuffix(text: string): boolean {
   return isFQDN(suffix) || /^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/i.test(suffix);
 }
 
-function isHttpsLink(text: string): boolean {
+/** Whether the text is an https:// URL without credentials, as the API accepts it for links. */
+export function isHttpsLink(text: string): boolean {
   // Users open these links, so "javascript:" and the like must never pass. Only
   // printable ASCII is allowed because the value is also sent as a response header.
   if (text.length > MAX_URL_LENGTH || !/^https:\/\/[!-~]+$/i.test(text) || !URL.canParse(text)) {

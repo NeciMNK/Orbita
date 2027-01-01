@@ -1,21 +1,24 @@
-// Card for the outbound proxy, through which the panel itself reaches the certificate authority,
-// Cloudflare, Telegram and GitHub.
+// Card for the outbound proxy and the egress bridge, through which the panel itself reaches the
+// certificate authority, Cloudflare, Telegram and GitHub.
 //
-// Data flow: the setting is loaded once and not polled, because an update would overwrite what the
-// owner is typing. The API masks the password and enforces that only owners save.
+// Data flow: the setting is polled for the live state of the bridge. The form takes its values only
+// when it opens, so that an update cannot overwrite what the owner is typing. The API masks the
+// password and enforces that only owners save.
 import { App, Button, Card, Form, Input, Select, Switch, Typography } from 'antd';
 import { useState } from 'react';
 import { errorMessage, getProxyConfig, updateProxyConfig } from '../api/client';
-import type { ProxyConfig } from '../api/client';
+import type { ProxyConfig, ProxyStatus } from '../api/client';
 import { useApi } from '../hooks/useApi';
 import { isOwner, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
 import { textRule } from '../validation';
+import { BridgeStatusTag } from './BridgeStatusTag';
 import { LoadError } from './LoadError';
 
 const MAX_NO_PROXY = 100; // enforced by the API
+const POLL_MS = 10_000;
 
-function ProxyForm({ config, onSaved }: { config: ProxyConfig; onSaved: (config: ProxyConfig) => void }) {
+function ProxyForm({ config, onSaved }: { config: ProxyStatus; onSaved: (config: ProxyStatus) => void }) {
   const { t } = useI18n();
   const { message } = App.useApp();
   const owner = isOwner(useSession());
@@ -67,6 +70,17 @@ function ProxyForm({ config, onSaved }: { config: ProxyConfig; onSaved: (config:
       >
         <Select mode="tags" open={false} tokenSeparators={[',', ' ']} maxCount={MAX_NO_PROXY} />
       </Form.Item>
+      <Form.Item
+        name="auto_egress_bridge"
+        label={t('Automatic tunnel of the panel (`panel-tech`)')}
+        extra={t('For servers on which Telegram is blocked: the Telegram bot then connects through a healthy node in another network and changes the node by itself. The technical account panel-tech does not appear among the users.')}
+        valuePropName="checked"
+      >
+        <Switch />
+      </Form.Item>
+      <Form.Item label={t('State of the tunnel')}>
+        <BridgeStatusTag proxy={config} />
+      </Form.Item>
       <Button type="primary" htmlType="submit" loading={saving}>
         {t('Save')}
       </Button>
@@ -77,7 +91,7 @@ function ProxyForm({ config, onSaved }: { config: ProxyConfig; onSaved: (config:
 /** Card with the proxy settings, including the message if they cannot be loaded. */
 export function PanelProxyCard() {
   const { t } = useI18n();
-  const proxy = useApi(getProxyConfig);
+  const proxy = useApi(getProxyConfig, POLL_MS);
   return (
     <>
       <LoadError what={t('the outbound proxy')} error={proxy.error} onRetry={proxy.reload} />

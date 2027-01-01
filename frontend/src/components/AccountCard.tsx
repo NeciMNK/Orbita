@@ -1,4 +1,5 @@
-// Card about the logged-in admin: name, role, end of the session, and the second factor.
+// Card about the logged-in admin: name, role, end of the session, and the second factor. Owners also
+// see the card with all admin accounts below it.
 //
 // Data flow: the state of 2FA is loaded from /auth/totp. Enabling has two steps: the server creates
 // a pending secret, and a code from the authenticator app then turns it on.
@@ -11,9 +12,10 @@ import { disableTOTP, enableTOTP, errorMessage, getTOTP, setupTOTP } from '../ap
 import type { TOTPSetup, TOTPStatus } from '../api/client';
 import { useApi } from '../hooks/useApi';
 import { navigate } from '../hooks/useHash';
-import { canWrite, useSession } from '../hooks/useSession';
+import { canWrite, isOwner, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
 import { totpCodeRules } from '../validation';
+import { AdminAccountsCard } from './AdminAccountsCard';
 import { LoadError } from './LoadError';
 
 interface CodeFormProps {
@@ -174,8 +176,7 @@ function TwoFactor() {
   );
 }
 
-/** Shows the current session and lets the admin turn 2FA on and off. */
-export function AccountCard() {
+function OwnAccountCard() {
   const { t, tx, locale } = useI18n();
   const session = useSession();
   return (
@@ -202,5 +203,16 @@ export function AccountCard() {
         ]}
       />
     </Card>
+  );
+}
+
+/** Shows the current session with its second factor and, for owners, all admin accounts. */
+export function AccountCard() {
+  const owner = isOwner(useSession());
+  return (
+    <Flex vertical gap="middle">
+      <OwnAccountCard />
+      {owner && <AdminAccountsCard />}
+    </Flex>
   );
 }

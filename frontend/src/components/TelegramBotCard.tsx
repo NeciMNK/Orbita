@@ -3,14 +3,18 @@
 // Boundary: the bot is configured with environment variables, and the API does not tell whether it
 // runs. The card names the variables and the place to look instead of showing a made-up status.
 // Broadcasts are written in the chat with the bot, never here.
-import { Alert, Card, Col, Descriptions, Flex, Row, Statistic, Table, Typography } from 'antd';
+import { Alert, Button, Card, Col, Descriptions, Flex, Row, Statistic, Table, Typography } from 'antd';
 import type { TableProps } from 'antd';
-import { getBillingSettings, listSquads, listUsers } from '../api/client';
+import { getBillingSettings, getProxyConfig, listSquads, listUsers } from '../api/client';
 import type { Squad } from '../api/client';
 import { useApi } from '../hooks/useApi';
+import { navigate } from '../hooks/useHash';
 import { useI18n } from '../i18n';
 import type { MessageKey } from '../i18n';
+import { BridgeStatusTag } from './BridgeStatusTag';
 import { LoadError } from './LoadError';
+
+const BRIDGE_POLL_MS = 10_000;
 
 const VARIABLES: { name: string; description: MessageKey }[] = [
   { name: 'ORBITA_TG_BOT_TOKEN', description: 'Token from @BotFather. It turns the bot on; set it on one panel only.' },
@@ -24,6 +28,7 @@ export function TelegramBotCard() {
   const users = useApi(listUsers);
   const squads = useApi(listSquads);
   const billing = useApi(getBillingSettings);
+  const proxy = useApi(getProxyConfig, BRIDGE_POLL_MS);
   const linked = users.data?.filter((user) => user.telegram_id).length;
   const days = billing.data?.remind_days_before;
 
@@ -37,6 +42,7 @@ export function TelegramBotCard() {
       <LoadError what={t('users')} error={users.error} onRetry={users.reload} />
       <LoadError what={t('squads')} error={squads.error} onRetry={squads.reload} />
       <LoadError what={t('the reminder settings')} error={billing.error} onRetry={billing.reload} />
+      <LoadError what={t('the outbound proxy')} error={proxy.error} onRetry={proxy.reload} />
       <Card title={t('Telegram bot')}>
         <Flex vertical gap="middle">
           <Alert
@@ -54,6 +60,18 @@ export function TelegramBotCard() {
               children: t(description),
             }))}
           />
+          {proxy.data && (
+            <Flex vertical gap="small" align="start">
+              <Typography.Text strong>{t('Automatic tunnel of the panel (`panel-tech`)')}</Typography.Text>
+              <BridgeStatusTag proxy={proxy.data} />
+              <Typography.Text type="secondary">
+                {t('If Telegram is blocked on this server, the bot can connect through one of the nodes.')}
+              </Typography.Text>
+              <Button size="small" onClick={() => navigate('settings/panel')}>
+                {t('Configure')}
+              </Button>
+            </Flex>
+          )}
         </Flex>
       </Card>
       <Card title={t('Payment reminders')}>

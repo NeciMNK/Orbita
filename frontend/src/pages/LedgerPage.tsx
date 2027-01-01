@@ -1,4 +1,4 @@
-// Billing page: plans, the income and expense ledger, and webhooks for external billing
+// Billing page: the free plan, all plans, the income and expense ledger, and webhooks for external billing
 // systems.
 //
 // Data flow: each card loads its own resource and reloads it after a change. Money is
@@ -41,6 +41,7 @@ import type {
   SpeedTier,
 } from '../api/client';
 import { DeleteButton } from '../components/DeleteButton';
+import { FreePlanCard } from '../components/FreePlanCard';
 import { LoadError } from '../components/LoadError';
 import { WebhooksCard } from '../components/WebhooksCard';
 import { formatBytes, formatMoney, toCents } from '../format';
@@ -356,6 +357,7 @@ export function LedgerPage() {
           />
         </Flex>
       </Card>
+      <FreePlanCard plans={plans} tiers={tiers.data ?? []} />
       <Card
         id="plans"
         title={t('Plans')}

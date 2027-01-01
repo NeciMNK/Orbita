@@ -1,9 +1,10 @@
-// Users page: the VPN users with their traffic, expiry, squads and subscription link.
+// Users page: the VPN users with their traffic, expiry, squads and subscription link. Details and
+// editing are in dialogs of their own (UserInfoModal, UserEditModal).
 //
 // Data flow: the link consists of the public URL of the subscription server and the token of the
 // user. Only the panel knows that URL, as subscriptions have a port or domain of their own. A link
 // is a credential: it is shown on request, not in the table.
-import { PlusOutlined, QrcodeOutlined, ReloadOutlined, TeamOutlined } from '@ant-design/icons';
+import { EditOutlined, InfoCircleOutlined, PlusOutlined, QrcodeOutlined, ReloadOutlined, TeamOutlined } from '@ant-design/icons';
 import {
   App,
   Button,
@@ -27,18 +28,26 @@ import type { TableProps } from 'antd';
 import { useState } from 'react';
 import {
   createUser,
+  deleteUser,
   errorMessage,
   extendUser,
   getSubSettings,
+  listHosts,
+  listNodes,
   listSquads,
   listUsers,
+  updateUser,
   updateUserSquads,
 } from '../api/client';
 import type { Squad, User, UserStatus } from '../api/client';
+import { DeleteButton } from '../components/DeleteButton';
 import { LoadError } from '../components/LoadError';
+import { UserEditModal } from '../components/UserEditModal';
+import { UserInfoModal } from '../components/UserInfoModal';
+import { USER_STATUS_COLORS } from '../components/userStatus';
 import { formatBytes } from '../format';
 import { useApi } from '../hooks/useApi';
-import { canWrite, useSession } from '../hooks/useSession';
+import { canWrite, isOwner, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
 import type { Translate } from '../i18n';
 
@@ -47,13 +56,6 @@ const MAX_DAYS = 3650; // enforced by the API
 const MAX_USERNAME_LENGTH = 64; // enforced by the API
 const GIB = 2 ** 30;
 const MAX_TRAFFIC_GIB = 8_000_000; // keeps the byte count an exact JS integer
-
-const STATUS_COLORS: Record<UserStatus, string> = {
-  active: 'success',
-  expired: 'error',
-  limited: 'warning',
-  disabled: 'default',
-};
 
 function signedDays(days: number, t: Translate): string {
   return t('{days}d', { days: `${days > 0 ? '+' : ''}${days}` });
@@ -65,7 +67,7 @@ function FlagTags({ user }: { user: User }) {
   return (
     <Flex wrap gap={4}>
       {user.is_free_plan && <Tag color="blue">{t('Free')}</Tag>}
-      {user.is_trusted && <Tag color="green">{t('Trusted')}</Tag>}
+      {user.effective_is_trusted && <Tag color="green">{t('Trusted')}</Tag>}
       {user.is_friend && <Tag color="purple">{t('Friend')}</Tag>}
       {user.is_non_paying && <Tag color="orange">{t('Non-Paying')}</Tag>}
       {graceDays > 0 && <Tag color="gold">{t('Grace {days}d', { days: graceDays })}</Tag>}
@@ -141,11 +143,12 @@ interface CreateUserForm {
   expire_days?: number | null;
   traffic_limit_gib?: number | null;
   is_free_plan?: boolean;
+  is_trusted?: boolean;
 }
 
 interface CreateUserModalProps {
   onClose: () => void;
-  onCreated: (user: User) => void;
+  onCreated: () => void;
 }
 
 function CreateUserModal({ onClose, onCreated }: CreateUserModalProps) {
@@ -164,7 +167,15 @@ function CreateUserModal({ onClose, onCreated }: CreateUserModalProps) {
         is_free_plan: values.is_free_plan ?? false,
       });
       message.success(t('Created {name}', { name: user.username }));
-      onCreated(user);
+      if (values.is_trusted) {
+        try {
+          await updateUser(user.id, { is_trusted: true }); // creating does not accept the flag
+        } catch (error) {
+          // The user exists, so the dialog must close: a second attempt would be a conflict.
+          message.error(errorMessage(error));
+        }
+      }
+      onCreated();
     } catch (error) {
       message.error(errorMessage(error));
       setSaving(false);
@@ -183,7 +194,7 @@ function CreateUserModal({ onClose, onCreated }: CreateUserModalProps) {
       <Form<CreateUserForm>
         form={form}
         layout="vertical"
-        initialValues={{ expire_days: 30, traffic_limit_gib: 0, is_free_plan: false }}
+        initialValues={{ expire_days: 30, traffic_limit_gib: 0, is_free_plan: false, is_trusted: false }}
         onFinish={(values) => void submit(values)}
       >
         <Form.Item
@@ -210,6 +221,9 @@ function CreateUserModal({ onClose, onCreated }: CreateUserModalProps) {
           <InputNumber min={0} max={MAX_TRAFFIC_GIB} style={{ width: '100%' }} />
         </Form.Item>
         <Form.Item name="is_free_plan" label={t('Free plan')} valuePropName="checked">
+          <Switch />
+        </Form.Item>
+        <Form.Item name="is_trusted" label={t('Trusted user')} valuePropName="checked">
           <Switch />
         </Form.Item>
       </Form>
@@ -338,10 +352,17 @@ export function UsersPage() {
   const users = useApi(listUsers);
   const subSettings = useApi(getSubSettings);
   const squads = useApi(listSquads);
-  const writable = canWrite(useSession());
+  const hosts = useApi(listHosts);
+  const nodes = useApi(listNodes);
+  const session = useSession();
+  const writable = canWrite(session);
   const [creating, setCreating] = useState(false);
   const [qrUser, setQRUser] = useState<User | null>(null);
   const [squadsUser, setSquadsUser] = useState<User | null>(null);
+  // IDs, so that the dialogs follow changes of the user.
+  const [infoId, setInfoId] = useState<string | null>(null);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
   const [customUser, setCustomUser] = useState<User | null>(null);
   const [extendingId, setExtendingId] = useState<string | null>(null);
 
@@ -365,6 +386,31 @@ export function UsersPage() {
     }
   };
 
+  const infoUser = users.data?.find((user) => user.id === infoId);
+  const editUser = users.data?.find((user) => user.id === editId);
+
+  const toggle = async (user: User, on: boolean) => {
+    setTogglingId(user.id);
+    try {
+      replaceUser(await updateUser(user.id, { status: on ? 'active' : 'disabled' }));
+    } catch (error) {
+      message.error(errorMessage(error));
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const removeUser = async (user: User) => {
+    try {
+      await deleteUser(user.id);
+      message.success(t('Deleted {name}', { name: user.username }));
+    } catch (error) {
+      message.error(errorMessage(error));
+    }
+    // Also after a failure, as another admin may have deleted the user already.
+    users.reload();
+  };
+
   const columns: TableProps<User>['columns'] = [
     {
       title: t('Username'),
@@ -374,7 +420,19 @@ export function UsersPage() {
     {
       title: t('Status'),
       dataIndex: 'status',
-      render: (status: UserStatus) => <Tag color={STATUS_COLORS[status]}>{t(status)}</Tag>,
+      render: (status: UserStatus, user) => (
+        <Space>
+          <Switch
+            size="small"
+            aria-label={t('Access of {name}', { name: user.username })}
+            checked={status !== 'disabled'}
+            loading={togglingId === user.id}
+            disabled={!writable || togglingId !== null || users.loading}
+            onChange={(on) => void toggle(user, on)}
+          />
+          <Tag color={USER_STATUS_COLORS[status]}>{t(status)}</Tag>
+        </Space>
+      ),
     },
     {
       title: t('Flags'),
@@ -438,12 +496,36 @@ export function UsersPage() {
         );
       },
     },
+    {
+      title: '',
+      key: 'actions',
+      render: (_, user) => (
+        <Space>
+          <Button size="small" icon={<InfoCircleOutlined />} onClick={() => setInfoId(user.id)}>
+            {t('Info')}
+          </Button>
+          <Button size="small" icon={<EditOutlined />} disabled={!writable || users.loading} onClick={() => setEditId(user.id)}>
+            {t('Edit')}
+          </Button>
+          {isOwner(session) && (
+            <DeleteButton
+              name={user.username}
+              description={t('The access ends at once. Ledger entries stay. This cannot be undone.')}
+              disabled={users.loading}
+              onConfirm={() => removeUser(user)}
+            />
+          )}
+        </Space>
+      ),
+    },
   ];
 
   return (
     <Flex vertical gap="middle">
       <LoadError what={t('users')} error={users.error} onRetry={users.reload} />
       <LoadError what={t('squads')} error={squads.error} onRetry={squads.reload} />
+      <LoadError what={t('hosts')} error={hosts.error} onRetry={hosts.reload} />
+      <LoadError what={t('nodes')} error={nodes.error} onRetry={nodes.reload} />
       <LoadError what={t('subscription settings')} error={subSettings.error} onRetry={subSettings.reload} />
       <Card
         title={t('Users')}
@@ -478,6 +560,26 @@ export function UsersPage() {
             setCreating(false);
             users.reload();
           }}
+        />
+      )}
+      {infoUser && (
+        <UserInfoModal
+          user={infoUser}
+          link={linkOf(infoUser)}
+          settings={subSettings.data}
+          squads={squads.data}
+          hosts={hosts.data}
+          nodes={nodes.data}
+          onClose={() => setInfoId(null)}
+        />
+      )}
+      {editUser && (
+        <UserEditModal
+          user={editUser}
+          squads={squads.data}
+          hosts={hosts.data}
+          onClose={() => setEditId(null)}
+          onChanged={replaceUser}
         />
       )}
       {qrUser && <QRCodeModal user={qrUser} link={linkOf(qrUser)} onClose={() => setQRUser(null)} />}

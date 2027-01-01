@@ -4,16 +4,17 @@
 //
 // Data flow: hosts come from /hosts; /nodes only supplies names and options. New hosts
 // are created in ConnectionWizardModal, which needs the driver schemas of /protocols.
-import { DeleteOutlined, PlusOutlined, ReloadOutlined, SwapOutlined } from '@ant-design/icons';
+import { DeleteOutlined, LockOutlined, PlusOutlined, ReloadOutlined, SwapOutlined } from '@ant-design/icons';
 import { Alert, App, Button, Card, Flex, Form, Input, Modal, Popconfirm, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import type { TableProps } from 'antd';
 import { useState } from 'react';
-import { deleteHost, errorMessage, listHosts, listNodes, listProtocols, swapRelayIP } from '../api/client';
+import { deleteHost, errorMessage, listHosts, listNodes, listProtocols, swapRelayIP, updateHostAccess } from '../api/client';
 import type { Host } from '../api/client';
+import { AccessPolicyModal, AccessTag } from '../components/AccessPolicyModal';
 import { ConnectionWizardModal } from '../components/ConnectionWizardModal';
 import { LoadError } from '../components/LoadError';
 import { useApi } from '../hooks/useApi';
-import { canWrite, useSession } from '../hooks/useSession';
+import { canWrite, canWriteNodes, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
 import type { MessageKey } from '../i18n';
 import { isIPv4, textRule } from '../validation';
@@ -90,8 +91,10 @@ export function HostsPage() {
   const hosts = useApi(listHosts);
   const nodes = useApi(listNodes);
   const protocols = useApi(listProtocols);
-  const writable = canWrite(useSession());
+  const session = useSession();
+  const writable = canWriteNodes(session);
   const [adding, setAdding] = useState(false);
+  const [accessHost, setAccessHost] = useState<Host | null>(null);
   const [swapping, setSwapping] = useState<Host | null>(null);
 
   // Fall back to the ID, so that a deleted node or a failed request stays visible.
@@ -148,6 +151,7 @@ export function HostsPage() {
         </Flex>
       ),
     },
+    { title: t('Access'), key: 'access', render: (_, host) => <AccessTag policy={host.access_policy} /> },
     {
       title: t('Status'),
       dataIndex: 'enabled',
@@ -159,9 +163,12 @@ export function HostsPage() {
       title: '',
       key: 'actions',
       render: (_, host) => {
-        const obstacle = swapObstacle(host, writable);
+        const obstacle = swapObstacle(host, canWrite(session)); // not for admins with a node limit
         return (
           <Space>
+            <Button size="small" icon={<LockOutlined />} disabled={!writable} onClick={() => setAccessHost(host)}>
+              {t('Access')}
+            </Button>
             <Tooltip title={obstacle && t(obstacle)}>
               {/* A disabled button fires no mouse events; the span keeps the tooltip working. */}
               <span>
@@ -245,6 +252,18 @@ export function HostsPage() {
           onClose={() => setAdding(false)}
           onCreated={() => {
             setAdding(false);
+            hosts.reload();
+          }}
+        />
+      )}
+      {accessHost && (
+        <AccessPolicyModal
+          name={accessHost.name}
+          policy={accessHost.access_policy}
+          save={(policy) => updateHostAccess(accessHost.id, policy)}
+          onClose={() => setAccessHost(null)}
+          onSaved={() => {
+            setAccessHost(null);
             hosts.reload();
           }}
         />

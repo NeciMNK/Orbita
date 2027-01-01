@@ -38,6 +38,47 @@ export interface User {
   telegram_id?: number;
   squad_ids: string[];
   effective_policy: EffectivePolicy;
+  /** True if the user or any of their squads is trusted; is_trusted is the flag of the user alone. */
+  effective_is_trusted: boolean;
+  /** Note of the admins; the user never sees it. */
+  comment: string;
+  /** 0 means any number. Both limits are only stored so far. */
+  ip_limit: number;
+  hwid_limit: number;
+  /** Adds to the bound hosts of the squads. If all lists are empty, there is no limit. */
+  bound_host_ids: string[];
+  /** Proxy URIs that are appended to the link list (format "uri"). */
+  external_links: string[];
+  /** Subscriptions at other providers, only noted for the admins. */
+  external_sub_urls: string[];
+}
+
+/** Fields that are left out keep their value; lists are replaced as a whole. */
+export interface UpdateUserRequest {
+  username?: string;
+  status?: 'active' | 'disabled';
+  /** RFC 3339; null means never. */
+  expire_at?: string | null;
+  traffic_limit_bytes?: number;
+  /** Moves the current traffic to the history. */
+  reset_traffic?: boolean;
+  comment?: string;
+  ip_limit?: number;
+  hwid_limit?: number;
+  is_free_plan?: boolean;
+  is_trusted?: boolean;
+  is_friend?: boolean;
+  is_non_paying?: boolean;
+  grace_days?: number;
+  /** 0 removes the link. */
+  telegram_id?: number;
+  squad_ids?: string[];
+  bound_host_ids?: string[];
+  external_links?: string[];
+  external_sub_urls?: string[];
+  /** The old subscription link stops working at once. */
+  regenerate_sub_token?: boolean;
+  regenerate_uuid?: boolean;
 }
 
 export interface CreateUserRequest {
@@ -86,6 +127,13 @@ export interface SubSettings {
   per_app_mode: PerAppMode;
   /** Android package names; without any, the mode has no effect. */
   per_app_packages: string[];
+  /** Formats that the server offers. At least one of the first three must be on. */
+  enable_uri: boolean;
+  /** Xray and Sing-box. */
+  enable_json: boolean;
+  enable_clash: boolean;
+  /** Page for browsers. */
+  enable_html: boolean;
   /** Raised by the server on every change of subscription data; read-only. */
   data_version: number;
   /** Files of the certificate issued with apply_to_sub, or empty; read-only. */
@@ -98,16 +146,20 @@ export interface SubSettings {
 /** A preset without its ID, which the server assigns or takes from the path. */
 export type RoutingPresetInput = Omit<RoutingPreset, 'id'>;
 
-type PerAppSettings = Pick<SubSettings, 'per_app_mode' | 'per_app_packages'>;
+/** Settings with a card of their own. */
+type SeparateSettings = Pick<
+  SubSettings,
+  'per_app_mode' | 'per_app_packages' | 'enable_uri' | 'enable_json' | 'enable_clash' | 'enable_html'
+>;
 
 /**
- * A PUT replaces all settings, so every field is mandatory here. Only the per-app fields may be left
- * out: the server then keeps their stored value.
+ * A PUT replaces all settings, so every field is mandatory here. Only the per-app fields and the
+ * format switches may be left out: the server then keeps their stored value.
  */
 export type SubSettingsInput = Required<
-  Omit<SubSettings, keyof PerAppSettings | 'data_version' | 'tls_cert_path' | 'tls_key_path' | 'public_url'>
+  Omit<SubSettings, keyof SeparateSettings | 'data_version' | 'tls_cert_path' | 'tls_key_path' | 'public_url'>
 > &
-  Partial<PerAppSettings>;
+  Partial<SeparateSettings>;
 
 /** What a squad decides about the payment and the term of its members. */
 export interface SquadPolicy {
@@ -123,6 +175,8 @@ export interface SquadPolicy {
   hide_billing_ui: boolean;
   /** Suspends the expiry of members until they leave the squad. */
   unlimited_while_member: boolean;
+  /** Makes all members trusted users. */
+  grants_trusted: boolean;
   features: string[];
 }
 
@@ -146,6 +200,8 @@ export interface Squad extends SquadPolicy {
   /** Created by the panel itself; it can be edited like any other. */
   is_system: boolean;
   member_count: number;
+  /** Hosts for the members; empty means no limit by this squad. Deleted hosts stay in the list. */
+  bound_host_ids: string[];
 }
 
 export interface CreateSquadRequest extends Partial<SquadPolicy> {
@@ -153,10 +209,21 @@ export interface CreateSquadRequest extends Partial<SquadPolicy> {
   routing_preset_id?: string | null;
   is_default_free?: boolean;
   user_ids?: string[];
+  bound_host_ids?: string[];
 }
 
 /** Fields that are left out keep their value; user_ids replaces all members. */
 export type UpdateSquadRequest = Partial<CreateSquadRequest>;
+
+/**
+ * Who may use a node or host. In the mode "allowlist" a user needs to be listed or to be in a listed
+ * squad; empty lists admit nobody. A host and its nodes must all admit the user.
+ */
+export interface AccessPolicy {
+  mode: 'all' | 'allowlist';
+  allowed_user_ids: string[];
+  allowed_squad_ids: string[];
+}
 
 /** Summary of an inbound. The API never returns its key material. */
 export interface InboundInfo {
@@ -187,6 +254,7 @@ export interface Host {
   enabled: boolean;
   /** Inbound that terminates the connection. For a relay it is on the exit node. */
   inbound: InboundInfo;
+  access_policy: AccessPolicy;
 }
 
 /** Probe result of one allowlist relay, seen from one vantage. */
@@ -237,7 +305,8 @@ export interface StatusResponse {
   status: string;
 }
 
-export type Role= 'owner' | 'operator' | 'viewer';
+/** A node_admin may write like an operator, but only on the nodes of the account. */
+export type Role = 'owner' | 'operator' | 'node_admin' | 'viewer';
 
 export interface LoginRequest {
   username: string;
@@ -250,7 +319,33 @@ export interface Session {
   username: string;
   role: Role;
   expires_at: string;
+  /** Limits the admin to these nodes; empty means no limit, except for a node_admin. */
+  allowed_node_ids: string[];
 }
+
+export interface Admin {
+  id: string;
+  username: string;
+  role: Role;
+  /** As in Session. */
+  allowed_node_ids: string[];
+  disabled: boolean;
+  totp_enabled: boolean;
+  /** Accounts from the environment of the panel ("env") can only be changed on the server. */
+  source: 'env' | 'store';
+  created_at: string;
+}
+
+export interface CreateAdminRequest {
+  username: string;
+  /** At least 12 characters. */
+  password: string;
+  role: Role;
+  allowed_node_ids: string[];
+}
+
+/** Fields that are left out keep their value. The username never changes. */
+export type UpdateAdminRequest = Partial<Omit<CreateAdminRequest, 'username'> & { disabled: boolean }>;
 
 /** Second factor of the logged-in admin. It never contains the secret. */
 export interface TOTPStatus {
@@ -311,6 +406,7 @@ export interface ClusterNode extends Required<NodeSpec> {
   downlink_bytes: number;
   last_seen_at: string | null;
   created_at: string;
+  access_policy: AccessPolicy;
 }
 
 /** Either node_id of an existing node or the properties of a new one. */
@@ -541,6 +637,8 @@ export interface FixedExit {
   user_id?: string;
   squad_id?: string;
   exit_node_id: string;
+  /** Pins only the traffic to AI domains, like the server choice in the Telegram bot. Absent means all. */
+  ai_only?: boolean;
 }
 
 export type CreateFixedExitRequest = Omit<FixedExit, 'id'>;
@@ -790,6 +888,24 @@ export interface ProxyConfig {
   /** The password is masked as "***", which stands for the stored one when sent back. */
   url: string;
   no_proxy: string[];
+  /** Lets the panel reach Telegram through one of its own nodes. */
+  auto_egress_bridge: boolean;
+}
+
+/** State of the egress bridge. */
+export interface BridgeStatus {
+  active: boolean;
+  /** Empty unless active. */
+  node_name: string;
+  /** Null while the bridge is off. */
+  last_check: string | null;
+  /** Empty if active. */
+  last_error: string;
+}
+
+/** The setting and the live state of the bridge. */
+export interface ProxyStatus extends ProxyConfig {
+  bridge_status: BridgeStatus;
 }
 
 /** One archived month of a user. */
@@ -1069,6 +1185,24 @@ export function disableTOTP(body: { code: string } | { password: string }): Prom
   return post<TOTPStatus>('/auth/totp/disable', body);
 }
 
+/** Lists all admin accounts. Owners only, like the changes below. */
+export function listAdmins(signal?: AbortSignal): Promise<Admin[]> {
+  return get<Admin[]>('/admins', signal);
+}
+
+export function createAdmin(body: CreateAdminRequest): Promise<Admin> {
+  return post<Admin>('/admins', body);
+}
+
+/** Changes an account and ends its sessions. */
+export function updateAdmin(id: string, body: UpdateAdminRequest): Promise<Admin> {
+  return put<Admin>(`/admins/${encodeURIComponent(id)}`, body);
+}
+
+export function deleteAdmin(id: string): Promise<StatusResponse> {
+  return remove(`/admins/${encodeURIComponent(id)}`);
+}
+
 export function listAuditLogs(signal?: AbortSignal): Promise<AuditEntry[]> {
   return get<AuditEntry[]>('/audit-logs?limit=500', signal);
 }
@@ -1108,6 +1242,15 @@ export function createUser(body: CreateUserRequest): Promise<User> {
   return post<User>('/users', body);
 }
 
+export function updateUser(id: string, body: UpdateUserRequest): Promise<User> {
+  return put<User>(`/users/${encodeURIComponent(id)}`, body);
+}
+
+/** Deletes a user with everything that refers to them, except for ledger entries. Owners only. */
+export function deleteUser(id: string): Promise<StatusResponse> {
+  return remove(`/users/${encodeURIComponent(id)}`);
+}
+
 export function extendUser(id: string, body: ExtendUserRequest): Promise<User> {
   return post<User>(`/users/${encodeURIComponent(id)}/extend`, body);
 }
@@ -1143,6 +1286,10 @@ export function deleteHost(id: string): Promise<StatusResponse> {
   return remove(`/hosts/${encodeURIComponent(id)}`);
 }
 
+export function updateHostAccess(id: string, body: AccessPolicy): Promise<Host> {
+  return put<Host>(`/hosts/${encodeURIComponent(id)}/access-policy`, body);
+}
+
 /** Points the DNS A record of a relay to a new address. */
 export function swapRelayIP(id: string, body: SwapRelayIPRequest): Promise<StatusResponse> {
   return post<StatusResponse>(`/hosts/${encodeURIComponent(id)}/swap-relay-ip`, body);
@@ -1171,6 +1318,10 @@ export function listNodes(signal?: AbortSignal): Promise<ClusterNode[]> {
 
 export function createNode(body: NodeSpec): Promise<ClusterNode> {
   return post<ClusterNode>('/nodes', body);
+}
+
+export function updateNodeAccess(id: string, body: AccessPolicy): Promise<ClusterNode> {
+  return put<ClusterNode>(`/nodes/${encodeURIComponent(id)}/access-policy`, body);
 }
 
 export function createJoinToken(body: CreateJoinTokenRequest): Promise<JoinToken> {
@@ -1313,6 +1464,11 @@ export function getBillingSettings(signal?: AbortSignal): Promise<BillingSetting
   return get<BillingSettings>('/billing/settings', signal);
 }
 
+/** Replaces both settings. */
+export function updateBillingSettings(body: BillingSettings): Promise<BillingSettings> {
+  return put<BillingSettings>('/billing/settings', body);
+}
+
 export function getAlertConfig(signal?: AbortSignal): Promise<AlertConfig> {
   return get<AlertConfig>('/alerts/config', signal);
 }
@@ -1376,13 +1532,13 @@ export function deleteCertificate(id: string): Promise<StatusResponse> {
   return remove(`/certificates/${encodeURIComponent(id)}`);
 }
 
-export function getProxyConfig(signal?: AbortSignal): Promise<ProxyConfig> {
-  return get<ProxyConfig>('/settings/proxy', signal);
+export function getProxyConfig(signal?: AbortSignal): Promise<ProxyStatus> {
+  return get<ProxyStatus>('/settings/proxy', signal);
 }
 
-/** Replaces the setting, which applies at once. Owners only. */
-export function updateProxyConfig(body: ProxyConfig): Promise<ProxyConfig> {
-  return put<ProxyConfig>('/settings/proxy', body);
+/** Replaces the setting, which applies at once; the bridge follows within seconds. Owners only. */
+export function updateProxyConfig(body: ProxyConfig): Promise<ProxyStatus> {
+  return put<ProxyStatus>('/settings/proxy', body);
 }
 
 /** Newest month first. The current month is only added when it ends or is reset. */
