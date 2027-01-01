@@ -44,6 +44,8 @@ type SquadPolicy struct {
 	UnlimitedWhileMember bool `json:"unlimited_while_member"`
 	// GrantsTrusted makes all members trusted; see UserInfo.EffectiveIsTrusted.
 	GrantsTrusted bool `json:"grants_trusted"`
+	// GraceDays extends the payment grace period of members beyond expiry; 0 means none.
+	GraceDays int `json:"grace_days"`
 	// Features is sorted and never nil. The slice is replaced as a whole and never changed.
 	Features []string `json:"features"`
 }
@@ -61,6 +63,8 @@ func (p SquadPolicy) normalize() (SquadPolicy, error) {
 		return p, errors.New("currency must be a three-letter upper-case code")
 	case p.DiscountPct < 0 || p.DiscountPct > 100:
 		return p, errors.New("discount_pct must be between 0 and 100")
+	case p.GraceDays < 0 || p.GraceDays > maxDays:
+		return p, fmt.Errorf("grace_days must be between 0 and %d", maxDays)
 	case len(p.Features) > maxSquadFeatures ||
 		slices.ContainsFunc(p.Features, func(f string) bool { return !featurePattern.MatchString(f) }):
 		return p, fmt.Errorf("features may contain at most %d names of 1-32 characters of a-z, 0-9 and '_'", maxSquadFeatures)
@@ -83,6 +87,7 @@ type GroupPolicy struct {
 	HideBilling          bool     `json:"hide_billing"`
 	UnlimitedWhileMember bool     `json:"unlimited_while_member"`
 	DiscountPct          int      `json:"discount_pct"`
+	GraceDays            int      `json:"grace_days"`
 	EffectivePriceCents  int64    `json:"effective_price_cents"`
 	Currency             string   `json:"currency"` // of the price; empty if no group has one
 	Features             []string `json:"features"` // sorted, never nil
@@ -112,6 +117,7 @@ func (s *MemoryStore) policyFor(userID string) GroupPolicy {
 		out.HideBilling = out.HideBilling || squad.HideBillingUI
 		out.UnlimitedWhileMember = out.UnlimitedWhileMember || squad.UnlimitedWhileMember
 		out.DiscountPct = max(out.DiscountPct, squad.DiscountPct)
+		out.GraceDays = max(out.GraceDays, squad.GraceDays)
 		if p := squad.MonthlyPriceCents; p > 0 && (price == 0 || p < price) {
 			price, out.Currency = p, squad.Currency
 		}

@@ -498,7 +498,14 @@ function NodeDetails({ node, snapshot }: { node: ClusterNode; snapshot: Topology
         },
         { key: 'role', label: t('Role'), children: t(ROLE_LABELS[node.role]) },
         { key: 'country', label: t('Country'), children: node.country_code || '—' },
-        { key: 'address', label: t('Address'), children: node.address || '—' },
+        {
+          key: 'address',
+          label: t('Address'),
+          children:
+            node.address && node.remote_ip && node.address !== node.remote_ip
+              ? `${node.address} (${node.remote_ip})`
+              : node.address || node.remote_ip || '—',
+        },
         ...(aiExit ? [{ key: 'ai', label: t('AI domains'), children: t(aiText(aiExit)) }] : []),
         ...(warp ? [{ key: 'warp', label: 'WARP', children: t(warpText(warp)) }] : []),
         ...(homes.length > 0

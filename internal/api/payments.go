@@ -150,12 +150,15 @@ func (s *server) resetMonthlyTraffic(w http.ResponseWriter, r *http.Request) {
 // pay, as their expiry does not mean a missing payment, and members of a group that suspends the
 // expiry or frees them from paying: the move would also take them out of that group.
 func (s *MemoryStore) downgradeDue(u *User) bool {
-	if u.IsFreePlan || u.IsNonPaying || u.Status == StatusDisabled || u.ExpireAt == nil ||
-		s.now().Before(addDays(*u.ExpireAt, u.GraceDays)) {
+	if u.IsFreePlan || u.IsNonPaying || u.Status == StatusDisabled || u.ExpireAt == nil {
 		return false
 	}
 	policy := s.policyFor(u.ID)
-	return !policy.UnlimitedWhileMember && !policy.BillingExempt
+	if policy.UnlimitedWhileMember || policy.BillingExempt {
+		return false
+	}
+	graceDays := max(u.GraceDays, policy.GraceDays)
+	return !s.now().Before(addDays(*u.ExpireAt, graceDays))
 }
 
 // downgradeAll moves all users whose time is over to the free plan. It requires s.mu to be

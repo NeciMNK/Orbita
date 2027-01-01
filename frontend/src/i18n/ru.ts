@@ -1158,7 +1158,12 @@ export const ru = {
   'Free plan is perpetual (no expiry date). Limit usage by monthly traffic, speed tier, or both.':
     'Бесплатный тариф бессрочный (срок действия не ограничен). Ограничивайте его трафиком в месяц, классом скорости или обоими параметрами сразу.',
   'Free plan saved': 'Бесплатный тариф сохранён',
+  'Extra days after expiry before lockout or downgrade to the free plan':
+    'Дополнительные дни после окончания срока до блокировки или перевода на бесплатный тариф',
+  'Grace period (days)': 'Отсрочка платежа (дн.)',
+  'Grace {days}d': 'Отсрочка {days} дн.',
   'Monthly traffic limit (GiB)': 'Трафик в месяц (ГиБ)',
+  'Payment grace period': 'Отсрочка платежа',
   Perpetual: 'Бессрочно',
   'If this is off, they are locked out until they pay. Grace days still apply.':
     'Если выключено, доступ закрывается до оплаты. Дни отсрочки действуют в любом случае.',

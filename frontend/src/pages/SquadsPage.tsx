@@ -29,6 +29,7 @@ const FEATURES: Record<string, MessageKey> = {
   home_networks: 'Home networks',
   speed_boost: 'Speed boost',
   unlimited_traffic: 'Unlimited traffic',
+  payment_grace: 'Payment grace period',
   server_infra: 'Server infrastructure',
 };
 
@@ -38,6 +39,7 @@ interface SquadForm {
   price?: number | null;
   currency?: string;
   discount_pct?: number | null;
+  grace_days?: number | null;
   billing_exempt: boolean;
   hide_billing_ui: boolean;
   unlimited_while_member: boolean;
@@ -53,6 +55,7 @@ const NEW_SQUAD: Partial<SquadForm> = {
   price: 0,
   currency: 'RUB',
   discount_pct: 0,
+  grace_days: 0,
   billing_exempt: false,
   hide_billing_ui: false,
   unlimited_while_member: false,
@@ -96,6 +99,7 @@ function SquadModal({ squad, presets, users, hosts, onClose, onSaved }: SquadMod
       monthly_price_cents: toCents(values.price ?? 0),
       currency: values.currency ?? '',
       discount_pct: values.discount_pct ?? 0,
+      grace_days: values.grace_days ?? 0,
       billing_exempt: values.billing_exempt,
       hide_billing_ui: values.hide_billing_ui,
       unlimited_while_member: values.unlimited_while_member,
@@ -181,6 +185,15 @@ function SquadModal({ squad, presets, users, hosts, onClose, onSaved }: SquadMod
           <Col xs={12} md={8}>
             <Form.Item name="discount_pct" label={t('Discount')}>
               <InputNumber min={0} max={100} precision={0} suffix="%" style={{ width: '100%' }} />
+            </Form.Item>
+          </Col>
+          <Col xs={24} md={8}>
+            <Form.Item
+              name="grace_days"
+              label={t('Grace period (days)')}
+              extra={t('Extra days after expiry before lockout or downgrade to the free plan')}
+            >
+              <InputNumber min={0} max={3650} precision={0} style={{ width: '100%' }} />
             </Form.Item>
           </Col>
           <Col xs={24} md={8}>
@@ -277,6 +290,7 @@ function PolicyTags({ squad }: { squad: Squad }) {
       {squad.grants_trusted && <Tag color="green">{t('Trusted')}</Tag>}
       {squad.bound_host_ids.length > 0 && <Tag>{t('Connections: {count}', { count: squad.bound_host_ids.length })}</Tag>}
       {squad.discount_pct > 0 && <Tag color="gold">{t('Discount {percent}%', { percent: squad.discount_pct })}</Tag>}
+      {squad.grace_days > 0 && <Tag color="orange">{t('Grace {days}d', { days: squad.grace_days })}</Tag>}
     </Flex>
   );
 }
