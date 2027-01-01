@@ -7,6 +7,7 @@ Organize all panel and Xray settings into clean, collapsible sidebar submenus wi
 ## 2. Sidebar Navigation Redesign (`frontend/src/App.tsx`)
 
 - **Top header:** `<OrbitaLogo />` + collapse/pin button + `RU / EN` toggle + `Поиск... Ctrl+K` search input.
+- **Collapsing:** the arrow button switches between pinned and unpinned; the choice is kept in `localStorage`. An unpinned sidebar is a narrow rail. While the pointer is over it or the keyboard focus is inside it, it opens as an overlay above the page with full labels and submenus; the content does not move.
 - **Main items:** Дашборд, Входящие / Подключения, Клиенты, Группы, Финансы, Трафик по периодам, Узлы, Топология, Маршрутизация и Домены ИИ, Домашние сети.
 - **Collapsible submenu «Настройки панели»** (Ant Design Menu `children`, supports deep hash links like `#settings/panel`, `#settings/import`):
   1. `Панель` — GitHub updates + Panel Outbound Proxy + Edge Proxy (443/80)

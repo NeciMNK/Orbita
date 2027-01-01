@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"net/http"
 
+	"github.com/NeciMNK/orbita/internal/pqcrypto"
 	"github.com/NeciMNK/orbita/internal/sniscan"
 )
 
@@ -179,12 +180,71 @@ func (s *MemoryStore) unusedPort() int {
 	return int(port)
 }
 
+// Values of "type" in a request for post-quantum keys.
+const (
+	keyTypeVLESS   = "vless_pq"
+	keyTypeMLDSA65 = "mldsa65"
+)
+
+// generatedPQKeys is the GeneratedPQKeys schema of api/openapi.yaml. The names equal those of the
+// inbound document, so that clients can copy the values as they are.
+type generatedPQKeys struct {
+	Type                 string `json:"type"`
+	VLESSDecryption      string `json:"vless_decryption,omitempty"`
+	VLESSEncryption      string `json:"vless_encryption,omitempty"`
+	RealityMLDSA65Seed   string `json:"reality_mldsa65_seed,omitempty"`
+	RealityMLDSA65Verify string `json:"reality_mldsa65_verify,omitempty"`
+}
+
+// newGeneratedPQKeys returns a fresh pair of the given type. rtt is for keyTypeVLESS only.
+func newGeneratedPQKeys(keyType, rtt string) (generatedPQKeys, error) {
+	keys := generatedPQKeys{Type: keyType}
+	if keyType != keyTypeVLESS && rtt != "" {
+		return generatedPQKeys{}, errors.New("rtt is only allowed for type vless_pq")
+	}
+	switch keyType {
+	case keyTypeVLESS:
+		// "600s" names the same setup from the view of the server: it issues tickets for 600
+		// seconds, with which clients resume in 0-RTT mode.
+		if rtt == "" || rtt == "600s" {
+			rtt = pqcrypto.RTT0
+		}
+		pair, err := pqcrypto.GenerateVLESS(rtt)
+		if err != nil {
+			return generatedPQKeys{}, errors.New("rtt must be 0rtt, 1rtt or 600s")
+		}
+		keys.VLESSDecryption, keys.VLESSEncryption = pair.Decryption, pair.Encryption
+	case keyTypeMLDSA65:
+		keys.RealityMLDSA65Seed, keys.RealityMLDSA65Verify = pqcrypto.GenerateMLDSA65()
+	default:
+		return generatedPQKeys{}, errors.New("type must be vless_pq or mldsa65")
+	}
+	return keys, nil
+}
+
+// generateKeys returns either the defaults of a protocol or, if the request has a type, one
+// post-quantum key pair.
 func (s *server) generateKeys(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Protocol string `json:"protocol"`
 		Method   string `json:"method"` // Shadowsocks only
+		Type     string `json:"type"`
+		RTT      string `json:"rtt"` // vless_pq only
 	}
 	if !s.readJSON(w, r, &req) {
+		return
+	}
+	if req.Type != "" {
+		if req.Protocol != "" || req.Method != "" {
+			s.writeError(w, http.StatusBadRequest, "type cannot be combined with protocol or method")
+			return
+		}
+		keys, err := newGeneratedPQKeys(req.Type, req.RTT)
+		if err != nil {
+			s.writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.writeJSON(w, http.StatusOK, keys)
 		return
 	}
 	keys, ok := newGeneratedKeys(req.Protocol, req.Method)

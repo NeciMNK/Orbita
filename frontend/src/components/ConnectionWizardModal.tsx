@@ -47,6 +47,7 @@ import {
 import type { JsonSchema } from '../schema/jsonSchema';
 import { isFQDN, isIPAddress, nameRules, textRule } from '../validation';
 import { CodeBlock } from './CodeBlock';
+import { PostQuantumFields } from './PostQuantumFields';
 import { RealityTargetField } from './RealityTargetField';
 import { RelayFields } from './RelayFields';
 import { SchemaProperties } from './SchemaField';
@@ -95,7 +96,7 @@ function tabOf(path: FieldPath): TabKey {
   const [root, field, child] = path;
   if (root !== 'inbound' || field === 'tag' || field === 'listen_port') return 'basic';
   if (field === 'network' || field === 'transport_params') return 'stream';
-  if (field === 'flow' || (field === 'settings' && child !== 'certificates')) return 'protocol';
+  if (field === 'flow' || field === 'vless_decryption' || field === 'vless_encryption' || (field === 'settings' && child !== 'certificates')) return 'protocol';
   return field === 'sniffing' ? 'sniffing' : 'security';
 }
 
@@ -547,6 +548,10 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
           />
         </Form.Item>
       )}
+      {schema?.properties?.vless_encryption && (
+        // Remount on a protocol change, which also discards the keys.
+        <PostQuantumFields key={`vless-${protocol}`} kind="vless" inbound={inbound} rule={schemaRule} />
+      )}
       {!hasXrayStream && settingsSchema && schema && (
         <>
           {(keys?.secret || keys?.private_key || settingsSchema.properties?.method) && (
@@ -807,6 +812,7 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
               {regenerateButton(['reality'], t('Private key'))}
             </Space.Compact>
           </Form.Item>
+          <PostQuantumFields key={`reality-${protocol}`} kind="reality" inbound={inbound} rule={schemaRule} />
         </>
       )}
     </>

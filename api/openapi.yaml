@@ -1803,8 +1803,10 @@ paths:
                 $ref: "#/components/schemas/Error"
   /tools/generate-keys:
     post:
-      summary: Generate random defaults for a new inbound (owner and operator)
-      description: Nothing is stored. The response contains secrets.
+      summary: Generate random defaults for a new inbound, or post-quantum keys (owner and operator)
+      description: |
+        Nothing is stored. The response contains secrets. Send `protocol` for the defaults of a
+        protocol, or `type` for a single post-quantum key pair, but not both.
       operationId: generateKeys
       parameters:
         - $ref: "#/components/parameters/CSRFToken"
@@ -1813,22 +1815,40 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [protocol]
-              properties:
-                protocol:
-                  type: string
-                  description: ID of a built-in protocol
-                method:
-                  type: string
-                  description: Shadowsocks method, which decides about the key length
+              oneOf:
+                - type: object
+                  required: [protocol]
+                  properties:
+                    protocol:
+                      type: string
+                      description: ID of a built-in protocol
+                    method:
+                      type: string
+                      description: Shadowsocks method, which decides about the key length
+                - type: object
+                  required: [type]
+                  properties:
+                    type:
+                      type: string
+                      enum: [vless_pq, mldsa65]
+                      description: VLESS encryption (ML-KEM-768 + X25519), or the Reality signature (ML-DSA-65)
+                    rtt:
+                      type: string
+                      enum: [0rtt, 1rtt, 600s]
+                      default: 0rtt
+                      description: |
+                        For `vless_pq` only. How clients connect: `0rtt` resumes earlier sessions
+                        without a round trip, `1rtt` always makes a full handshake. `600s`, the
+                        ticket lifetime that the server string always has, is an alias of `0rtt`.
       responses:
         "200":
           description: Fresh values
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GeneratedKeys"
+                oneOf:
+                  - $ref: "#/components/schemas/GeneratedKeys"
+                  - $ref: "#/components/schemas/GeneratedPQKeys"
         "400":
           $ref: "#/components/responses/BadRequest"
   /tools/scan-sni:
@@ -4284,6 +4304,26 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/EdgeProxyProblem"
+    GeneratedPQKeys:
+      type: object
+      description: One post-quantum key pair. The names equal those of the inbound document.
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [vless_pq, mldsa65]
+        vless_decryption:
+          type: string
+          description: Secret of the server
+        vless_encryption:
+          type: string
+          description: For clients
+        reality_mldsa65_seed:
+          type: string
+          description: Secret of the server, 32 bytes in base64url
+        reality_mldsa65_verify:
+          type: string
+          description: For clients, 1952 bytes in base64url
     GeneratedKeys:
       type: object
       description: Only the fields that the protocol uses are present.
@@ -5139,8 +5179,14 @@ components:
         inbound:
           type: object
           description: Summary of the inbound without key material
-          required: [node_id, tag, protocol, listen_port, network, security]
+          required: [node_id, tag, protocol, listen_port, network, security, pq_encryption, pq_signature]
           properties:
+            pq_encryption:
+              type: boolean
+              description: Whether VLESS encryption with ML-KEM-768 is on
+            pq_signature:
+              type: boolean
+              description: Whether Reality also signs with ML-DSA-65
             node_id:
               type: [string, "null"]
               format: uuid
@@ -5213,6 +5259,33 @@ components:
             node. `protocol` selects the driver, whose `settings_schema` from
             `listProtocols` describes the other properties.
           properties:
+            vless_decryption:
+              type: string
+              writeOnly: true
+              description: |
+                VLESS only. Server side of the post-quantum encryption,
+                `mlkem768x25519plus.<mode>.<ticket lifetime>.<private key>`. Empty or `none`
+                means off; otherwise `vless_encryption` is required and must match.
+            vless_encryption:
+              type: string
+              writeOnly: true
+              description: |
+                VLESS only. Client side, `mlkem768x25519plus.<mode>.<0rtt|1rtt>.<public key>`
+            reality_mldsa65_seed:
+              type: string
+              writeOnly: true
+              pattern: "^([A-Za-z0-9_-]{43})?$"
+              description: |
+                Reality only. Secret seed of the additional ML-DSA-65 signature. The certificate
+                of `reality_target` must be longer than 3500 bytes.
+            reality_mldsa65_verify:
+              type: string
+              writeOnly: true
+              maxLength: 2603
+              pattern: "^[A-Za-z0-9_-]*$"
+              description: |
+                Reality only. Public key that belongs to the seed. Clients that know it refuse a
+                server without a valid signature.
             protocol:
               type: string
             node_id:

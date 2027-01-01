@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/NeciMNK/orbita/internal/pqcrypto"
 	"github.com/NeciMNK/orbita/internal/protocol"
 	"github.com/NeciMNK/orbita/internal/routingpreset"
 )
@@ -172,6 +173,7 @@ type endpoint struct {
 	port        int
 	credential  string // VLESS UUID or Trojan password
 	flow        string
+	encryption  string // VLESS encryption; empty if off
 	network     string // "tcp", "ws" or "xhttp"
 	security    string // "tls", "reality" or "none"
 	sni         string
@@ -194,8 +196,9 @@ func parseEndpoint(raw json.RawMessage) (endpoint, error) {
 				Address string `json:"address"`
 				Port    int    `json:"port"`
 				Users   []struct {
-					ID   string `json:"id"`
-					Flow string `json:"flow"`
+					ID         string `json:"id"`
+					Flow       string `json:"flow"`
+					Encryption string `json:"encryption"`
 				} `json:"users"`
 			} `json:"vnext"`
 			Servers []struct {
@@ -234,7 +237,12 @@ func parseEndpoint(raw json.RawMessage) (endpoint, error) {
 	switch vnext, servers := doc.Settings.VNext, doc.Settings.Servers; {
 	case len(vnext) == 1 && len(vnext[0].Users) == 1:
 		e.address, e.port = vnext[0].Address, vnext[0].Port
-		e.credential, e.flow = vnext[0].Users[0].ID, vnext[0].Users[0].Flow
+		user := vnext[0].Users[0]
+		e.credential, e.flow = user.ID, user.Flow
+		// VMess calls its cipher "encryption", too.
+		if e.protocol == "vless" && pqcrypto.Enabled(user.Encryption) {
+			e.encryption = user.Encryption
+		}
 	case len(servers) == 1:
 		e.address, e.port, e.credential = servers[0].Address, servers[0].Port, servers[0].Password
 	default:
@@ -345,10 +353,15 @@ func buildPlan(
 
 // portable returns the part of the plan usable by Sing-box and Clash.
 func (p plan) portable() plan {
+	return p.only(endpoint.portable)
+}
+
+// only returns the plan with the hosts whose endpoint is usable.
+func (p plan) only(usable func(endpoint) bool) plan {
 	filter := func(nodes []*node) []*node {
 		var out []*node
 		for _, n := range nodes {
-			if n.endpoint.portable() {
+			if usable(n.endpoint) {
 				out = append(out, n)
 			}
 		}

@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/NeciMNK/orbita/internal/pqcrypto"
 )
 
 var (
@@ -69,11 +71,27 @@ type Inbound struct {
 	// RealitySpiderX is the path that Reality clients request first when they meet the real
 	// target instead of the proxy. Only clients use it; empty leaves the choice to them.
 	RealitySpiderX string `json:"reality_spider_x,omitempty"`
+	// RealityMLDSA65Seed makes Reality sign its certificate with ML-DSA-65 as well. It is a secret
+	// of the server; empty means off.
+	RealityMLDSA65Seed string `json:"reality_mldsa65_seed,omitempty"`
+	// RealityMLDSA65Verify is the public key for that signature. Clients that receive it refuse a
+	// server without a valid signature. It needs the seed.
+	RealityMLDSA65Verify string `json:"reality_mldsa65_verify,omitempty"`
+	// VLESSDecryption (server, secret) and VLESSEncryption (clients) switch on the post-quantum
+	// encryption of VLESS. They are only valid as a pair; empty or "none" means off.
+	VLESSDecryption string `json:"vless_decryption,omitempty"`
+	VLESSEncryption string `json:"vless_encryption,omitempty"`
 	// Sniffing lets Xray recover domain names from the traffic of users; nil means off.
 	Sniffing *Sniffing       `json:"sniffing,omitempty"`
 	SNIPool  []string        `json:"sni_pool,omitempty"`
 	Settings json.RawMessage `json:"settings,omitempty"`
 	Enabled  bool            `json:"enabled,omitempty"`
+}
+
+// PostQuantum reports whether the inbound uses VLESS encryption or the ML-DSA-65 signature of
+// Reality.
+func (in Inbound) PostQuantum() (vlessEncryption, realitySignature bool) {
+	return pqcrypto.Enabled(in.VLESSEncryption), in.Security == securityReality && in.RealityMLDSA65Seed != ""
 }
 
 // Sniffing selects the protocols in which Xray looks for the destination domain.

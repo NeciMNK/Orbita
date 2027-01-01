@@ -37,6 +37,7 @@ type ProtocolDriver interface {
   - Wildcards (`*`) inside Reality `sni_pool` (stock Xray Reality matches exact `serverNames` only).
   - Non-empty `sni_pool` on `WS + TLS` inbounds.
   - Conflicting `maxConcurrency` and `maxConnections` inside `transport_params.client.xmux`.
+  - Post-quantum fields that are malformed, incomplete, or do not match each other, see `spec/features/post-quantum-encryption.md`.
 - Server config rendering for `XHTTP` must never emit client-only `extra.xmux` fields into the server JSON.
 
 ## 5. Rules for Protocols without Xray Stream Settings

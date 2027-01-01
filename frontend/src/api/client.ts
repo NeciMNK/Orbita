@@ -243,6 +243,10 @@ export interface InboundInfo {
   listen_port: number;
   network: string;
   security: string;
+  /** VLESS encryption with ML-KEM-768 is on. */
+  pq_encryption: boolean;
+  /** Reality also signs with ML-DSA-65. */
+  pq_signature: boolean;
 }
 
 export interface Host {
@@ -1101,6 +1105,25 @@ export interface GeneratedKeys {
   obfuscation?: Record<string, number>;
 }
 
+/**
+ * How VLESS clients connect: by resuming an earlier session without a round trip, or always with a
+ * full handshake.
+ */
+export type VLESSRTT = '0rtt' | '1rtt';
+
+export type GeneratePQKeysRequest = { type: 'vless_pq'; rtt: VLESSRTT } | { type: 'mldsa65' };
+
+/** One post-quantum key pair, under the names of the inbound document. */
+export interface GeneratedPQKeys {
+  type: GeneratePQKeysRequest['type'];
+  /** Secret of the server. */
+  vless_decryption?: string;
+  vless_encryption?: string;
+  /** Secret of the server. */
+  reality_mldsa65_seed?: string;
+  reality_mldsa65_verify?: string;
+}
+
 /** Whether a site can serve as Reality target. */
 export interface SNIScanResult {
   /** host:port */
@@ -1816,6 +1839,11 @@ export function resetMonthlyTraffic(): Promise<TrafficResetResult> {
 /** Returns fresh secrets, which the server does not store. */
 export function generateKeys(body: GenerateKeysRequest): Promise<GeneratedKeys> {
   return post<GeneratedKeys>('/tools/generate-keys', body);
+}
+
+/** Returns a fresh post-quantum key pair, which the server does not store. */
+export function generatePQKeys(body: GeneratePQKeysRequest): Promise<GeneratedPQKeys> {
+  return post<GeneratedPQKeys>('/tools/generate-keys', body);
 }
 
 /** Tests one site from the panel. The port defaults to 443. */

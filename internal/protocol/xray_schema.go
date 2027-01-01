@@ -69,6 +69,20 @@ func xrayInboundSchema(title, extraProperties, extraRules string) []byte {
       "description": "First path that clients request from the camouflage site",
       "pattern": "^/[^#\\s]*$"
     },
+    "reality_mldsa65_seed": {
+      "type": "string",
+      "title": "Reality ML-DSA-65 seed (server)",
+      "description": "Adds a post-quantum signature to the certificate. The certificate of the target must be longer than 3500 bytes",
+      "writeOnly": true,
+      "pattern": "^([A-Za-z0-9_-]{43})?$"
+    },
+    "reality_mldsa65_verify": {
+      "type": "string",
+      "title": "Reality ML-DSA-65 verify key (client)",
+      "description": "With it, clients refuse a server without a valid signature",
+      "maxLength": 2603,
+      "pattern": "^[A-Za-z0-9_-]*$"
+    },
     "sniffing": {
       "type": "object",
       "title": "Sniffing",

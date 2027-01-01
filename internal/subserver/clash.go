@@ -120,6 +120,9 @@ func newClashProxy(n *node) yamlMap {
 		if n.flow != "" {
 			proxy = append(proxy, yamlField{"flow", n.flow})
 		}
+		if n.encryption != "" {
+			proxy = append(proxy, yamlField{"encryption", n.encryption})
+		}
 	}
 	if len(n.alpn) > 0 {
 		proxy = append(proxy, yamlField{"alpn", yamlList(n.alpn)})

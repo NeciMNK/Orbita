@@ -72,8 +72,12 @@ func checkPlainInbound(in Inbound, protocolID, security string, networks []strin
 		return errors.New("transport_params: not supported")
 	}
 	if in.RealityTarget != "" || in.RealityXver != 0 || in.RealityPrivateKey != "" || in.RealityPublicKey != "" ||
-		len(in.RealityShortIDs) > 0 || in.RealityFingerprint != "" || in.RealitySpiderX != "" || len(in.SNIPool) > 0 {
+		len(in.RealityShortIDs) > 0 || in.RealityFingerprint != "" || in.RealitySpiderX != "" || len(in.SNIPool) > 0 ||
+		in.RealityMLDSA65Seed != "" || in.RealityMLDSA65Verify != "" {
 		return errors.New("reality settings and sni_pool are not supported")
+	}
+	if in.VLESSDecryption != "" || in.VLESSEncryption != "" {
+		return errors.New("vless_decryption and vless_encryption: only supported by vless")
 	}
 	if in.Sniffing != nil {
 		return errors.New("sniffing: not supported")

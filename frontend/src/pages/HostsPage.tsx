@@ -9,7 +9,7 @@ import { Alert, App, Button, Card, Flex, Form, Input, Modal, Popconfirm, Space, 
 import type { TableProps } from 'antd';
 import { useState } from 'react';
 import { deleteHost, errorMessage, listHosts, listNodes, listProtocols, swapRelayIP, updateHostAccess } from '../api/client';
-import type { Host } from '../api/client';
+import type { Host, InboundInfo } from '../api/client';
 import { AccessPolicyModal, AccessTag } from '../components/AccessPolicyModal';
 import { ConnectionWizardModal } from '../components/ConnectionWizardModal';
 import { LoadError } from '../components/LoadError';
@@ -74,6 +74,21 @@ function SwapRelayModal({ host, onClose }: SwapRelayModalProps) {
         </Form>
       </Flex>
     </Modal>
+  );
+}
+
+/** Marks an inbound with post-quantum protection; the tooltip tells which. */
+function PostQuantumTag({ inbound }: { inbound: InboundInfo }) {
+  const { t } = useI18n();
+  const parts = [
+    inbound.pq_encryption && t('VLESS encryption (ML-KEM-768)'),
+    inbound.pq_signature && t('Reality signature (ML-DSA-65)'),
+  ].filter(Boolean);
+  if (parts.length === 0) return null;
+  return (
+    <Tooltip title={`${t('Post-quantum encryption')}: ${parts.join(', ')}`}>
+      <Tag color="cyan">PQ</Tag>
+    </Tooltip>
   );
 }
 
@@ -145,9 +160,12 @@ export function HostsPage() {
       render: (_, { inbound }) => (
         <Flex vertical>
           {inbound.node_id ? t('{tag} on {node}', { tag: inbound.tag, node: nodeName(inbound.node_id) }) : inbound.tag}
-          <Typography.Text type="secondary">
-            {inbound.protocol} / {inbound.network} / {inbound.security}
-          </Typography.Text>
+          <Space size={4}>
+            <Typography.Text type="secondary">
+              {inbound.protocol} / {inbound.network} / {inbound.security}
+            </Typography.Text>
+            <PostQuantumTag inbound={inbound} />
+          </Space>
         </Flex>
       ),
     },

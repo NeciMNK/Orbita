@@ -1,7 +1,8 @@
 // Application shell: resolves the session, then shows either the login page or the navigation
 // with the selected page. The sidebar has the pages, two collapsible submenus whose items are
 // sections of a page (navigation.tsx) or, in the settings, a page of its own, and a footer that
-// stays visible. The session state follows the API: any 401 response returns the user to
+// stays visible. It is either pinned open or a narrow rail that opens above the page while it is in
+// use, so that the page never moves under the pointer. The session state follows the API: any 401 response returns the user to
 // the login page. The language wraps everything, so that the login page and the components of Ant
 // Design follow it as well.
 import {
@@ -15,11 +16,11 @@ import {
   GithubOutlined,
   GlobalOutlined,
   HomeOutlined,
+  LeftOutlined,
   LogoutOutlined,
-  MenuFoldOutlined,
   NodeIndexOutlined,
-  PushpinOutlined,
   ReadOutlined,
+  RightOutlined,
   SearchOutlined,
   SettingOutlined,
   TeamOutlined,
@@ -84,6 +85,10 @@ import { UsersPage } from './pages/UsersPage';
 import { XrayConfigPage } from './pages/XrayConfigPage';
 
 const COLLAPSED_KEY = 'orbita_sidebar_collapsed';
+const SIDEBAR_WIDTH = 270;
+const RAIL_WIDTH = 80;
+/** Above the page, but below the dialogs and popups of Ant Design, which start at 1000. */
+const SIDEBAR_Z_INDEX = 100;
 /** Menu key of an action, unlike the others, which are pages. */
 const LOGOUT_KEY = 'logout';
 /** A bit longer than the animation with which a submenu opens. */
@@ -267,7 +272,11 @@ function Shell({ session, onLoggedOut }: ShellProps) {
   const { t, tx } = useI18n();
   const { message } = AntApp.useApp();
   const [loggingOut, setLoggingOut] = useState(false);
+  // Collapsed means not pinned: the page then only leaves room for the rail.
   const [collapsed, setCollapsed] = useState(storedCollapsed);
+  /** Whether an unpinned sidebar is open for now, because of the pointer or the keyboard. */
+  const [peeking, setPeeking] = useState(false);
+  const expanded = !collapsed || peeking;
   const [searching, setSearching] = useState(false);
   const hash = useHash();
   const pages = (isScoped(session) ? SCOPED_PAGES : PAGES).filter((item) => !item.privileged || canWrite(session));
@@ -319,6 +328,8 @@ function Shell({ session, onLoggedOut }: ShellProps) {
   const toggleSidebar = () => {
     storeCollapsed(!collapsed);
     setCollapsed(!collapsed);
+    // Close at once, although the pointer is still on the button. Entering again reopens it.
+    setPeeking(false);
   };
 
   const paletteItems: PaletteItem[] = pages.flatMap(({ key, label, icon, settings = [], sections, keywords, place }) => [
@@ -359,35 +370,60 @@ function Shell({ session, onLoggedOut }: ShellProps) {
     .filter(({ place }) => place === 'settings')
     .map(({ key, label, icon }) => ({ key, label: t(label), icon }));
 
-  const toggleLabel = collapsed ? t('Pin the sidebar open') : t('Collapse the sidebar');
+  const toggleLabel = collapsed ? t('Pin sidebar open') : t('Collapse sidebar');
 
   return (
-    <Layout style={{ minHeight: '100vh' }}>
+    <Layout hasSider style={{ minHeight: '100vh' }}>
+      {/* Reserves the space of the sidebar, which is fixed. Hovering changes only the sidebar. */}
+      <div
+        aria-hidden
+        style={{ flex: 'none', width: collapsed ? RAIL_WIDTH : SIDEBAR_WIDTH, transition: 'width 0.2s' }}
+      />
       <Layout.Sider
-        width={270}
-        collapsed={collapsed}
+        width={SIDEBAR_WIDTH}
+        collapsedWidth={RAIL_WIDTH}
+        collapsed={!expanded}
         breakpoint="lg"
         // Not stored: a narrow window must not change the choice for wide ones.
         onBreakpoint={(narrow) => setCollapsed(narrow || storedCollapsed())}
-        style={{ position: 'sticky', top: 0, height: '100vh' }}
+        onMouseEnter={() => setPeeking(true)}
+        onMouseLeave={() => setPeeking(false)}
+        // The same for the keyboard. Focus from a click, or given back by the browser when its
+        // window becomes active, must not open the sidebar.
+        onFocus={(event) => {
+          if (event.target.matches(':focus-visible')) setPeeking(true);
+        }}
+        onBlur={(event) => {
+          // relatedTarget is null if the window lost the focus or the pointer hit empty space.
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setPeeking(false);
+        }}
+        style={{
+          position: 'fixed',
+          insetBlock: 0,
+          insetInlineStart: 0,
+          height: '100vh',
+          zIndex: SIDEBAR_Z_INDEX,
+          boxShadow: collapsed && peeking ? '6px 0 24px rgba(0, 0, 0, 0.45)' : undefined,
+        }}
       >
         {/* Only the menu scrolls, so that search and footer stay in reach on low screens. */}
-        <Flex vertical style={{ height: '100%' }}>
+        {/* The full labels are there before the animation ends, and must not stick out until then. */}
+        <Flex vertical style={{ height: '100%', overflow: 'hidden' }}>
           <Flex
-            vertical={collapsed}
+            vertical={!expanded}
             align="center"
-            justify={collapsed ? 'center' : 'space-between'}
+            justify={expanded ? 'space-between' : 'center'}
             gap="small"
-            style={{ padding: collapsed ? '16px 8px' : 16 }}
+            style={{ padding: expanded ? 16 : '16px 8px' }}
           >
-            <OrbitaLogo size={32} wordmark={!collapsed} />
+            <OrbitaLogo size={32} wordmark={expanded} />
             <LanguageSwitcher size="small" />
             <Tooltip title={toggleLabel} placement="right">
               <Button
                 type="text"
-                icon={collapsed ? <PushpinOutlined /> : <MenuFoldOutlined />}
+                icon={collapsed ? <RightOutlined /> : <LeftOutlined />}
                 aria-label={toggleLabel}
-                aria-expanded={!collapsed}
+                aria-expanded={expanded}
                 onClick={toggleSidebar}
               />
             </Tooltip>
@@ -400,7 +436,7 @@ function Shell({ session, onLoggedOut }: ShellProps) {
               aria-keyshortcuts="Control+K Meta+K"
               onClick={() => setSearching(true)}
             >
-              {!collapsed && (
+              {expanded && (
                 <Flex justify="space-between" style={{ flex: 1 }}>
                   <span>{t('Search...')}</span>
                   <Typography.Text type="secondary">Ctrl+K</Typography.Text>
@@ -423,8 +459,12 @@ function Shell({ session, onLoggedOut }: ShellProps) {
               theme="dark"
               mode="inline"
               selectedKeys={[selected]}
-              // The collapsed menu shows submenus as popups and must control them itself.
-              {...(collapsed ? {} : { openKeys: openMenus, onOpenChange: setOpenMenus })}
+              // The rail shows no submenus: using it opens the sidebar. The menu reports that they
+              // close when it collapses; ignoring that keeps them open for the next time.
+              openKeys={expanded ? openMenus : []}
+              onOpenChange={(keys) => {
+                if (expanded) setOpenMenus(keys);
+              }}
               items={pages
                 .filter(({ place }) => place === undefined)
                 .map(({ key, label, icon, sections }) => ({
@@ -459,7 +499,7 @@ function Shell({ session, onLoggedOut }: ShellProps) {
                 else navigate(key);
               }}
             />
-            <VersionLink collapsed={collapsed} />
+            <VersionLink collapsed={!expanded} />
           </div>
         </Flex>
       </Layout.Sider>

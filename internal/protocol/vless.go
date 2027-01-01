@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+
+	"github.com/NeciMNK/orbita/internal/pqcrypto"
 )
 
 const (
@@ -34,7 +36,20 @@ func (VLESS) RuntimeKind() RuntimeKind { return RuntimeXrayNative }
 // SettingsJSONSchema implements ProtocolDriver.
 func (VLESS) SettingsJSONSchema() []byte {
 	return xrayInboundSchema("VLESS inbound", `,
-    "flow": {"type": "string", "title": "Flow", "enum": ["", "xtls-rprx-vision"], "default": ""}`, `,
+    "flow": {"type": "string", "title": "Flow", "enum": ["", "xtls-rprx-vision"], "default": ""},
+    "vless_decryption": {
+      "type": "string",
+      "title": "VLESS decryption (server)",
+      "description": "Contains the private key. Empty or none switches the encryption off",
+      "writeOnly": true,
+      "pattern": "^(none|mlkem768x25519plus\\.(native|xorpub|random)\\.[0-9]+(-[0-9]+)?s(\\.[0-9]+-[0-9]+-[0-9]+)*\\.[A-Za-z0-9_-]+)?$"
+    },
+    "vless_encryption": {
+      "type": "string",
+      "title": "VLESS encryption (client)",
+      "description": "Counterpart of the decryption; subscriptions contain it",
+      "pattern": "^(none|mlkem768x25519plus\\.(native|xorpub|random)\\.[01]rtt(\\.[0-9]+-[0-9]+-[0-9]+)*\\.[A-Za-z0-9_-]+)?$"
+    }`, `,
     {
       "if": {"required": ["flow"], "properties": {"flow": {"const": "xtls-rprx-vision"}}},
       "then": {"properties": {"network": {"enum": ["tcp", "raw"]}, "security": {"enum": ["tls", "reality"]}}}
@@ -64,11 +79,22 @@ func checkVLESS(in Inbound) (*xrayInbound, error) {
 	default:
 		return nil, fmt.Errorf("vless: flow: unsupported value %q", in.Flow)
 	}
+	if err := pqcrypto.CheckVLESS(in.VLESSDecryption, in.VLESSEncryption); err != nil {
+		return nil, fmt.Errorf("vless: %w", err)
+	}
 	x, err := checkXrayInbound(in, vlessID)
 	if err != nil {
 		return nil, fmt.Errorf("vless: %w", err)
 	}
 	return x, nil
+}
+
+// orNone spells out that VLESS encryption is off, because Xray refuses an empty value.
+func orNone(s string) string {
+	if s == "" {
+		return pqcrypto.None
+	}
+	return s
 }
 
 // RenderServerConfig implements ProtocolDriver. It returns one Xray inbound
@@ -93,7 +119,7 @@ func (VLESS) RenderServerConfig(in Inbound, users []UserCredential) ([]byte, err
 		}
 		clients = append(clients, client)
 	}
-	return x.renderServer(vlessID, map[string]any{"clients": clients, "decryption": "none"})
+	return x.renderServer(vlessID, map[string]any{"clients": clients, "decryption": orNone(x.VLESSDecryption)})
 }
 
 // RenderClient implements ProtocolDriver for the xray and uri formats.
@@ -110,8 +136,9 @@ func (VLESS) RenderClient(host Host, user UserCredential, format SubFormat) (*Cl
 		return nil, fmt.Errorf("vless: %w", err)
 	}
 
-	account := map[string]any{"id": user.UUID, "encryption": "none"}
-	query := map[string]string{"encryption": "none"}
+	encryption := orNone(x.VLESSEncryption)
+	account := map[string]any{"id": user.UUID, "encryption": encryption}
+	query := map[string]string{"encryption": encryption}
 	if x.Flow != "" {
 		account["flow"] = x.Flow
 		query["flow"] = x.Flow

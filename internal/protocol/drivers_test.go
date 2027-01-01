@@ -231,6 +231,10 @@ func TestValidateInboundRejects(t *testing.T) {
 		{"relative path", with(tlsConfig("ws"), "transport_params",
 			object{"server": object{"path": "x"}}), "path"},
 
+		{"vless encryption alone", with(realityConfig(t, "tcp"), "vless_encryption", "mlkem768x25519plus.native.0rtt.AAAA"), "set both or none"},
+		{"mldsa65 verify alone", with(realityConfig(t, "tcp"), "reality_mldsa65_verify", "AAAA"), "requires reality_mldsa65_seed"},
+		{"mldsa65 on tls", with(tlsConfig("tcp"), "reality_mldsa65_seed", strings.Repeat("A", 43)), "only allowed with reality"},
+
 		{"unknown network", realityConfig(t, "carrier-pigeon"), "network: unsupported"},
 		{"unknown security", with(tlsConfig("tcp"), "security", "none"), "security: unsupported"},
 		{"unknown field", with(tlsConfig("tcp"), "surprise", 1), "unknown field"},

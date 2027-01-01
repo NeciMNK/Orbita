@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/NeciMNK/orbita/internal/pqcrypto"
 )
 
 // This file holds the transport and security handling shared by all Xray-native
@@ -178,6 +180,14 @@ func checkXrayInbound(in Inbound, protocolID string) (*xrayInbound, error) {
 	}
 	if !validPort(in.ListenPort) {
 		return nil, fmt.Errorf("listen_port: %d is not in 1-65535", in.ListenPort)
+	}
+
+	// Ignoring these would make an admin believe in a protection that does not exist.
+	if protocolID != vlessID && (in.VLESSDecryption != "" || in.VLESSEncryption != "") {
+		return nil, errors.New("vless_decryption and vless_encryption: only supported by vless")
+	}
+	if in.Security != securityReality && (in.RealityMLDSA65Seed != "" || in.RealityMLDSA65Verify != "") {
+		return nil, errors.New("reality_mldsa65_seed and reality_mldsa65_verify: only allowed with reality")
 	}
 
 	x := &xrayInbound{Inbound: in}
@@ -355,7 +365,7 @@ func (x *xrayInbound) checkReality() error {
 	if len(x.SNIPool) == 0 {
 		return errors.New("sni_pool: reality requires at least one server name")
 	}
-	return nil
+	return pqcrypto.CheckMLDSA65(x.RealityMLDSA65Seed, x.RealityMLDSA65Verify)
 }
 
 func (x *xrayInbound) path() string {
@@ -418,7 +428,7 @@ func (x *xrayInbound) serverStream() map[string]any {
 
 	switch x.Security {
 	case securityReality:
-		stream["realitySettings"] = map[string]any{
+		reality := map[string]any{
 			"show":        false,
 			"target":      x.RealityTarget,
 			"xver":        x.RealityXver,
@@ -426,6 +436,10 @@ func (x *xrayInbound) serverStream() map[string]any {
 			"privateKey":  x.RealityPrivateKey,
 			"shortIds":    x.RealityShortIDs,
 		}
+		if x.RealityMLDSA65Seed != "" {
+			reality["mldsa65Seed"] = x.RealityMLDSA65Seed
+		}
+		stream["realitySettings"] = reality
 	case securityTLS:
 		certs := make([]map[string]any, 0, len(x.certificates))
 		for _, c := range x.certificates {
@@ -537,6 +551,9 @@ func (c *clientEndpoint) stream() map[string]any {
 		if x.RealitySpiderX != "" {
 			reality["spiderX"] = x.RealitySpiderX
 		}
+		if x.RealityMLDSA65Verify != "" {
+			reality["mldsa65Verify"] = x.RealityMLDSA65Verify
+		}
 		stream["realitySettings"] = reality
 	case securityTLS:
 		stream["tlsSettings"] = map[string]any{
@@ -565,6 +582,9 @@ func (c *clientEndpoint) query() (url.Values, error) {
 		q.Set("sid", c.shortID)
 		if x.RealitySpiderX != "" {
 			q.Set("spx", x.RealitySpiderX)
+		}
+		if x.RealityMLDSA65Verify != "" {
+			q.Set("pqv", x.RealityMLDSA65Verify)
 		}
 	case securityTLS:
 		q.Set("alpn", strings.Join(x.alpn(), ","))

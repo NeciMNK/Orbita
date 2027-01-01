@@ -376,9 +376,14 @@ type inboundInfo struct {
 	ListenPort int     `json:"listen_port"`
 	Network    string  `json:"network"`
 	Security   string  `json:"security"`
+
+	// Only whether post-quantum protection is on, never the keys.
+	PQEncryption bool `json:"pq_encryption"` // VLESS with ML-KEM-768
+	PQSignature  bool `json:"pq_signature"`  // Reality with ML-DSA-65
 }
 
 func newHostInfo(h Host) hostInfo {
+	pqEncryption, pqSignature := h.Inbound.PostQuantum()
 	return hostInfo{
 		ID: h.ID, Name: h.Name, Domain: h.Domain, Port: h.Port, Weight: h.Weight,
 		IsWhitelistRelay: h.IsWhitelistRelay, RelayNodeID: nullable(h.RelayNodeID), DecoyHostID: nullable(h.DecoyHostID),
@@ -388,6 +393,7 @@ func newHostInfo(h Host) hostInfo {
 		Inbound: inboundInfo{
 			NodeID: nullable(h.Inbound.NodeID), Tag: h.Inbound.Tag, Protocol: h.Inbound.Protocol,
 			ListenPort: h.Inbound.ListenPort, Network: h.Inbound.Network, Security: h.Inbound.Security,
+			PQEncryption: pqEncryption, PQSignature: pqSignature,
 		},
 	}
 }

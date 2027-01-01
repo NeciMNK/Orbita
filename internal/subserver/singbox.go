@@ -84,13 +84,14 @@ func newSingboxOutbound(n *node) singboxOutbound {
 }
 
 // renderSingbox returns a config for Sing-box 1.12 and later. XHTTP hosts are left
-// out, because Sing-box has no such transport.
+// out, because Sing-box has no such transport, and so are hosts with VLESS encryption, which it
+// does not implement: the server would refuse every connection.
 //
 // Relays are separate selector entries and never part of the urltest group: it picks
 // the lowest latency without a cost factor, and would therefore send ordinary traffic
 // through a nearby relay. Users choose a relay by hand when filtering sets in.
 func renderSingbox(full plan) ([]byte, error) {
-	p := full.portable()
+	p := full.portable().only(func(e endpoint) bool { return e.encryption == "" })
 	if len(p.directs)+len(p.relays) == 0 {
 		return nil, errNoHosts
 	}
