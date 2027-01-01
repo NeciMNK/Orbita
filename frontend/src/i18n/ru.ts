@@ -16,6 +16,7 @@ export const ru = {
   'Home networks': 'Домашние сети',
   'Xray Config': 'Конфигурации Xray',
   'Cluster & Backups': 'Кластер и бэкапы',
+  'Master panels': 'Мастер-панели',
   'Audit Logs': 'Журнал аудита',
   'API Docs': 'Документация API',
   Protocols: 'Протоколы',
@@ -39,6 +40,7 @@ export const ru = {
   '(none)': '(нет)',
   '0 means never': '0 — бессрочно',
   '0 means unlimited': '0 — без ограничений',
+  '0 or empty means perpetual': '0 или пусто — бессрочно',
   '"{value}" is not a full domain name': '«{value}» — не полное доменное имя',
   '"{value}" is not a valid domain': '«{value}» — недопустимый домен',
   Action: 'Действие',
@@ -1155,8 +1157,8 @@ export const ru = {
 
   // ----- Free plan -----
   'Create free plan': 'Создать бесплатный тариф',
-  'Free plan is perpetual (no expiry date). Limit usage by monthly traffic, speed tier, or both.':
-    'Бесплатный тариф бессрочный (срок действия не ограничен). Ограничивайте его трафиком в месяц, классом скорости или обоими параметрами сразу.',
+  'Limit usage by monthly traffic, speed tier, or both. The duration does not apply to users who are moved here after their paid term.':
+    'Ограничивайте использование трафиком в месяц, классом скорости или обоими параметрами сразу. Срок не действует для клиентов, переведённых сюда после окончания оплаченного срока.',
   'Free plan saved': 'Бесплатный тариф сохранён',
   'Extra days after expiry before lockout or downgrade to the free plan':
     'Дополнительные дни после окончания срока до блокировки или перевода на бесплатный тариф',

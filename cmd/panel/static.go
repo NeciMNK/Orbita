@@ -93,11 +93,17 @@ func (h *staticHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if contentType, ok := contentTypes[strings.ToLower(path.Ext(name))]; ok {
 		header.Set("Content-Type", contentType)
 	}
-	// Vite puts a content hash into the names below assets/, so they never change. All
-	// other files must be revalidated, or browsers would keep the old UI after an update.
-	if strings.HasPrefix(name, "assets/") {
+	// Decided by the served file, not by the URL: a missing asset falls back to index.html,
+	// which must not be cached under the name of the asset.
+	switch {
+	case strings.HasPrefix(name, "assets/"):
+		// Vite puts a content hash into these names, so their content never changes.
 		header.Set("Cache-Control", "public, max-age=31536000, immutable")
-	} else {
+	case name == indexFile:
+		// It names the current assets. A stored copy would keep the old UI after an update.
+		header.Set("Cache-Control", "no-cache, no-store, must-revalidate")
+	default:
+		// Files such as the favicon have no hash; they may be stored but must be revalidated.
 		header.Set("Cache-Control", "no-cache")
 	}
 	header.Set("X-Content-Type-Options", "nosniff")

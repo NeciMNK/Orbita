@@ -39,7 +39,7 @@
 
 ## 5. Static UI
 
-- With `ORBITA_STATIC_DIR` the panel serves that directory on `/`. Unknown paths outside `/api/` return `index.html`. The directory must contain `index.html`, else the panel does not start. Files outside the directory are not reachable, not even through symbolic links.
+- With `ORBITA_STATIC_DIR` the panel serves that directory on `/`. Unknown paths outside `/api/` return `index.html`. The directory must contain `index.html`, else the panel does not start. Files outside the directory are not reachable, not even through symbolic links. `index.html`, also as the answer to an unknown path, is sent with `Cache-Control: no-cache, no-store, must-revalidate`, so that an update shows up at once; the hashed files below `assets/` are immutable.
 
 ## 6. API
 

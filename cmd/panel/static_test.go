@@ -10,10 +10,13 @@ import (
 )
 
 func TestStaticUI(t *testing.T) {
+	// Expected wherever index.html is the answer, so that an update shows up at once.
+	const noStore = "no-cache, no-store, must-revalidate"
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "dist")
 	for name, content := range map[string]string{
-		"dist/index.html": "<html>ui</html>", "dist/assets/app-1a2b.js": "run()", "secret.key": "secret",
+		"dist/index.html": "<html>ui</html>", "dist/assets/app-1a2b.js": "run()",
+		"dist/favicon.svg": "<svg/>", "secret.key": "secret",
 	} {
 		file := filepath.Join(parent, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
@@ -36,14 +39,16 @@ func TestStaticUI(t *testing.T) {
 		status       int
 		body, cache  string
 	}{
-		{"GET", "/", 200, "ui", "no-cache"},
-		{"GET", "/index.html", 200, "ui", "no-cache"},
-		{"GET", "/users/42", 200, "ui", "no-cache"},
-		{"GET", "/assets", 200, "ui", "no-cache"}, // no directory listing
-		{"GET", "/apiary", 200, "ui", "no-cache"},
+		{"GET", "/", 200, "ui", noStore},
+		{"GET", "/index.html", 200, "ui", noStore},
+		{"GET", "/users/42", 200, "ui", noStore},
+		{"GET", "/assets", 200, "ui", noStore}, // no directory listing
+		{"GET", "/apiary", 200, "ui", noStore},
 		{"GET", "/assets/app-1a2b.js", 200, "run()", "public, max-age=31536000, immutable"},
-		{"GET", "/../secret.key", 200, "ui", "no-cache"},
-		{"GET", "/..%5Csecret.key", 200, "ui", "no-cache"},
+		{"GET", "/assets/app-old.js", 200, "ui", noStore}, // an asset of the previous version
+		{"GET", "/favicon.svg", 200, "<svg/>", "no-cache"},
+		{"GET", "/../secret.key", 200, "ui", noStore},
+		{"GET", "/..%5Csecret.key", 200, "ui", noStore},
 		{"GET", "/api", 404, "from the API", ""},
 		{"GET", "/api/v1/unknown", 404, "from the API", ""},
 		{"POST", "/", 405, "not allowed", ""},
@@ -53,7 +58,7 @@ func TestStaticUI(t *testing.T) {
 		if rec.Code != tt.status || !strings.Contains(rec.Body.String(), tt.body) || rec.Header().Get("Cache-Control") != tt.cache {
 			t.Errorf("%s %s: got %d %q %v", tt.method, tt.path, rec.Code, rec.Body, rec.Header())
 		}
-		if strings.HasSuffix(tt.path, ".js") && !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/javascript") {
+		if tt.body == "run()" && !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/javascript") {
 			t.Errorf("%s has type %s", tt.path, rec.Header().Get("Content-Type"))
 		}
 	}

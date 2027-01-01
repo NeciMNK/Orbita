@@ -1,6 +1,7 @@
 // Application shell: resolves the session, then shows either the login page or the navigation
 // with the selected page. The sidebar has the pages, two collapsible submenus whose items are
-// sections of a page (navigation.tsx), and a footer that stays visible. The session state follows the API: any 401 response returns the user to
+// sections of a page (navigation.tsx) or, in the settings, a page of its own, and a footer that
+// stays visible. The session state follows the API: any 401 response returns the user to
 // the login page. The language wraps everything, so that the login page and the components of Ant
 // Design follow it as well.
 import {
@@ -107,11 +108,13 @@ interface Page {
   settings?: { label: MessageKey; section: string }[];
   /** Makes the page a collapsible submenu with one item per section. */
   sections?: readonly NavSection[];
+  /** Further names by which the quick search finds the page. */
+  keywords?: readonly MessageKey[];
   /**
-   * Where the page is offered besides the quick search: in the menu by default, in the footer, or
-   * nowhere, if another page links to it.
+   * Where the page is offered besides the quick search: in the menu by default, as an item of the
+   * submenu "Panel settings", in the footer, or nowhere, if another page links to it.
    */
-  place?: 'footer' | 'search';
+  place?: 'settings' | 'footer' | 'search';
 }
 
 const PAGES: Page[] = [
@@ -160,7 +163,14 @@ const PAGES: Page[] = [
     component: XrayConfigPage,
     sections: XRAY_SECTIONS,
   },
-  { key: 'cluster', label: 'Cluster & Backups', icon: <ClusterOutlined />, component: ClusterPage, place: 'search' },
+  {
+    key: 'cluster',
+    label: 'Master panels',
+    icon: <ClusterOutlined />,
+    component: ClusterPage,
+    keywords: ['Cluster & Backups'],
+    place: 'settings',
+  },
   {
     key: 'audit-logs',
     label: 'Audit Logs',
@@ -266,6 +276,8 @@ function Shell({ session, onLoggedOut }: ShellProps) {
   const section = page.sections && findSection(page.sections, hash.section);
   // The keys of the menu are the targets of navigate(), so that a click needs no lookup.
   const selected = section ? `${page.key}/${section.key}` : page.key;
+  // The submenu that contains the selected item, if any.
+  const submenu = page.sections ? page.key : page.place === 'settings' ? 'settings' : undefined;
   const [openMenus, setOpenMenus] = useState<string[]>([]);
   const menuRef = useRef<HTMLElement>(null);
 
@@ -292,8 +304,8 @@ function Shell({ session, onLoggedOut }: ShellProps) {
 
   useEffect(() => {
     // Also after a jump from the quick search. The admin may still close the submenu afterwards.
-    if (page.sections) setOpenMenus((open) => (open.includes(page.key) ? open : [...open, page.key]));
-  }, [page]);
+    if (submenu) setOpenMenus((open) => (open.includes(submenu) ? open : [...open, submenu]));
+  }, [page, submenu]);
 
   useEffect(() => {
     // After a deep link or a quick search, the item may be below the visible part of the menu. Its
@@ -309,7 +321,7 @@ function Shell({ session, onLoggedOut }: ShellProps) {
     setCollapsed(!collapsed);
   };
 
-  const paletteItems: PaletteItem[] = pages.flatMap(({ key, label, icon, settings = [], sections }) => [
+  const paletteItems: PaletteItem[] = pages.flatMap(({ key, label, icon, settings = [], sections, keywords, place }) => [
     // A submenu is no page of its own; its name still finds all of its items.
     ...(sections ?? []).map((item) => ({
       target: `${key}/${item.key}`,
@@ -318,7 +330,9 @@ function Shell({ session, onLoggedOut }: ShellProps) {
       icon: item.icon,
       keywords: item.keywords,
     })),
-    ...(sections ? [] : [{ target: key, label, icon }]),
+    ...(sections
+      ? []
+      : [{ target: key, label, icon, keywords, parent: place === 'settings' ? ('Panel settings' as const) : undefined }]),
     ...settings.map((setting) => ({
       target: `${key}/${setting.section}`,
       label: setting.label,
@@ -339,6 +353,11 @@ function Shell({ session, onLoggedOut }: ShellProps) {
       setLoggingOut(false);
     }
   };
+
+  // Pages with their own address, such as #cluster, that are listed below the sections of the settings.
+  const settingsPages = pages
+    .filter(({ place }) => place === 'settings')
+    .map(({ key, label, icon }) => ({ key, label: t(label), icon }));
 
   const toggleLabel = collapsed ? t('Pin the sidebar open') : t('Collapse the sidebar');
 
@@ -412,11 +431,14 @@ function Shell({ session, onLoggedOut }: ShellProps) {
                   key,
                   label: t(label),
                   icon,
-                  children: sections?.map((item) => ({
-                    key: `${key}/${item.key}`,
-                    label: t(item.label),
-                    icon: item.icon,
-                  })),
+                  children: sections && [
+                    ...sections.map((item) => ({
+                      key: `${key}/${item.key}`,
+                      label: t(item.label),
+                      icon: item.icon,
+                    })),
+                    ...(key === 'settings' ? settingsPages : []),
+                  ],
                 }))}
               onClick={({ key }) => navigate(key)}
             />
