@@ -187,7 +187,7 @@ func (s *MemoryStore) downgrade(u *User, plan billing.Plan, actor Actor) {
 	s.downgraded[u.ID] = before
 	// The traffic of the paid term must not use up the quota of the free plan.
 	s.archiveTraffic(u, s.period())
-	u.IsFreePlan, u.PlanID, u.SpeedTierID, u.ExpireAt = true, plan.ID, "", nil
+	u.IsFreePlan, u.PlanID, u.SpeedTierID, u.ExpireAt = true, plan.ID, plan.SpeedTierID, nil
 	u.TrafficLimitBytes, u.Status = plan.TrafficLimitBytes, StatusActive
 	s.setSquads(u.ID, func(squad *Squad) bool { return squad.IsDefaultFree })
 	s.record("user.downgrade", "user", u.ID, actor, map[string]any{"plan_id": plan.ID, "previous_plan_id": before.PlanID})

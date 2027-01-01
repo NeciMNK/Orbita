@@ -65,8 +65,10 @@ func (p Plan) Validate() error {
 		return fmt.Errorf("%w: a free plan must have price_cents 0", ErrInvalid)
 	case !currencyPattern.MatchString(p.Currency):
 		return fmt.Errorf("%w: currency must be a three-letter upper-case code", ErrInvalid)
-	case p.DurationDays < 1 || p.DurationDays > maxDurationDays:
+	case !p.IsFreePlan && (p.DurationDays < 1 || p.DurationDays > maxDurationDays):
 		return fmt.Errorf("%w: duration_days must be between 1 and %d", ErrInvalid, maxDurationDays)
+	case p.IsFreePlan && (p.DurationDays < 0 || p.DurationDays > maxDurationDays):
+		return fmt.Errorf("%w: duration_days must be between 0 and %d", ErrInvalid, maxDurationDays)
 	case p.TrafficLimitBytes < 0:
 		return fmt.Errorf("%w: traffic_limit_bytes must not be negative", ErrInvalid)
 	}

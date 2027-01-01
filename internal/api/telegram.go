@@ -107,11 +107,15 @@ func (b *TelegramBackend) Start(_ context.Context, telegramID int64, code string
 	}
 	delete(s.invites, code)
 
-	expireAt := addDays(s.now(), plan.DurationDays)
+	var expireAt *time.Time
+	if plan.DurationDays > 0 {
+		t := addDays(s.now(), plan.DurationDays)
+		expireAt = &t
+	}
 	u := &User{
 		ID: newUUID(), Username: username, VLESSUUID: newUUID(), SubToken: newSubToken(), Status: StatusActive,
-		ExpireAt: &expireAt, TrafficLimitBytes: plan.TrafficLimitBytes, IsFreePlan: true, TelegramID: telegramID,
-		PlanID: plan.ID,
+		ExpireAt: expireAt, TrafficLimitBytes: plan.TrafficLimitBytes, SpeedTierID: plan.SpeedTierID,
+		IsFreePlan: true, TelegramID: telegramID, PlanID: plan.ID,
 	}
 	s.insertUser(u)
 	s.setSquads(u.ID, func(squad *Squad) bool { return squad.IsDefaultFree })

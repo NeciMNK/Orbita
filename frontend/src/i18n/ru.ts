@@ -1155,7 +1155,11 @@ export const ru = {
 
   // ----- Free plan -----
   'Create free plan': 'Создать бесплатный тариф',
+  'Free plan is perpetual (no expiry date). Limit usage by monthly traffic, speed tier, or both.':
+    'Бесплатный тариф бессрочный (срок действия не ограничен). Ограничивайте его трафиком в месяц, классом скорости или обоими параметрами сразу.',
   'Free plan saved': 'Бесплатный тариф сохранён',
+  'Monthly traffic limit (GiB)': 'Трафик в месяц (ГиБ)',
+  Perpetual: 'Бессрочно',
   'If this is off, they are locked out until they pay. Grace days still apply.':
     'Если выключено, доступ закрывается до оплаты. Дни отсрочки действуют в любом случае.',
   'Move users to the free plan after their paid term': 'Переводить на бесплатный тариф после окончания оплаченного срока',

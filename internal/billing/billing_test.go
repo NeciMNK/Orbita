@@ -58,6 +58,12 @@ func TestValidation(t *testing.T) {
 			t.Errorf("plan with %s: got %v", name, err)
 		}
 	}
+	if err := (Plan{Name: "FreeForever", PriceCents: 0, Currency: "EUR", DurationDays: 0, IsFreePlan: true}).Validate(); err != nil {
+		t.Fatalf("perpetual free plan should be valid: %v", err)
+	}
+	if err := (Plan{Name: "BadFree", PriceCents: 0, Currency: "EUR", DurationDays: -1, IsFreePlan: true}).Validate(); !errors.Is(err, ErrInvalid) {
+		t.Errorf("free plan with negative duration: got %v", err)
+	}
 	for name, e := range map[string]LedgerEntry{
 		"unknown kind": {Kind: "gift", AmountCents: 1, Currency: "EUR"},
 		"zero amount":  {Kind: KindIncome, Currency: "EUR"},

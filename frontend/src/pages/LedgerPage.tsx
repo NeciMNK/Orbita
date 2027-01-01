@@ -88,7 +88,7 @@ function PlanModal({ tiers, onClose, onCreated }: PlanModalProps) {
         name: values.name,
         price_cents: values.is_free_plan ? 0 : toCents(values.price ?? 0),
         currency: values.currency,
-        duration_days: values.duration_days,
+        duration_days: values.is_free_plan ? 0 : values.duration_days,
         traffic_limit_bytes: Math.round((values.traffic_limit_gib ?? 0) * GIB),
         speed_tier_id: values.speed_tier_id ?? '',
         is_free_plan: values.is_free_plan,
@@ -135,13 +135,15 @@ function PlanModal({ tiers, onClose, onCreated }: PlanModalProps) {
         <Form.Item name="currency" label={t('Currency')} normalize={upperCase} rules={currencyRules(t)}>
           <Input autoComplete="off" maxLength={3} />
         </Form.Item>
-        <Form.Item
-          name="duration_days"
-          label={t('Duration (days)')}
-          rules={[{ required: true, message: t('Duration is required') }]}
-        >
-          <InputNumber min={1} max={MAX_DAYS} precision={0} style={{ width: '100%' }} />
-        </Form.Item>
+        {!free && (
+          <Form.Item
+            name="duration_days"
+            label={t('Duration (days)')}
+            rules={[{ required: true, message: t('Duration is required') }]}
+          >
+            <InputNumber min={1} max={MAX_DAYS} precision={0} style={{ width: '100%' }} />
+          </Form.Item>
+        )}
         <Form.Item name="traffic_limit_gib" label={t('Traffic limit (GiB)')} extra={t('0 means unlimited')}>
           <InputNumber min={0} max={MAX_TRAFFIC_GIB} style={{ width: '100%' }} />
         </Form.Item>
@@ -278,7 +280,7 @@ export function LedgerPage() {
       ),
     },
     { title: t('Price'), key: 'price', render: (_, plan) => formatMoney(plan.price_cents, plan.currency) },
-    { title: t('Duration'), dataIndex: 'duration_days', render: (days: number) => t('{days}d', { days }) },
+    { title: t('Duration'), dataIndex: 'duration_days', render: (days: number) => (days === 0 ? t('Perpetual') : t('{days}d', { days })) },
     {
       title: t('Traffic'),
       dataIndex: 'traffic_limit_bytes',
