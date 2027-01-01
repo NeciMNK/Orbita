@@ -2,7 +2,7 @@
 
 Templates for a PostgreSQL cluster that survives the loss of any single machine.
 
-> **Current limits.** The panel keeps its data in `state.json` on its own disk and ignores `DATABASE_URL`, and panels do not exchange heartbeats yet. This setup therefore replicates the database and moves the address, but a panel that takes over starts without the users, nodes and settings of the other one. Do not rely on it for the panel until the PostgreSQL store is available.
+> **Current limits.** The panel keeps its data in `state.json` on its own disk and ignores `DATABASE_URL`, and later changes do not reach a panel that has joined. This setup therefore replicates the database and moves the address, but a panel that takes over has the users, nodes and settings from the time it joined. Do not rely on it for the panel until the PostgreSQL store is available.
 
 ```text
               floating IP or DNS name
@@ -53,7 +53,9 @@ Templates for a PostgreSQL cluster that survives the loss of any single machine.
    - Floating IP: install [`keepalived.conf.example`](keepalived.conf.example) as `/etc/keepalived/keepalived.conf` on both masters. They must share a layer 2 network. Many cloud providers move addresses only through their own API; use a `notify_master` script or DNS there.
    - DNS: an A record with a TTL of 60 seconds, changed by a job that runs on both masters and acts only where `http://127.0.0.1:8008/primary` answers 200. Clients follow after the TTL, so a failover takes about a minute longer.
 
-4. **Panel** on both masters:
+4. **Panel**: install the first master, then choose "Add master panel" on its "Cluster" page and run the command it shows on the second one. It installs Orbita, copies the state and the cluster CA, and connects the panel. A panel witness, which is separate from the `etcd` witness, is added in the same way.
+
+   To set up the second master by hand instead, configure both:
 
    ```sh
    ORBITA_MASTER_PRIORITY=10        # 20 on the second master; the lower number is preferred

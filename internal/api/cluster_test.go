@@ -12,8 +12,14 @@ import (
 	"github.com/NeciMNK/orbita/internal/protocol"
 )
 
+// clusterAPI is an API whose coordinator can be changed by the test.
+type clusterAPI struct {
+	*authAPI
+	masters *cluster.Coordinator
+}
+
 // newClusterAPI is newAuthAPI with a leader m1, a healthy standby m2 and a witness.
-func newClusterAPI(t *testing.T) *authAPI {
+func newClusterAPI(t *testing.T) *clusterAPI {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	masters := cluster.NewCoordinator(cluster.Options{Logger: logger})
@@ -37,13 +43,13 @@ func newClusterAPI(t *testing.T) *authAPI {
 		t.Fatal(err)
 	}
 	a := newAuthAPI(t)
-	a.handler = NewHandler(Options{Registry: protocol.NewRegistry(), Store: a.store, Nodes: hub, Cluster: masters, Logger: logger})
-	return a
+	a.handler = NewHandler(Options{Registry: protocol.NewRegistry(), Store: a.store, Nodes: hub, Cluster: masters, CA: ca, Logger: logger})
+	return &clusterAPI{authAPI: a, masters: masters}
 }
 
 func TestClusterMasters(t *testing.T) {
 	a := newClusterAPI(t)
-	(&client{authAPI: a, ip: "192.0.2.9"}).want("GET", "/cluster/masters", "", http.StatusUnauthorized)
+	(&client{authAPI: a.authAPI, ip: "192.0.2.9"}).want("GET", "/cluster/masters", "", http.StatusUnauthorized)
 	viewer := a.login("viewer")
 	masters := decode[[]cluster.MasterNode](t, viewer.want("GET", "/cluster/masters", "", http.StatusOK))
 	if len(masters) != 3 || masters[0].Role != cluster.RoleLeader || masters[1].Role != cluster.RoleStandby || masters[2].Role != cluster.RoleWitness {
@@ -57,7 +63,7 @@ func TestClusterMasters(t *testing.T) {
 func TestTransferIsForOwnersAndAudited(t *testing.T) {
 	a := newClusterAPI(t)
 	const body = `{"target_id":"m2"}`
-	(&client{authAPI: a, ip: "192.0.2.9"}).want("POST", "/cluster/transfer", body, http.StatusUnauthorized)
+	(&client{authAPI: a.authAPI, ip: "192.0.2.9"}).want("POST", "/cluster/transfer", body, http.StatusUnauthorized)
 	for _, role := range []string{"viewer", "operator"} {
 		a.login(role).want("POST", "/cluster/transfer", body, http.StatusForbidden)
 	}

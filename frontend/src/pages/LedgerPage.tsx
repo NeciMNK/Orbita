@@ -67,8 +67,8 @@ interface PlanForm {
   is_free_plan: boolean;
   price?: number;
   currency: string;
-  /** 0 or empty means perpetual, for free plans only. */
-  duration_days?: number | null;
+  /** Absent for a free plan, which is always perpetual. */
+  duration_days?: number;
   traffic_limit_gib?: number | null;
   speed_tier_id?: string;
 }
@@ -93,7 +93,7 @@ function PlanModal({ tiers, onClose, onCreated }: PlanModalProps) {
         name: values.name,
         price_cents: values.is_free_plan ? 0 : toCents(values.price ?? 0),
         currency: values.currency,
-        duration_days: values.duration_days ?? 0, // empty only for a free plan, where 0 means perpetual
+        duration_days: values.is_free_plan ? 0 : (values.duration_days ?? DEFAULT_PAID_DAYS), // 0 means perpetual
         traffic_limit_bytes: Math.round((values.traffic_limit_gib ?? 0) * GIB),
         speed_tier_id: values.speed_tier_id ?? '',
         is_free_plan: values.is_free_plan,
@@ -130,10 +130,7 @@ function PlanModal({ tiers, onClose, onCreated }: PlanModalProps) {
           valuePropName="checked"
           extra={t('The Telegram bot issues the oldest free plan, once per Telegram account')}
         >
-          <Switch
-            // Otherwise the suggestion for paid plans would silently limit a free plan.
-            onChange={(on) => form.setFieldValue('duration_days', on ? 0 : DEFAULT_PAID_DAYS)}
-          />
+          <Switch />
         </Form.Item>
         {!free && (
           <Form.Item name="price" label={t('Price')} rules={[{ required: true, message: t('Price is required') }]}>
@@ -143,20 +140,15 @@ function PlanModal({ tiers, onClose, onCreated }: PlanModalProps) {
         <Form.Item name="currency" label={t('Currency')} normalize={upperCase} rules={currencyRules(t)}>
           <Input autoComplete="off" maxLength={3} />
         </Form.Item>
-        <Form.Item
-          name="duration_days"
-          label={t('Duration (days)')}
-          extra={free ? t('0 or empty means perpetual') : undefined}
-          rules={[{ required: !free, message: t('Duration is required') }]}
-        >
-          <InputNumber
-            min={free ? 0 : 1}
-            max={MAX_DAYS}
-            precision={0}
-            placeholder={free ? t('0 or empty means perpetual') : undefined}
-            style={{ width: '100%' }}
-          />
-        </Form.Item>
+        {!free && (
+          <Form.Item
+            name="duration_days"
+            label={t('Duration (days)')}
+            rules={[{ required: true, message: t('Duration is required') }]}
+          >
+            <InputNumber min={1} max={MAX_DAYS} precision={0} style={{ width: '100%' }} />
+          </Form.Item>
+        )}
         <Form.Item name="traffic_limit_gib" label={t('Traffic limit (GiB)')} extra={t('0 means unlimited')}>
           <InputNumber min={0} max={MAX_TRAFFIC_GIB} style={{ width: '100%' }} />
         </Form.Item>

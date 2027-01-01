@@ -1,21 +1,18 @@
 package api
 
 // This file implements the endpoints about the panel itself: telemetry of its process and
-// machine, and updates from GitHub releases. The update logic lives in internal/updater.
+// machine, and updates from GitHub releases. The machine is observed by internal/sysmetrics, and
+// the update logic lives in internal/updater.
 
 import (
 	"context"
 	"errors"
 	"math"
 	"net/http"
-	"os"
-	"path/filepath"
 	"runtime"
-	"strconv"
-	"strings"
-	"sync"
 	"time"
 
+	"github.com/NeciMNK/orbita/internal/sysmetrics"
 	"github.com/NeciMNK/orbita/internal/updater"
 )
 
@@ -33,137 +30,26 @@ type SystemUpdater interface {
 
 // ----- Telemetry -----
 
-// systemMetrics is the SystemMetrics schema of api/openapi.yaml. The host values are nil where
-// they cannot be read, e.g. on Windows: a zero would look like an idle machine.
+// systemMetrics is the SystemMetrics schema of api/openapi.yaml. The values of the machine come
+// from the background collector, those of the panel process are read for each request.
 type systemMetrics struct {
-	Version        string   `json:"version"`
-	GoVersion      string   `json:"go_version"`
-	UptimeSeconds  int64    `json:"uptime_seconds"`
-	Goroutines     int      `json:"goroutines"`
-	MemAllocMB     float64  `json:"mem_alloc_mb"`
-	HostMemUsedPct *float64 `json:"host_mem_used_pct"`
-	HostCPUPct     *float64 `json:"host_cpu_pct"`
-	HostLoad1      *float64 `json:"host_load1"`
+	Version       string  `json:"version"`
+	GoVersion     string  `json:"go_version"`
+	UptimeSeconds int64   `json:"uptime_seconds"`
+	Goroutines    int     `json:"goroutines"`
+	MemAllocMB    float64 `json:"mem_alloc_mb"`
+	sysmetrics.Snapshot
 }
 
 func (s *server) getSystemMetrics(w http.ResponseWriter, _ *http.Request) {
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
-	out := systemMetrics{
+	s.writeJSON(w, http.StatusOK, systemMetrics{
 		Version: s.Version, GoVersion: runtime.Version(), UptimeSeconds: int64(time.Since(s.started).Seconds()),
-		Goroutines: runtime.NumGoroutine(), MemAllocMB: round1(float64(mem.Alloc) / (1 << 20)),
-	}
-	s.host.read(&out)
-	s.writeJSON(w, http.StatusOK, out)
+		Goroutines: runtime.NumGoroutine(), MemAllocMB: math.Round(float64(mem.Alloc)/(1<<20)*10) / 10,
+		Snapshot: s.Metrics.Snapshot(),
+	})
 }
-
-// minCPUInterval is the shortest period over which the CPU load is measured. Several open
-// dashboards would otherwise shorten it for each other until the value is only noise.
-const minCPUInterval = 2 * time.Second
-
-// hostStats reads the state of the machine from procfs. The format of the files is described in
-// proc(5). It is safe for concurrent use.
-type hostStats struct {
-	dir string // "/proc", except in tests
-
-	mu       sync.Mutex // guards the fields below
-	last     cpuTimes   // counters at the start of the current period
-	lastAt   time.Time
-	lastLoad *float64 // result of the previous period; nil until there are two samples
-}
-
-// read fills in the values of the host and leaves those nil that are not available.
-func (h *hostStats) read(out *systemMetrics) {
-	text := func(name string) string {
-		data, _ := os.ReadFile(filepath.Join(h.dir, name)) // missing on other systems than Linux
-		return string(data)
-	}
-	out.HostMemUsedPct = parseMemUsed(text("meminfo"))
-	out.HostLoad1 = parseLoad1(text("loadavg"))
-	out.HostCPUPct = h.cpu(text("stat"), time.Now())
-}
-
-// cpu returns the CPU load since the previous period. The kernel only counts the time since boot,
-// so the first call has no result.
-func (h *hostStats) cpu(stat string, now time.Time) *float64 {
-	times, ok := parseCPUTimes(stat)
-	if !ok {
-		return nil
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if !h.lastAt.IsZero() && now.Sub(h.lastAt) < minCPUInterval {
-		return h.lastLoad
-	}
-	// The idle counter may run backwards a little, which must not wrap around.
-	if !h.lastAt.IsZero() && times.total > h.last.total && times.idle >= h.last.idle {
-		busy := 1 - float64(times.idle-h.last.idle)/float64(times.total-h.last.total)
-		h.lastLoad = percent(busy)
-	}
-	h.last, h.lastAt = times, now
-	return h.lastLoad
-}
-
-type cpuTimes struct{ total, idle uint64 }
-
-// parseCPUTimes reads the first line of /proc/stat, the sum over all processors.
-func parseCPUTimes(stat string) (cpuTimes, bool) {
-	line, _, _ := strings.Cut(stat, "\n")
-	fields := strings.Fields(line)
-	if len(fields) < 6 || fields[0] != "cpu" {
-		return cpuTimes{}, false
-	}
-	var out cpuTimes
-	// user, nice, system, idle, iowait, irq, softirq, steal. The guest times that follow are
-	// already part of user and nice.
-	for i, field := range fields[1:min(len(fields), 9)] {
-		n, err := strconv.ParseUint(field, 10, 64)
-		if err != nil {
-			return cpuTimes{}, false
-		}
-		out.total += n
-		if i == 3 || i == 4 {
-			out.idle += n
-		}
-	}
-	return out, true
-}
-
-// parseMemUsed returns the used share of the memory. MemAvailable, unlike MemFree, counts the
-// caches that the kernel gives up on demand.
-func parseMemUsed(meminfo string) *float64 {
-	values := make(map[string]float64)
-	for line := range strings.Lines(meminfo) {
-		name, rest, _ := strings.Cut(line, ":")
-		if fields := strings.Fields(rest); len(fields) > 0 && (name == "MemTotal" || name == "MemAvailable") {
-			if n, err := strconv.ParseUint(fields[0], 10, 64); err == nil {
-				values[name] = float64(n)
-			}
-		}
-	}
-	available, ok := values["MemAvailable"]
-	if !ok || values["MemTotal"] == 0 {
-		return nil
-	}
-	return percent(1 - available/values["MemTotal"])
-}
-
-func parseLoad1(loadavg string) *float64 {
-	first, _, _ := strings.Cut(loadavg, " ")
-	load, err := strconv.ParseFloat(first, 64)
-	// NaN and infinity parse, but JSON cannot express them.
-	if err != nil || math.IsNaN(load) || math.IsInf(load, 0) {
-		return nil
-	}
-	return &load
-}
-
-func percent(share float64) *float64 {
-	p := round1(min(max(share, 0), 1) * 100)
-	return &p
-}
-
-func round1(v float64) float64 { return math.Round(v*10) / 10 }
 
 // ----- Updates -----
 

@@ -47,6 +47,12 @@ var (
 	ErrNotFound = errors.New("master not found")
 	// ErrNotEligible means that the master cannot lead now; the message says why.
 	ErrNotEligible = errors.New("master cannot lead")
+	// ErrOffline means that a change needs all masters online; the message names the others.
+	ErrOffline = errors.New("all master panels must be online")
+	// ErrNameTaken means that another master has the name.
+	ErrNameTaken = errors.New("another master has this name")
+	// ErrIsLeader means that the leader cannot be removed.
+	ErrIsLeader = errors.New("the leader cannot be removed; transfer the leadership first")
 )
 
 // Role is the part that a master plays in the cluster.
@@ -136,6 +142,13 @@ func NewCoordinator(opts Options) *Coordinator {
 // ID, Name, Address, Priority and Role are used; any role but witness means standby. The
 // master takes part in elections after its first Heartbeat.
 func (c *Coordinator) Register(m MasterNode) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.register(m)
+}
+
+// register requires c.mu to be held.
+func (c *Coordinator) register(m MasterNode) error {
 	switch {
 	case m.ID == "" || m.Name == "":
 		return fmt.Errorf("%w: id and name are required", ErrInvalid)
@@ -144,8 +157,6 @@ func (c *Coordinator) Register(m MasterNode) error {
 	case m.Role != "" && m.Role != RoleLeader && m.Role != RoleStandby && m.Role != RoleWitness:
 		return fmt.Errorf("%w: unknown role %q", ErrInvalid, m.Role)
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	known := c.members[m.ID]
 	if known == nil {
 		known = &member{id: m.ID}

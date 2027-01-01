@@ -4,9 +4,9 @@
 // (session, CSRF, role) to a handler, which validates the input and calls
 // MemoryStore. The store applies the change and writes the audit log.
 //
-// Boundaries: only /health, /auth/login, /nodes/install.sh and /nodes/join are
-// reachable without a session; the last one requires a join token instead. The
-// API speaks plain HTTP and expects a reverse proxy to terminate TLS.
+// Boundaries: only /health, /auth/login, /nodes/install.sh, /nodes/join, /masters/join and
+// /masters/heartbeat are reachable without a session; the last three require a token instead.
+// The API speaks plain HTTP and expects a reverse proxy to terminate TLS.
 package api
 
 import (
@@ -35,10 +35,12 @@ import (
 	"github.com/NeciMNK/orbita/internal/importer"
 	"github.com/NeciMNK/orbita/internal/netproxy"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
+	"github.com/NeciMNK/orbita/internal/pki"
 	"github.com/NeciMNK/orbita/internal/ports"
 	"github.com/NeciMNK/orbita/internal/protocol"
 	"github.com/NeciMNK/orbita/internal/routingpreset"
 	"github.com/NeciMNK/orbita/internal/sniscan"
+	"github.com/NeciMNK/orbita/internal/sysmetrics"
 	"github.com/NeciMNK/orbita/internal/webhooks"
 	"github.com/NeciMNK/orbita/internal/wlrelay"
 )
@@ -66,6 +68,12 @@ type Options struct {
 	Routing *RoutingService
 	// Cluster may be nil; the cluster routes then do not exist. The caller runs its loop.
 	Cluster *cluster.Coordinator
+	// JoinedTo is the URL of the panel that manages the cluster. It is empty on that panel
+	// itself; on all others, changes of the masters are refused.
+	JoinedTo string
+	// CA and MasterEndpoints are handed to new masters. Without a CA, none can be added.
+	CA              *pki.CA
+	MasterEndpoints []string
 	// Webhooks may be nil; the webhook routes then do not exist. The caller connects it
 	// to the store with MemoryStore.OnEvent and closes it.
 	Webhooks *webhooks.Dispatcher
@@ -81,6 +89,9 @@ type Options struct {
 	Backups *backup.Manager
 	// Updates may be nil; the update routes then do not exist. The caller runs its checks.
 	Updates SystemUpdater
+	// Metrics observes the machine. The caller runs its loop from the start of the panel on. If
+	// it is nil, one without a loop is created, whose values stay those of the start.
+	Metrics *sysmetrics.Collector
 	// Restart is called after an update was installed and shuts the panel down gracefully. It must
 	// be nil unless something starts the panel again.
 	Restart func()
@@ -119,8 +130,8 @@ type server struct {
 	totpAttempts *auth.RateLimiter
 	scanner      *sniscan.Scanner
 	swapMu       sync.Mutex // keeps DNS updates and their audit entries in order
+	mastersMu    sync.Mutex // keeps the coordinator and the stored masters equal
 	started      time.Time  // for the uptime
-	host         *hostStats
 }
 
 // NewHandler returns the HTTP handler for all /api/v1 routes.
@@ -130,6 +141,9 @@ func NewHandler(opts Options) http.Handler {
 	}
 	if opts.Nodes != nil && opts.Routing == nil {
 		opts.Routing = NewRoutingService(opts.Store, opts.Nodes, nil, opts.Logger).WithCertificates(opts.Certificates)
+	}
+	if opts.Metrics == nil {
+		opts.Metrics = sysmetrics.New(sysmetrics.Options{})
 	}
 	s := &server{
 		Options:  opts,
@@ -141,7 +155,6 @@ func NewHandler(opts Options) http.Handler {
 
 		scanner: opts.scanner,
 		started: time.Now(),
-		host:    &hostStats{dir: "/proc"},
 	}
 	if s.scanner == nil {
 		s.scanner = &sniscan.Scanner{}
@@ -276,6 +289,12 @@ func NewHandler(opts Options) http.Handler {
 	if opts.Cluster != nil {
 		mux.Handle("GET /api/v1/cluster/masters", require(auth.PermRead, s.listMasters))
 		mux.Handle("POST /api/v1/cluster/transfer", require(auth.PermCluster, s.transferLeadership))
+		mux.Handle("POST /api/v1/masters", require(auth.PermCluster, s.createMaster))
+		mux.Handle("PUT /api/v1/masters/{id}/priority", require(auth.PermCluster, s.updateMasterPriority))
+		mux.Handle("DELETE /api/v1/masters/{id}", require(auth.PermCluster, s.deleteMaster))
+		// Called by other masters, which have no session.
+		mux.HandleFunc("POST /api/v1/masters/join", s.joinMaster)
+		mux.HandleFunc("POST /api/v1/masters/heartbeat", s.masterHeartbeat)
 	}
 	if opts.Proxy != nil {
 		mux.Handle("GET /api/v1/settings/proxy", require(auth.PermRead, s.getProxy))

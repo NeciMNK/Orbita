@@ -9,7 +9,9 @@
 // through a CDN without exposing the admin API. Optionally, the API listener also serves
 // the web UI (see static.go), and a Telegram bot runs in the background.
 //
-// "panel cluster status" prints the masters of the cluster instead (see cluster.go).
+// "panel cluster status" prints the masters of the cluster instead (see cluster.go), and
+// "panel cluster join" and "panel cluster heartbeat" connect this server to the cluster of
+// another panel (see member.go).
 package main
 
 import (
@@ -44,6 +46,7 @@ import (
 	"github.com/NeciMNK/orbita/internal/protocol"
 	"github.com/NeciMNK/orbita/internal/routingpreset"
 	"github.com/NeciMNK/orbita/internal/subserver"
+	"github.com/NeciMNK/orbita/internal/sysmetrics"
 	"github.com/NeciMNK/orbita/internal/tgbot"
 	"github.com/NeciMNK/orbita/internal/updater"
 	"github.com/NeciMNK/orbita/internal/webhooks"
@@ -77,8 +80,12 @@ func dispatch(ctx context.Context, args []string, logger *slog.Logger) error {
 		return run(ctx, logger)
 	case slices.Equal(args, []string{"cluster", "status"}):
 		return clusterStatus(ctx, os.Stdout)
+	case slices.Equal(args, []string{"cluster", "heartbeat"}):
+		return clusterHeartbeat(ctx, logger)
+	case len(args) == 3 && args[0] == "cluster" && args[1] == "join":
+		return clusterJoin(ctx, args[2], os.Stdout)
 	}
-	return errors.New("usage: panel [cluster status]")
+	return errors.New("usage: panel [cluster status | cluster join <url> | cluster heartbeat]")
 }
 
 // bootstrapOwner creates the first admin from the environment. Without a
@@ -115,6 +122,10 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
+	// Before everything else, so that the charts of the dashboard cover the whole run of the panel.
+	metrics := sysmetrics.New(sysmetrics.Options{})
+	go metrics.Run(ctx)
+
 	registry, err := protocol.NewBuiltinRegistry()
 	if err != nil {
 		return err
@@ -164,7 +175,24 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	// Connected before the listeners open, so that no event is missed.
 	hooks := webhooks.NewDispatcher(webhooks.Options{Logger: logger})
 	defer hooks.Close()
-	store.OnEvent(hooks.Publish)
+
+	// Present only on a panel that joined the cluster of another one.
+	joined, err := loadMembership(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	var peer *member
+	masterID, joinedTo := "", ""
+	if joined != nil {
+		peer, masterID, joinedTo = newMember(*joined, logger), joined.MasterID, joined.LeaderURL
+	}
+	store.OnEvent(func(event webhooks.Event, data any) {
+		// Both panels have the same users and webhooks, so the receivers would get everything
+		// that happens by itself, such as the end of a term, twice.
+		if peer == nil || !peer.inContact() {
+			hooks.Publish(event, data)
+		}
+	})
 
 	ca, err := pki.LoadOrCreateCA(filepath.Join(cfg.DataDir, "pki"), "Orbita Cluster CA")
 	if err != nil {
@@ -175,6 +203,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		Drivers:         registry,
 		MasterEndpoints: cfg.MasterEndpoints,
 		MasterName:      cfg.NodeName,
+		MasterID:        masterID,
 		Version:         version,
 		Traffic:         store.AddTraffic,
 		Changed:         store.MarkDirty,
@@ -182,16 +211,6 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-
-	// Masters do not exchange heartbeats yet, so this panel only knows itself and leads. No
-	// background work depends on the leadership so far.
-	masters := cluster.NewCoordinator(cluster.Options{Logger: logger})
-	if err := masters.Register(cluster.MasterNode{
-		ID: hub.MasterID(), Name: cfg.NodeName, Address: cfg.PublicURL, Priority: cfg.MasterPriority,
-	}); err != nil {
-		return err
-	}
-	go masters.Run(ctx, hub.MasterID())
 
 	// Carries the panel's own requests to Cloudflare, the certificate authority and Telegram.
 	// It follows later changes of the setting, so everything below may keep its client.
@@ -228,6 +247,20 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	go store.RunPersistence(ctx)
 	go store.WatchLifecycle(ctx)
+
+	// The masters come from the state, or from the panel that this one has joined. No background
+	// work depends on the leadership so far.
+	masters := cluster.NewCoordinator(cluster.Options{Logger: logger})
+	if err := store.RestoreMasters(masters, cluster.MasterNode{
+		ID: hub.MasterID(), Name: cfg.NodeName, Address: cfg.PublicURL, Priority: cfg.MasterPriority,
+	}); err != nil {
+		return err
+	}
+	go masters.Run(ctx, hub.MasterID())
+	if peer != nil {
+		logger.Info("member of a cluster", "managed_by", joinedTo)
+		go peer.run(ctx, func(view []cluster.MasterNode) { masters.Mirror(hub.MasterID(), view) })
+	}
 
 	// There is no notification channel yet, so routing events such as ai_outage are only
 	// logged. The loop holds no resources and ends with ctx.
@@ -320,6 +353,9 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			Nodes:           hub,
 			Routing:         routes,
 			Cluster:         masters,
+			JoinedTo:        joinedTo,
+			CA:              ca,
+			MasterEndpoints: cfg.MasterEndpoints,
 			Profiles:        profiles,
 			PublicURL:       cfg.PublicURL,
 			Shutdown:        ctx.Done(),
@@ -329,6 +365,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			Bridge:          bridge,
 			Backups:         backups,
 			Updates:         updates,
+			Metrics:         metrics,
 			Restart:         restart,
 			SubPublicURL:    cfg.SubPublicURL,
 		})),

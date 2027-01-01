@@ -119,6 +119,11 @@ type stateDocument struct {
 
 	// TechAccount is missing while the egress bridge is off.
 	TechAccount *internalAccount `json:"tech_account,omitempty"`
+
+	// Masters are the other masters of the cluster. LocalMasterPriority is missing unless the
+	// priority of this panel was changed in the web UI.
+	Masters             []masterRecord `json:"masters,omitempty"`
+	LocalMasterPriority *int           `json:"local_master_priority,omitempty"`
 }
 
 // The records below give types without JSON names a stable stored form. Where a type is
@@ -346,6 +351,12 @@ func (s *MemoryStore) restore(doc *stateDocument) error {
 		}
 		s.techAccount = t
 	}
+	for _, m := range doc.Masters {
+		if m.ID == "" || m.Name == "" {
+			return errors.New("a master has no id or name")
+		}
+	}
+	s.masters, s.localPriority = doc.Masters, doc.LocalMasterPriority
 	s.presets, s.settings = doc.RoutingPresets, doc.SubSettings.withDefaults()
 
 	s.cascades, s.fixedExits, s.aiDomains = doc.Routing.Cascades, doc.Routing.FixedExits, *doc.Routing.AIPolicy
@@ -416,6 +427,11 @@ func (s *MemoryStore) restore(doc *stateDocument) error {
 // MarshalState returns the current state as a document for state.json, which is also the
 // content of a backup. The result contains credentials.
 func (s *MemoryStore) MarshalState() ([]byte, error) {
+	return json.Marshal(s.stateDocument()) // slow, therefore without any lock
+}
+
+// stateDocument collects the current state of the store and the components next to it.
+func (s *MemoryStore) stateDocument() stateDocument {
 	opts := StateOptions{}
 	if s.persist != nil {
 		opts = s.persist.opts
@@ -446,7 +462,7 @@ func (s *MemoryStore) MarshalState() ([]byte, error) {
 	} else {
 		s.collect(&doc)
 	}
-	return json.Marshal(doc) // slow, therefore without any lock
+	return doc
 }
 
 // collect copies the store into the document. Everything that is ever modified in place is
@@ -502,6 +518,7 @@ func (s *MemoryStore) collect(doc *stateDocument) {
 	}
 	doc.AdminTOTP, doc.Admins = maps.Clone(s.totpSecrets), s.adminRecords()
 	doc.TechAccount = s.techAccount // never changed, only replaced
+	doc.Masters, doc.LocalMasterPriority = slices.Clone(s.masters), s.localPriority
 	doc.AuditLogs = append([]AuditEntry{}, s.audit[max(0, len(s.audit)-maxStoredAudit):]...)
 }
 

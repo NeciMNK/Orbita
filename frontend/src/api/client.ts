@@ -600,6 +600,23 @@ export interface MasterNode {
   healthy: boolean;
 }
 
+export interface CreateMasterRequest {
+  name: string;
+  /** Domain or IP address for nodes, optionally with a port. May be empty. */
+  address: string;
+  role: 'standby' | 'witness';
+  /** Required, although it has no meaning for a witness. */
+  priority: number;
+}
+
+export interface CreatedMaster {
+  master: MasterNode;
+  /** Works once and is not shown again, like the command that contains it. */
+  join_token: string;
+  expires_at: string;
+  install_command: string;
+}
+
 /** A path of user traffic between two nodes. */
 export interface TopologyRoute {
   /** ID of the cascade or the relay host. */
@@ -1102,17 +1119,70 @@ export interface EdgeProxyPreview {
   problems: EdgeProxyProblem[];
 }
 
-/** Telemetry of the panel. Host values are null where the server cannot read them. */
+/** The load of the machine at one point in time. Rates are in bits per second. */
+export interface MetricSample {
+  timestamp: string;
+  cpu_pct: number | null;
+  mem_pct: number | null;
+  swap_pct: number | null;
+  disk_pct: number | null;
+  net_tx_bps: number | null;
+  net_rx_bps: number | null;
+  tcp_sockets: number | null;
+  udp_sockets: number | null;
+}
+
+/**
+ * Telemetry of the panel and its machine. Host values are null where the server cannot read them.
+ * Averages and peaks cover the samples in history.
+ */
 export interface SystemMetrics {
   version: string;
   go_version: string;
+  /** Of the panel process. */
   uptime_seconds: number;
   goroutines: number;
   mem_alloc_mb: number;
-  host_mem_used_pct: number | null;
-  /** Also null for the first request after a start, as the load is measured between two. */
+  /** Also null for the first seconds after a start, as the load is measured between two samples. */
   host_cpu_pct: number | null;
   host_load1: number | null;
+  vcpu_count: number;
+  cpu_avg_pct: number | null;
+  cpu_peak_pct: number | null;
+  host_mem_used_pct: number | null;
+  host_mem_used_bytes: number | null;
+  host_mem_total_bytes: number | null;
+  mem_avg_pct: number | null;
+  mem_peak_pct: number | null;
+  swap_used_pct: number | null;
+  swap_used_bytes: number | null;
+  /** 0 without swap. */
+  swap_total_bytes: number | null;
+  swap_avg_pct: number | null;
+  swap_peak_pct: number | null;
+  disk_used_pct: number | null;
+  disk_used_bytes: number | null;
+  disk_total_bytes: number | null;
+  disk_free_bytes: number | null;
+  disk_avg_pct: number | null;
+  net_tx_bps: number | null;
+  net_rx_bps: number | null;
+  /** Since the boot of the machine. */
+  net_total_tx_bytes: number | null;
+  net_total_rx_bytes: number | null;
+  net_avg_tx_bps: number | null;
+  net_avg_rx_bps: number | null;
+  net_peak_bps: number | null;
+  tcp_sockets: number | null;
+  udp_sockets: number | null;
+  total_sockets: number | null;
+  host_uptime_seconds: number | null;
+  server_ips: string[];
+  history_interval_seconds: number;
+  /** Number of samples in a full history. */
+  history_capacity: number;
+  /** Oldest first. The server records it from its start on. */
+  history: MetricSample[];
 }
 
 /** Result of the latest search for a new release. */
@@ -1613,6 +1683,21 @@ export function deleteWebhook(id: string): Promise<StatusResponse> {
 
 export function listMasters(signal?: AbortSignal): Promise<MasterNode[]> {
   return get<MasterNode[]>('/cluster/masters', signal);
+}
+
+/** Registers a master and returns its install command. Owners only, while all masters are online. */
+export function createMaster(body: CreateMasterRequest): Promise<CreatedMaster> {
+  return post<CreatedMaster>('/masters', body);
+}
+
+/** Changes the rank in the election. Owners only, while all masters are online. */
+export function updateMasterPriority(id: string, priority: number): Promise<MasterNode> {
+  return put<MasterNode>(`/masters/${encodeURIComponent(id)}/priority`, { priority });
+}
+
+/** Removes a master other than the leader and revokes its credential. Owners only. */
+export function deleteMaster(id: string): Promise<StatusResponse> {
+  return remove(`/masters/${encodeURIComponent(id)}`);
 }
 
 /** Makes a healthy standby the leader. Owners only. */

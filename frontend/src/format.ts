@@ -12,6 +12,18 @@ export function formatBytes(bytes: number): string {
   return `${Number(value.toFixed(2))} ${units[unit]}`;
 }
 
+/** Formats a transfer rate with decimal units, as usual for networks, for example "12.5 Mbit/s". */
+export function formatBitrate(bitsPerSecond: number): string {
+  const units = ['bit/s', 'kbit/s', 'Mbit/s', 'Gbit/s', 'Tbit/s'];
+  let value = bitsPerSecond;
+  let unit = 0;
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000;
+    unit++;
+  }
+  return `${Number(value.toFixed(unit === 0 ? 0 : 1))} ${units[unit]}`;
+}
+
 /** Formats an amount in hundredths of a currency, for example "12.50 EUR". */
 export function formatMoney(cents: number, currency: string): string {
   return `${(cents / 100).toFixed(2)} ${currency}`;

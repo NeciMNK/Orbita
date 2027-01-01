@@ -39,7 +39,7 @@ const (
 	PermRead              Permission = iota + 1 // view resources and manage the own session
 	PermWrite                                   // change resources
 	PermAudit                                   // read the audit log
-	PermCluster                                 // change which master leads
+	PermCluster                                 // change the masters and which of them leads
 	PermImport                                  // import users together with their credentials
 	PermSettings                                // change how the panel itself reaches the internet
 	PermDeleteCertificate                       // delete a TLS certificate with its private key

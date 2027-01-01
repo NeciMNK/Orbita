@@ -32,7 +32,7 @@ Organize all panel and Xray settings into clean, collapsible sidebar submenus wi
 
 ## 3. Dashboard Live SVG Sparklines (`frontend/src/pages/DashboardPage.tsx`)
 
-- Poll `GET /api/v1/system/metrics` every 5 seconds while Dashboard is mounted, keeping a rolling buffer of up to 30 points.
+- The panel samples its machine every 5 seconds from its start on and keeps 180 samples (15 minutes). The dashboard polls `GET /api/v1/system/metrics` every 5 seconds and draws the returned `history`; it collects nothing itself.
 - Render crisp, zero-dependency inline SVG area sparklines (dark blue/cyan gradient fill, peak label, current value) for:
   - **CPU / Нагрузка (`host_cpu_pct` / `host_load1`)**
   - **Память (`host_mem_used_pct` + `mem_alloc_mb`)**

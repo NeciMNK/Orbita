@@ -5,10 +5,12 @@ import { useI18n } from '../i18n';
 interface CodeBlockProps {
   title: string;
   text: string;
+  /** Breaks long lines, for a command that is a single one. */
+  wrap?: boolean;
 }
 
 /** Shows preformatted text that scrolls instead of stretching the page. */
-export function CodeBlock({ title, text }: CodeBlockProps) {
+export function CodeBlock({ title, text, wrap = false }: CodeBlockProps) {
   const { t } = useI18n();
   return (
     <div>
@@ -27,6 +29,7 @@ export function CodeBlock({ title, text }: CodeBlockProps) {
           borderRadius: 6,
           background: 'rgba(0, 0, 0, 0.3)',
           fontSize: 12,
+          ...(wrap && { whiteSpace: 'pre-wrap', wordBreak: 'break-all' }),
         }}
       >
         {text}

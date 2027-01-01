@@ -244,7 +244,7 @@ backup() {
   # replaces these files in one step, so the archive is consistent while it runs.
   if [ -d "$data/pki" ]; then
     content+=(-C "$data" pki)
-    for item in state.json proxy.json certs; do
+    for item in state.json cluster.json proxy.json certs; do
       if [ -e "$data/$item" ]; then content+=("$item"); fi
     done
   else

@@ -40,7 +40,6 @@ export const ru = {
   '(none)': '(нет)',
   '0 means never': '0 — бессрочно',
   '0 means unlimited': '0 — без ограничений',
-  '0 or empty means perpetual': '0 или пусто — бессрочно',
   '"{value}" is not a full domain name': '«{value}» — не полное доменное имя',
   '"{value}" is not a valid domain': '«{value}» — недопустимый домен',
   Action: 'Действие',
@@ -177,26 +176,45 @@ export const ru = {
   Expired: 'Истекли',
   Limited: 'Исчерпали лимит',
   'Never expire': 'Бессрочные',
-  'Panel health': 'Состояние панели',
   'Registered drivers': 'Доступно драйверов',
-  Service: 'Служба',
   'Total users': 'Всего клиентов',
 
   '{days}d {hours}h': '{days} дн. {hours} ч',
   '{hours}h {minutes}m': '{hours} ч {minutes} мин',
   CPU: 'Процессор',
   High: 'Высокая',
-  'Load average (1 min)': 'Средняя нагрузка (1 мин)',
-  'Peak: {value}': 'Пик: {value}',
-  'The system does not report the CPU usage': 'Система не сообщает загрузку процессора',
   '{label}: now {current}, peak {peak}': '{label}: сейчас {current}, пик {peak}',
   'Load average (1 min): {value}': 'Средняя нагрузка (1 мин): {value}',
   'Online nodes': 'Узлов в сети',
-  'Panel process: {value} MiB': 'Процесс панели: {value} МиБ',
-  'Panel version': 'Версия панели',
   RAM: 'Память',
-  Uptime: 'Время работы',
-  'goroutines: {count}': 'горутин: {count}',
+  '{count} vCPU': '{count} vCPU',
+  'Average: {value}': 'Среднее: {value}',
+  'Average: {average}, peak: {peak}': 'Среднее: {average}, пик: {peak}',
+  '{used} of {total}': '{used} из {total}',
+  'Free: {value}': 'Свободно: {value}',
+  'No swap is set up': 'Подкачка не настроена',
+  Swap: 'Подкачка',
+  'Disk (/)': 'Диск (/)',
+  'Network throughput': 'Скорость сети',
+  'Upload (TX)': 'Отправка (TX)',
+  'Download (RX)': 'Приём (RX)',
+  'Peak rate': 'Пиковая скорость',
+  'Total sent': 'Всего отправлено',
+  'Total received': 'Всего получено',
+  'Average upload': 'Средняя отправка',
+  'Average download': 'Средний приём',
+  'Open connections': 'Открытые соединения',
+  'TCP: {tcp}, UDP: {udp}': 'TCP: {tcp}, UDP: {udp}',
+  'Operating system: {value}': 'Операционная система: {value}',
+  'Panel info': 'О панели',
+  'Panel uptime': 'Время работы панели',
+  'Go memory': 'Память Go',
+  '{value} MiB': '{value} МиБ',
+  Goroutines: 'Горутины',
+  'Server IPs': 'IP-адреса сервера',
+  'Show the IP addresses': 'Показать IP-адреса',
+  'Hide the IP addresses': 'Скрыть IP-адреса',
+  'No addresses found': 'Адреса не найдены',
   'system metrics': 'показатели системы',
 
   // ----- Panel settings and updates -----
@@ -694,6 +712,28 @@ export const ru = {
     'http, https, socks5 или socks5h. Сохранённый пароль показан как ***; при изменении URL введите его заново.',
 
   // ----- Cluster -----
+  'Add master panel': 'Добавить мастер-панель',
+  'Not all master panels are online: {names}': 'Не все мастер-панели в сети: {names}',
+  'Adding a master panel or changing priorities requires ALL master panels to be online. Bring these back or delete them. A new master panel counts as offline until its install command has finished.':
+    'Чтобы добавить мастер-панель или изменить приоритеты, ВСЕ мастер-панели должны быть в сети. Верните эти панели в строй или удалите их. Новая мастер-панель считается недоступной, пока не завершится её команда установки.',
+  'Priority of {name}': 'Приоритет: {name}',
+  'Priority of {name} saved': 'Приоритет сохранён: {name}',
+  'It can no longer report to the cluster. Orbita stays installed on its server.':
+    'Она больше не сможет отчитываться перед кластером. Orbita останется установленной на её сервере.',
+  'Use up to 63 letters, digits, dots, dashes or underscores': 'До 63 латинских букв, цифр, точек, дефисов или подчёркиваний',
+  'Enter a domain or an IP address, optionally with a port': 'Укажите домен или IP-адрес, при необходимости с портом',
+  'Public address for nodes, optionally with a port. If empty, the installer uses the local address of the server.':
+    'Публичный адрес для узлов, при необходимости с портом. Если пусто, установщик возьмёт локальный адрес сервера.',
+  'A standby has a copy of the panel and can take over. A witness only reports that it is alive and never leads.':
+    'Резервная панель хранит копию данных и может стать лидером. Свидетель только сообщает, что он в сети, и никогда не становится лидером.',
+  'The lowest number is preferred': 'Предпочитается наименьшее число',
+  'Priority is required': 'Укажите приоритет',
+  'Run this command on the new server': 'Выполните эту команду на новом сервере',
+  'Install and sync command': 'Команда установки и синхронизации',
+  'It installs Orbita on a Linux server with systemd, copies the current state of this panel and connects it to the cluster. The table then shows it as healthy.':
+    'Она установит Orbita на Linux-сервер с systemd, скопирует текущее состояние этой панели и подключит её к кластеру. После этого таблица покажет, что панель работает.',
+  'It installs the witness on a Linux server with systemd and connects it to the cluster. The table then shows it as healthy.':
+    'Она установит свидетеля на Linux-сервер с systemd и подключит его к кластеру. После этого таблица покажет, что он работает.',
   Backup: 'Резервная копия',
   'Backups & Recovery': 'Резервные копии и восстановление',
   'Create Backup Now': 'Создать копию сейчас',
@@ -1215,9 +1255,13 @@ export const ru = {
   'Offered formats': 'Включённые форматы',
 
   // ----- Free plan -----
+  'The free plan is perpetual and limited by monthly traffic, speed tier, or both.':
+    'Бесплатный тариф бессрочный и ограничен трафиком в месяц, классом скорости или обоими параметрами.',
+  'If this is off, they are locked out until they pay. The grace period still applies.':
+    'Если выключено, доступ закрывается до оплаты. Отсрочка платежа действует в любом случае.',
+  'The plan is deleted and created again. Current free users keep their limits, but are no longer linked to a plan. The new values apply to users who get the plan from now on.':
+    'Тариф будет удалён и создан заново. Текущие бесплатные клиенты сохранят лимиты, но потеряют привязку к тарифу. Новые значения действуют для тех, кто получит тариф после этого.',
   'Create free plan': 'Создать бесплатный тариф',
-  'Limit usage by monthly traffic, speed tier, or both. The duration does not apply to users who are moved here after their paid term.':
-    'Ограничивайте использование трафиком в месяц, классом скорости или обоими параметрами сразу. Срок не действует для клиентов, переведённых сюда после окончания оплаченного срока.',
   'Free plan saved': 'Бесплатный тариф сохранён',
   'Extra days after expiry before lockout or downgrade to the free plan':
     'Дополнительные дни после окончания срока до блокировки или перевода на бесплатный тариф',
@@ -1225,12 +1269,8 @@ export const ru = {
   'Monthly traffic limit (GiB)': 'Трафик в месяц (ГиБ)',
   'Payment grace period': 'Отсрочка платежа',
   Perpetual: 'Бессрочно',
-  'If this is off, they are locked out until they pay. Grace days still apply.':
-    'Если выключено, доступ закрывается до оплаты. Дни отсрочки действуют в любом случае.',
   'Move users to the free plan after their paid term': 'Переводить на бесплатный тариф после окончания оплаченного срока',
   'Replace the free plan?': 'Заменить бесплатный тариф?',
-  'The plan is deleted and created again. Current free users keep their limits and term, but are no longer linked to a plan. The new values apply to users who get the plan from now on.':
-    'Тариф будет удалён и создан заново. Текущие бесплатные клиенты сохранят лимиты и срок, но потеряют привязку к тарифу. Новые значения действуют для тех, кто получит тариф после этого.',
   'There are several free plans. Only the oldest is used; delete the others to edit it here.':
     'Бесплатных тарифов несколько. Используется только самый старый; чтобы изменить его здесь, удалите остальные.',
   'There is no free plan yet': 'Бесплатного тарифа пока нет',

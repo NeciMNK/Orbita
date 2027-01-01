@@ -1,7 +1,7 @@
 package api
 
-// This file implements the endpoints for the masters of the cluster. The election lives
-// in internal/cluster.
+// This file implements the endpoints for the election state. The election itself lives in
+// internal/cluster; masters.go adds and removes masters.
 
 import (
 	"errors"
@@ -21,7 +21,7 @@ func (s *server) transferLeadership(w http.ResponseWriter, r *http.Request) {
 		// TargetID is a pointer to tell a deliberate step-down ("") from a forgotten field.
 		TargetID *string `json:"target_id"`
 	}
-	if !s.readJSON(w, r, &req) {
+	if !s.managesMasters(w) || !s.readJSON(w, r, &req) {
 		return
 	}
 	if req.TargetID == nil {

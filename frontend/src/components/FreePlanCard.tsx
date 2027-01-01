@@ -21,13 +21,10 @@ import { nameRules } from '../validation';
 import { LoadError } from './LoadError';
 
 const GIB = 2 ** 30;
-const MAX_DAYS = 3650; // limit of the API
 const MAX_TRAFFIC_GIB = 8_000_000; // keeps the byte count an exact JS integer
 
 interface FreePlanForm {
   name: string;
-  /** 0 or empty means perpetual. */
-  duration_days?: number | null;
   traffic_limit_gib?: number | null;
   speed_tier_id?: string;
 }
@@ -51,7 +48,7 @@ function PlanForm({ plan, tiers, locked, onSaved }: FreePlanFormProps) {
       name: values.name,
       price_cents: 0,
       currency: plan?.currency ?? 'RUB',
-      duration_days: values.duration_days ?? 0, // the API requires the field; 0 means perpetual
+      duration_days: 0, // the free plan is always perpetual
       traffic_limit_bytes: Math.round((values.traffic_limit_gib ?? 0) * GIB),
       speed_tier_id: values.speed_tier_id ?? '',
       is_free_plan: true,
@@ -86,7 +83,7 @@ function PlanForm({ plan, tiers, locked, onSaved }: FreePlanFormProps) {
     }
     modal.confirm({
       title: t('Replace the free plan?'),
-      content: t('The plan is deleted and created again. Current free users keep their limits and term, but are no longer linked to a plan. The new values apply to users who get the plan from now on.'),
+      content: t('The plan is deleted and created again. Current free users keep their limits, but are no longer linked to a plan. The new values apply to users who get the plan from now on.'),
       okText: t('Save'),
       onOk: () => save(values),
     });
@@ -99,30 +96,18 @@ function PlanForm({ plan, tiers, locked, onSaved }: FreePlanFormProps) {
       disabled={locked || saving}
       initialValues={{
         name: plan?.name ?? t('Free plan'),
-        duration_days: plan?.duration_days ?? 0,
         traffic_limit_gib: (plan?.traffic_limit_bytes ?? 0) / GIB,
         speed_tier_id: plan?.speed_tier_id || undefined,
       }}
       onFinish={submit}
     >
       <Row gutter={16}>
-        <Col xs={24} md={12} xl={6}>
+        <Col xs={24} md={8}>
           <Form.Item name="name" label={t('Name')} rules={nameRules(t, t('Name'))}>
             <Input autoComplete="off" />
           </Form.Item>
         </Col>
-        <Col xs={24} md={12} xl={6}>
-          <Form.Item name="duration_days" label={t('Duration (days)')} extra={t('0 or empty means perpetual')}>
-            <InputNumber
-              min={0}
-              max={MAX_DAYS}
-              precision={0}
-              placeholder={t('0 or empty means perpetual')}
-              style={{ width: '100%' }}
-            />
-          </Form.Item>
-        </Col>
-        <Col xs={24} md={12} xl={6}>
+        <Col xs={24} md={8}>
           <Form.Item
             name="traffic_limit_gib"
             label={t('Monthly traffic limit (GiB)')}
@@ -131,14 +116,14 @@ function PlanForm({ plan, tiers, locked, onSaved }: FreePlanFormProps) {
             <InputNumber min={0} max={MAX_TRAFFIC_GIB} style={{ width: '100%' }} />
           </Form.Item>
         </Col>
-        <Col xs={24} md={12} xl={6}>
+        <Col xs={24} md={8}>
           <Form.Item name="speed_tier_id" label={t('Speed tier')}>
             <Select allowClear placeholder={t('None')} options={tiers.map(({ id, name }) => ({ value: id, label: name }))} />
           </Form.Item>
         </Col>
       </Row>
       <Typography.Paragraph type="secondary" style={{ marginTop: 0 }}>
-        {t('Limit usage by monthly traffic, speed tier, or both. The duration does not apply to users who are moved here after their paid term.')}
+        {t('The free plan is perpetual and limited by monthly traffic, speed tier, or both.')}
       </Typography.Paragraph>
       <Button type="primary" htmlType="submit" loading={saving}>
         {plan ? t('Save') : t('Create free plan')}
@@ -202,7 +187,7 @@ export function FreePlanCard({ plans, tiers }: { plans: ApiState<Plan[]>; tiers:
         <Form layout="vertical" style={{ marginTop: 24 }}>
           <Form.Item
             label={t('Move users to the free plan after their paid term')}
-            extra={t('If this is off, they are locked out until they pay. Grace days still apply.')}
+            extra={t('If this is off, they are locked out until they pay. The grace period still applies.')}
             style={{ marginBottom: 0 }}
           >
             <Switch

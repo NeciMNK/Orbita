@@ -77,8 +77,10 @@ type HubOptions struct {
 	// masters, in failover order. Without any, no join tokens are issued.
 	MasterEndpoints []string
 	MasterName      string
-	Version         string
-	Traffic         TrafficSink // optional
+	// MasterID is the ID of this master in the cluster. If empty, a random one is used.
+	MasterID string
+	Version  string
+	Traffic  TrafficSink // optional
 	// DownHold is how long a node may miss its heartbeats, beyond the usual tolerance, before
 	// it counts as offline. 0 selects DefaultDownHold, a negative value turns the wait off.
 	DownHold time.Duration
@@ -176,9 +178,13 @@ func NewHub(opts HubOptions) (*Hub, error) {
 	if opts.DownHold == 0 {
 		opts.DownHold = DefaultDownHold
 	}
+	masterID := opts.MasterID
+	if masterID == "" {
+		masterID = newUUID()
+	}
 	return &Hub{
 		opts:     opts,
-		masterID: newUUID(),
+		masterID: masterID,
 		caPEM:    string(opts.CA.CertPEM()),
 		now:      time.Now,
 		nodes:    make(map[string]*nodeState),
@@ -718,8 +724,8 @@ func (h *Hub) Topology() TopologySnapshot {
 	}
 }
 
-// MasterID returns the ID of this master in the topology. It is random and changes with
-// every start.
+// MasterID returns the ID of this master in the topology. Unless HubOptions sets it, it is
+// random and changes with every start.
 func (h *Hub) MasterID() string { return h.masterID }
 
 // truncate shortens s to at most limit bytes of valid UTF-8.

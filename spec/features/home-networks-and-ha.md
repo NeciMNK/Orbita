@@ -35,11 +35,17 @@ A home network is a private LAN behind a tunnel that ends at one cluster node, t
 - **Failover**: once the lease of the leader has expired, the next evaluation elects a successor and sends `master.failover`. Without a candidate there is no leader and `master.no_leader` is sent.
 - **Failback**: a master with a lower number takes over after 30 s of uninterrupted health and `master.failback` is sent. The period is measured up to its last heartbeat, and an interruption restarts it. Equal priority never causes a change.
 - **Transfer**: an owner names a healthy standby, or none to let the leader step down to the best one. The chosen master keeps leading regardless of priority until it fails or another transfer happens. `master.transfer` is sent.
-- Each panel currently reports only its own heartbeat. The exchange of heartbeats between masters is not specified yet; until then a panel lists itself alone.
+- **Membership**: one panel manages the cluster; the others join it and refuse changes of the masters.
+  - Adding a master and changing a priority require all masters to be online. So does removing an online master; an offline one can always be removed. Neither the leader nor the managing panel can be removed.
+  - Adding returns a one-line install command with a one-time token (256 bits, one hour). The master counts as offline until it has joined.
+  - Joining exchanges the token for a heartbeat credential. A standby also gets the state and the cluster CA, whose key is encrypted for an X25519 key of the new server. A witness gets neither.
+  - Members report every 4 s over HTTPS and copy the returned view of the cluster.
+  - The state is copied once. Later changes do not follow.
 - The coordinator does not replace a consensus protocol. The database primary is chosen by Patroni through `etcd`, which alone protects against two writers.
 
 ## 4. API
 
 - `/home-networks` (GET, POST), `/home-networks/{id}` (DELETE), `/home-networks/{id}/rules` (GET, POST), `/home-networks/{id}/rules/{rule_id}` (DELETE). Writing needs owner or operator.
 - `/cluster/masters` (GET), `/cluster/transfer` (POST, owner only, audited).
+- `/masters` (POST), `/masters/{id}` (DELETE), `/masters/{id}/priority` (PUT): owner only, audited. `/masters/join` and `/masters/heartbeat` (POST) need a token or credential instead of a session.
 - `TopologySnapshot` additionally contains `home_networks` and `cluster_masters`.

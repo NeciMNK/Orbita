@@ -199,7 +199,7 @@ func writeNew(path string, data []byte, mode fs.FileMode) error {
 func (ca *CA) CertPEM() []byte { return EncodeCertificate(ca.cert) }
 
 // KeyPEM returns the root's private key. Whoever has it can impersonate every
-// master and node, so never log it or send it over the network.
+// master and node, so never log it, and send it only to a new master, encrypted with Seal.
 func (ca *CA) KeyPEM() ([]byte, error) { return encodeKey(ca.key) }
 
 // SignNode issues a client certificate for a node's public key. No proof that

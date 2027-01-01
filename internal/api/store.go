@@ -279,6 +279,9 @@ type MemoryStore struct {
 	edgeNodes     map[string]bool    // nodes that are served by Nginx; see SetEdgeNodes
 	edgeUpstreams edgeUpstreams      // never changed after SetEdgeUpstreams
 
+	masters       []masterRecord // without this panel, in creation order; see masters.go
+	localPriority *int           // priority of this panel set in the UI; nil means as configured
+
 	homeNetworks []homenet.HomeNetwork // in creation order; contains credentials
 	accessRules  []homenet.AccessRule  // in creation order
 

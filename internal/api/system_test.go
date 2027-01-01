@@ -7,12 +7,11 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/NeciMNK/orbita/internal/protocol"
+	"github.com/NeciMNK/orbita/internal/sysmetrics"
 	"github.com/NeciMNK/orbita/internal/updater"
 )
 
@@ -82,50 +81,46 @@ func TestSystemUpdateRoutes(t *testing.T) {
 }
 
 func TestSystemMetrics(t *testing.T) {
-	got := call[systemMetrics](newTestAPI(t), "GET", "/system/metrics", "", http.StatusOK)
+	a := newTestAPI(t)
+	got := call[systemMetrics](a, "GET", "/system/metrics", "", http.StatusOK)
 	if got.Version != "test" || got.GoVersion == "" || got.Goroutines < 1 || got.MemAllocMB <= 0 || got.UptimeSeconds < 0 {
 		t.Errorf("unexpected metrics: %+v", got)
 	}
+	fields := call[map[string]any](a, "GET", "/system/metrics", "", http.StatusOK)
+	// Present on every system, if only as null: the web UI and older clients rely on the names.
+	for _, name := range []string{
+		"version", "go_version", "uptime_seconds", "goroutines", "mem_alloc_mb", "host_mem_used_pct", "host_cpu_pct", "host_load1",
+		"vcpu_count", "cpu_avg_pct", "cpu_peak_pct", "host_mem_used_bytes", "host_mem_total_bytes", "mem_avg_pct", "mem_peak_pct",
+		"swap_used_pct", "swap_used_bytes", "swap_total_bytes", "swap_avg_pct", "swap_peak_pct",
+		"disk_used_pct", "disk_used_bytes", "disk_total_bytes", "disk_free_bytes", "disk_avg_pct",
+		"net_tx_bps", "net_rx_bps", "net_total_tx_bytes", "net_total_rx_bytes", "net_avg_tx_bps", "net_avg_rx_bps", "net_peak_bps",
+		"tcp_sockets", "udp_sockets", "total_sockets", "host_uptime_seconds", "server_ips", "history",
+	} {
+		if _, ok := fields[name]; !ok {
+			t.Errorf("%s is missing", name)
+		}
+	}
 }
 
-func TestSystemHostStats(t *testing.T) {
-	dir := t.TempDir()
-	h := &hostStats{dir: dir}
-	var out systemMetrics
-	if h.read(&out); out.HostMemUsedPct != nil || out.HostLoad1 != nil || out.HostCPUPct != nil {
-		t.Errorf("values without procfs: %+v", out)
-	}
-	for name, content := range map[string]string{
-		"meminfo": "MemTotal:        1000 kB\nMemFree:          100 kB\nMemAvailable:     750 kB\n",
-		"loadavg": "0.42 0.30 0.20 1/234 5678\n",
-		"stat":    "cpu  100 0 100 700 100 0 0 0 50 0\ncpu0 1 2 3 4 5\n",
-	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
-			t.Fatal(err)
+// The history must come from the collector of the panel, and not start with the first request.
+func TestSystemMetricsHistory(t *testing.T) {
+	collector := sysmetrics.New(sysmetrics.Options{Interval: time.Millisecond, Capacity: 3})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go collector.Run(ctx)
+	for deadline := time.Now().Add(10 * time.Second); len(collector.Snapshot().History) < 3; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the collector does not sample")
 		}
 	}
-	h.read(&out)
-	if out.HostMemUsedPct == nil || *out.HostMemUsedPct != 25 || out.HostLoad1 == nil || *out.HostLoad1 != 0.42 {
-		t.Errorf("unexpected metrics: %+v", out)
-	}
-	if out.HostCPUPct != nil {
-		t.Error("one sample cannot give a CPU load")
-	}
-	// 200 more ticks, 50 of them idle or waiting.
-	const next = "cpu  200 0 150 730 120 0 0 0 90 0\n"
-	if got := h.cpu(next, h.lastAt.Add(time.Second)); got != nil {
-		t.Errorf("got %v before the interval has passed", *got)
-	}
-	if got := h.cpu(next, h.lastAt.Add(minCPUInterval)); got == nil || *got != 75 {
-		t.Errorf("unexpected CPU load: %v", got)
-	}
-	for _, broken := range []string{"", "cpu 1 2", "cpu a b c d e f", "intr 1 2 3 4 5 6"} {
-		if _, ok := parseCPUTimes(broken); ok {
-			t.Errorf("%q was accepted", broken)
-		}
-	}
-	if parseLoad1("NaN 1 1") != nil || parseMemUsed("MemTotal: 0 kB\nMemAvailable: 0 kB\n") != nil {
-		t.Error("unusable values were accepted")
+	a := newTestAPI(t)
+	a.handler = NewHandler(Options{
+		Registry: protocol.NewRegistry(), Store: a.store, Metrics: collector, disableAuth: true,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	got := call[systemMetrics](a, "GET", "/system/metrics", "", http.StatusOK)
+	if len(got.History) != 3 || got.HistoryCapacity != 3 || got.VCPUCount < 1 {
+		t.Errorf("unexpected history: %+v", got.Snapshot)
 	}
 }
 

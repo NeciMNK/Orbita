@@ -3,11 +3,16 @@
 #
 #   bash <(curl -Ls https://raw.githubusercontent.com/NeciMNK/Orbita/main/deploy/install.sh)
 #   install.sh --role master|standby|node|relay --non-interactive [options]
+#   install.sh --join-master <url> --token <token> --name <name> --priority <n> --role standby|witness
+#
+# The last form is the command that the panel shows after "Add master panel". It asks nothing.
 #
 # Data flow: ask for the settings (or take them from flags), download and verify everything
 # into a temporary directory, and only then change the system. "master" and "standby" are
 # installed here: panel binary, web UI, /etc/orbita/panel.env, systemd unit and the "orbita"
-# menu. "node" and "relay" are delegated to node/install-node.sh and
+# menu. With --join-master, the new panel fetches its state, the cluster CA and a credential from
+# the panel that manages the cluster before its first start; a "witness" gets only the binary and
+# a service that reports to that panel. "node" and "relay" are delegated to node/install-node.sh and
 # wl-relay/install-relay.sh, which own those setups.
 #
 # With --nginx, a master or node also gets Nginx as its public front end on ports 443 and 80.
@@ -36,6 +41,8 @@ readonly ENV_FILE=$CONFIG_DIR/panel.env
 readonly DATA_DIR=/var/lib/orbita
 readonly WEB_DIR=/srv/orbita
 readonly UNIT_FILE=/etc/systemd/system/orbita-panel.service
+readonly WITNESS_SERVICE=orbita-witness
+readonly WITNESS_UNIT_FILE=/etc/systemd/system/orbita-witness.service
 readonly AGENT_UNIT_FILE=/etc/systemd/system/orbita-agent.service
 readonly SYSTEMD_RUN_DIR=/run/systemd/system
 readonly AGENT_ENV_FILE=/etc/default/orbita-agent
@@ -49,7 +56,7 @@ ROLE=""
 INTERACTIVE=1
 UPDATE=0
 RECONFIGURE=0
-VERSION=$DEFAULT_VERSION
+VERSION="" # parse_args sets the default
 # The supporting files come from the same branch as the documented command, so that they
 # always match this script.
 REF=main
@@ -70,6 +77,8 @@ SUB_URL=""
 PRIORITY=""
 PRIMARY=""
 CA_DIR=""
+JOIN_MASTER=""
+MASTER_NAME=""
 MASTER_URL=""
 JOIN_TOKEN=${ORBITA_JOIN_TOKEN:-}
 XRAY_VERSION=""
@@ -95,14 +104,15 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 usage() {
   cat <<EOF
-Usage: install.sh [--role master|standby|node|relay] [options]
+Usage: install.sh [--role master|standby|witness|node|relay] [options]
 
 Without options, the script asks for everything it needs.
 
 General
-  --role <role>            master, standby, node or relay
+  --role <role>            master, standby, witness, node or relay
   --non-interactive        never ask; use flags and defaults
-  --version <tag>          Orbita release, or "latest" (default: $DEFAULT_VERSION)
+  --version <tag>          Orbita release, or "latest" (default: $DEFAULT_VERSION,
+                           with --join-master: latest)
   --local-bin <path>       directory with orbita-panel and orbita-agent, or one binary
   --local-dist <path>      built web UI: a directory or a .tar.gz
   --ref <ref>              branch or tag of the supporting files (default: main)
@@ -132,6 +142,11 @@ Master and standby
 Standby only
   --primary <addr>         host[:port] of the primary master for nodes
   --ca-dir <dir>           copy of the primary's "pki" directory (ca.crt and ca.key)
+
+Join an existing cluster as standby or witness (replaces --primary and --ca-dir, never asks)
+  --join-master <url>      https:// URL of the panel that manages the cluster
+  --token <token>          one-time token from that panel; or set ORBITA_JOIN_TOKEN
+  --name <name>            name of this master (default: host name)
 
 Node
   --master <url>           https:// URL of the panel
@@ -179,8 +194,10 @@ parse_args() {
       --priority) PRIORITY=$2 ;;
       --primary) PRIMARY=$2 ;;
       --ca-dir) CA_DIR=$2 ;;
+      --join-master) JOIN_MASTER=$2 ;;
+      --name) MASTER_NAME=$2 ;;
       --master) MASTER_URL=$2 ;;
-      --join) JOIN_TOKEN=$2 ;;
+      --join|--token) JOIN_TOKEN=$2 ;;
       --xray-version) XRAY_VERSION=$2 ;;
       --exit-host) EXIT_HOST=$2 ;;
       --ports) RELAY_PORTS=$2 ;;
@@ -189,7 +206,24 @@ parse_args() {
     esac
     shift 2
   done
-  case "$ROLE" in ""|master|standby|node|relay) ;; *) die "unknown role: $ROLE" ;; esac
+  case "$ROLE" in ""|master|standby|witness|node|relay) ;; *) die "unknown role: $ROLE" ;; esac
+  if [ -n "$JOIN_MASTER" ]; then
+    # The command from the panel is complete, so it must also run where nobody can answer.
+    INTERACTIVE=0
+    ROLE=${ROLE:-standby}
+    [ "$ROLE" = standby ] || [ "$ROLE" = witness ] || die "--join-master needs --role standby or witness"
+    [ -z "$PRIMARY$CA_DIR" ] || die "--join-master replaces --primary and --ca-dir"
+    valid_url "$JOIN_MASTER" || die "invalid --join-master"
+    valid_token "$JOIN_TOKEN" || die "--join-master needs --token"
+    [ -z "$MASTER_NAME" ] || valid_master_name "$MASTER_NAME" || die "invalid --name"
+    JOIN_MASTER=${JOIN_MASTER%/}
+  elif [ "$ROLE" = witness ] && [ "$UPDATE" -eq 0 ]; then
+    die "a witness needs --join-master and --token; create the command in the panel: Cluster, Add master panel"
+  fi
+  if [ -z "$VERSION" ]; then
+    # A new master reads the state of the other panel, so it must not be older than that one.
+    if [ -n "$JOIN_MASTER" ]; then VERSION=latest; else VERSION=$DEFAULT_VERSION; fi
+  fi
   # Both values become part of a download URL.
   [[ $VERSION =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "invalid version: $VERSION"
   [[ $REF =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && $REF != *..* ]] || die "invalid ref: $REF"
@@ -312,6 +346,10 @@ valid_ca_dir() {
 }
 
 valid_token() { [[ $1 =~ ^[A-Za-z0-9._~+/=-]+$ ]] || invalid "enter the join token from the panel"; }
+
+valid_master_name() {
+  [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$ ]] || invalid "use up to 63 letters, digits, dots, dashes or underscores"
+}
 
 valid_exit_host() {
   [[ $1 =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || invalid "enter a host name or an IPv4 address"
@@ -451,8 +489,10 @@ ask_panel_settings() {
 
   if [ "$ROLE" = standby ]; then
     ask PRIORITY "Priority of this master (the lowest number is preferred)" 2 valid_priority
-    ask PRIMARY "Address of the primary master for nodes, host[:port]" "" valid_endpoints
-    ask CA_DIR "Directory with a copy of the primary's cluster CA (pki)" /root/orbita-pki valid_ca_dir
+    if [ -z "$JOIN_MASTER" ]; then # otherwise both come from the other panel, see join_cluster
+      ask PRIMARY "Address of the primary master for nodes, host[:port]" "" valid_endpoints
+      ask CA_DIR "Directory with a copy of the primary's cluster CA (pki)" /root/orbita-pki valid_ca_dir
+    fi
   else
     # Without an explicit rank the panel uses 100, and a standby with 2 would take over.
     PRIORITY=${PRIORITY:-1}
@@ -463,7 +503,7 @@ ask_panel_settings() {
     warn "--master-address is not set, using the local address of this server; nodes must be able to reach it"
   ask MASTER_ADDRESS "Public domain or IP of this master for nodes" "$(local_address)" valid_endpoints
   ENDPOINTS=$(normalize_endpoints "$MASTER_ADDRESS")
-  if [ "$ROLE" = standby ]; then
+  if [ "$ROLE" = standby ] && [ -z "$JOIN_MASTER" ]; then
     local primary
     primary=$(normalize_endpoints "$PRIMARY")
     [ "$primary" != "$ENDPOINTS" ] || die "the primary and this master have the same address"
@@ -726,6 +766,7 @@ write_config() {
   set_env "$draft" ORBITA_SUB_PUBLIC_URL "${SUB_URL%/}"
   set_env "$draft" MASTER_ENDPOINTS "$ENDPOINTS"
   set_env "$draft" ORBITA_MASTER_PRIORITY "$PRIORITY"
+  [ -z "$MASTER_NAME" ] || set_env "$draft" NODE_NAME "$MASTER_NAME"
   set_env "$draft" ORBITA_STATIC_DIR "$WEB_DIR/dist"
   if [ "$NGINX" -eq 1 ]; then
     set_env "$draft" ORBITA_NGINX_ENABLED true
@@ -754,9 +795,48 @@ seed_ca() {
   install -d -m 0700 "$pki"
   install -m 0600 "$CA_DIR/ca.key" "$pki/ca.key"
   install -m 0644 "$CA_DIR/ca.crt" "$pki/ca.crt"
-  # systemd hands a new state directory to the service user at the first start, but skips
-  # one that this user already owns. In that case the new files must match by themselves.
-  chown -R --reference="$DATA_DIR/." "$pki"
+  own_data pki
+}
+
+# own_data gives new files in the data directory to its owner. systemd hands a new state directory
+# to the service user at the first start, but skips one that this user already owns. In that case
+# the new files must match by themselves.
+own_data() { # names below the data directory
+  local item
+  for item in "$@"; do
+    [ ! -e "$DATA_DIR/$item" ] || chown -R --reference="$DATA_DIR/." "$DATA_DIR/$item"
+  done
+}
+
+# require_no_data refuses to join with the data of another installation. The panel binary checks
+# the same, but only after files were installed.
+require_no_data() {
+  local item
+  for item in state.json cluster.json pki/ca.crt pki/ca.key; do
+    [ ! -e "$DATA_DIR/$item" ] ||
+      die "$DATA_DIR already contains data of a panel ($item); back it up and move it away first"
+  done
+}
+
+# join_cluster exchanges the token for the membership and, on a standby, the state and the CA. It
+# runs as late as possible, because the token works only once.
+join_cluster() {
+  local leaders
+  log "Joining the cluster of $JOIN_MASTER"
+  [ -d "$DATA_DIR" ] || install -d -m 0700 "$DATA_DIR"
+  # The token goes through the environment: every local user can read command lines.
+  leaders=$(umask 077 && cd / && ORBITA_JOIN_TOKEN=$JOIN_TOKEN ORBITA_DATA_DIR=$DATA_DIR \
+    "$BIN_DIR/orbita-panel" cluster join "$JOIN_MASTER") ||
+    die "could not join the cluster, see the message above; create a new command in the panel if the token was used"
+  own_data pki state.json cluster.json
+  if [ "$ROLE" = witness ] || [ -z "$leaders" ]; then return 0; fi
+  # The answer ends up in the configuration file, so it is checked like any other input.
+  leaders=$(normalize_endpoints "$leaders") || die "the cluster sent invalid node endpoints"
+  # Nodes try the addresses in this order. The list may contain this master already.
+  case ",$leaders," in
+    *",$ENDPOINTS,"*) ENDPOINTS=$leaders ;;
+    *) ENDPOINTS=$leaders,$ENDPOINTS ;;
+  esac
 }
 
 install_panel_files() {
@@ -848,7 +928,11 @@ print_summary() {
   else
     printf -- '- Point a TLS reverse proxy to 127.0.0.1:%s (panel) and 127.0.0.1:%s (subscriptions).\n' "$PANEL_PORT" "$SUB_PORT"
   fi
-  if [ "$ROLE" = standby ]; then
+  if [ -n "$JOIN_MASTER" ]; then
+    printf -- '- This panel has joined the cluster of %s. Manage all masters there.\n' "$JOIN_MASTER"
+    printf -- '- There, set MASTER_ENDPOINTS=%s in %s,\n  so that nodes learn the address of this master.\n' "$ENDPOINTS" "$ENV_FILE"
+    printf -- '- Users, nodes, settings and two-factor secrets were copied once. Later changes do not follow yet.\n'
+  elif [ "$ROLE" = standby ]; then
     printf -- '- On the primary, set MASTER_ENDPOINTS=%s\n' "$ENDPOINTS"
     printf '  and ORBITA_MASTER_PRIORITY to a number below %s (the panel default is 100).\n' "$PRIORITY"
     printf -- '- Masters do not share users, nodes and settings yet, see deploy/ha/README.md.\n'
@@ -857,6 +941,11 @@ print_summary() {
 }
 
 install_panel() {
+  if [ -n "$JOIN_MASTER" ]; then
+    [ ! -f "$ENV_FILE" ] || die "a panel is installed here already ($ENV_FILE); to join a cluster, remove it with \"orbita uninstall\" and erase its data"
+    [ ! -f "$WITNESS_UNIT_FILE" ] || die "this server is a witness already"
+    require_no_data
+  fi
   if [ "$UPDATE" -eq 1 ]; then
     [ -f "$ENV_FILE" ] || die "no panel is installed here ($ENV_FILE is missing)"
     KEEP_CONFIG=1
@@ -868,10 +957,11 @@ install_panel() {
 
   stage_panel
   # Before anything else is changed, because it can refuse to continue.
-  if [ "$KEEP_CONFIG" -eq 0 ] && [ "$ROLE" = standby ]; then seed_ca; fi
+  if [ "$KEEP_CONFIG" -eq 0 ] && [ "$ROLE" = standby ] && [ -z "$JOIN_MASTER" ]; then seed_ca; fi
   install_panel_files
   if [ "$KEEP_CONFIG" -eq 0 ]; then
     [ "$NGINX" -eq 0 ] || setup_nginx "$SERVICE"
+    [ -z "$JOIN_MASTER" ] || join_cluster
     write_config
   elif [ "$NGINX" = 1 ]; then
     warn "--nginx is ignored because the configuration was kept; use --reconfigure"
@@ -882,6 +972,33 @@ install_panel() {
   else
     print_summary
   fi
+}
+
+# --- Witness -----------------------------------------------------------------------------
+
+# install_witness installs the binary and a service that reports to the cluster, or updates both
+# with --update. There is no panel, web UI or configuration on a witness.
+install_witness() {
+  if [ "$UPDATE" -eq 0 ]; then
+    [ ! -f "$ENV_FILE" ] || die "a panel is installed here already; a witness needs a server of its own"
+    [ ! -f "$WITNESS_UNIT_FILE" ] || die "this server is a witness already; use --update to update it"
+    require_no_data
+  fi
+  if [ -f "$LOCAL_BIN" ]; then
+    cp "$LOCAL_BIN" "$WORK_DIR/orbita-panel"
+  else
+    stage_binary orbita-panel || die "no orbita-panel in $LOCAL_BIN"
+  fi
+  deploy_file panel/orbita-witness.service "$WORK_DIR/orbita-witness.service"
+  log "Installing files"
+  install -d -m 0755 "$BIN_DIR"
+  install -m 0755 "$WORK_DIR/orbita-panel" "$BIN_DIR/orbita-panel"
+  [ "$UPDATE" -eq 1 ] || join_cluster
+  install -m 0644 "$WORK_DIR/orbita-witness.service" "$WITNESS_UNIT_FILE"
+  systemctl daemon-reload
+  systemctl enable --quiet "$WITNESS_SERVICE"
+  systemctl restart "$WITNESS_SERVICE" || die "the service did not start, see: journalctl -u $WITNESS_SERVICE"
+  log "Done. The witness reports to the cluster; its log: journalctl -u $WITNESS_SERVICE"
 }
 
 # --- Delegated roles ---------------------------------------------------------------------
@@ -940,12 +1057,13 @@ main() {
   WORK_DIR=$(mktemp -d)
   trap 'rm -rf "$WORK_DIR"' EXIT
   if [ "$UPDATE" -eq 1 ]; then
-    install_panel
+    if [ ! -f "$ENV_FILE" ] && [ -f "$WITNESS_UNIT_FILE" ]; then install_witness; else install_panel; fi
     return
   fi
   choose_role
   case "$ROLE" in
     master|standby) install_panel ;;
+    witness) install_witness ;;
     node) install_node ;;
     relay) install_relay ;;
   esac

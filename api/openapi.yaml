@@ -3,8 +3,8 @@ info:
   title: Orbita API
   version: 0.1.0
   description: |
-    Every operation except `getHealth`, `login`, `joinNode` and
-    `getInstallScript` requires a session cookie and answers 401 without one. The role must permit the operation, else the answer
+    Every operation except `getHealth`, `login`, `joinNode`, `getInstallScript`, `joinMaster` and
+    `masterHeartbeat` requires a session cookie and answers 401 without one. The role must permit the operation, else the answer
     is 403: `viewer` may only read and sees neither the audit log nor webhooks,
     `operator` may do everything except for the operations marked "(owner)".
 
@@ -320,10 +320,13 @@ paths:
   /system/metrics:
     get:
       summary: Get telemetry of the panel process and its machine
+      description: |
+        The panel samples its machine every 5 seconds from its start on, whether or not anybody is
+        logged in, and keeps the latest 15 minutes in memory.
       operationId: getSystemMetrics
       responses:
         "200":
-          description: Current values
+          description: Current values with their history
           content:
             application/json:
               schema:
@@ -1545,6 +1548,160 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /masters:
+    post:
+      summary: Add a master panel and get its install command (owner)
+      description: All registered masters must be online. The new one counts as offline until it has joined.
+      operationId: createMaster
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMasterRequest"
+      responses:
+        "201":
+          description: The master and the command, which contains a token and is not shown again
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedMaster"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          description: A master is offline, the name is taken, or this panel does not manage the cluster
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: This panel has no cluster CA
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /masters/{id}:
+    delete:
+      summary: Remove a master panel (owner)
+      description: |
+        Revokes its token and credential. The leader and the panel that manages the cluster cannot be
+        removed, and an online master only while all others are online.
+      operationId: deleteMaster
+      parameters:
+        - $ref: "#/components/parameters/MasterID"
+        - $ref: "#/components/parameters/CSRFToken"
+      responses:
+        "200":
+          $ref: "#/components/responses/Status"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The master cannot be removed now; the message says why
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /masters/{id}/priority:
+    put:
+      summary: Change the priority of a master panel (owner)
+      description: All masters must be online. A change of the leader follows with the usual delay of a failback.
+      operationId: updateMasterPriority
+      parameters:
+        - $ref: "#/components/parameters/MasterID"
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMasterPriorityRequest"
+      responses:
+        "200":
+          description: The changed master
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MasterNode"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: A master is offline, the master is a witness, or this panel does not manage the cluster
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /masters/join:
+    post:
+      summary: Exchange a join token for the membership in the cluster
+      description: |
+        Called by the installer of a new master. The token works once and for one hour.
+      operationId: joinMaster
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MasterJoinRequest"
+      responses:
+        "200":
+          description: Credential and, except for a witness, the state of the panel and the cluster CA
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MasterJoinResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: The token is invalid, expired or already used
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: This panel does not manage the cluster
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /masters/heartbeat:
+    post:
+      summary: Report that a master is alive
+      operationId: masterHeartbeat
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MasterHeartbeatRequest"
+      responses:
+        "200":
+          description: All masters, as the panel that manages the cluster sees them
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MasterNode"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: The credential is invalid or revoked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: This panel does not manage the cluster
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /settings/proxy:
     get:
       summary: Get the proxy for requests of the panel itself
@@ -2174,6 +2331,13 @@ components:
       schema:
         type: string
         format: uuid
+    MasterID:
+      name: id
+      in: path
+      required: true
+      description: ID from the list of masters
+      schema:
+        type: string
     CertificateID:
       name: id
       in: path
@@ -2248,7 +2412,13 @@ components:
   schemas:
     SystemMetrics:
       type: object
-      required: [version, go_version, uptime_seconds, goroutines, mem_alloc_mb, host_mem_used_pct, host_cpu_pct, host_load1]
+      required: [version, go_version, uptime_seconds, goroutines, mem_alloc_mb, host_mem_used_pct, host_cpu_pct, host_load1,
+        vcpu_count, cpu_avg_pct, cpu_peak_pct, host_mem_used_bytes, host_mem_total_bytes, mem_avg_pct, mem_peak_pct,
+        swap_used_pct, swap_used_bytes, swap_total_bytes, swap_avg_pct, swap_peak_pct,
+        disk_used_pct, disk_used_bytes, disk_total_bytes, disk_free_bytes, disk_avg_pct,
+        net_tx_bps, net_rx_bps, net_total_tx_bytes, net_total_rx_bytes, net_avg_tx_bps, net_avg_rx_bps, net_peak_bps,
+        tcp_sockets, udp_sockets, total_sockets, host_uptime_seconds, server_ips,
+        history_interval_seconds, history_capacity, history]
       properties:
         version:
           type: string
@@ -2257,6 +2427,7 @@ components:
         uptime_seconds:
           type: integer
           format: int64
+          description: Of the panel process
         goroutines:
           type: integer
         mem_alloc_mb:
@@ -2267,9 +2438,128 @@ components:
           description: Null if the system does not provide it, like the other host values
         host_cpu_pct:
           type: [number, "null"]
-          description: Average since the previous measurement; null until there are two
+          description: Average since the previous sample; null until there are two
         host_load1:
           type: [number, "null"]
+        vcpu_count:
+          type: integer
+        cpu_avg_pct:
+          type: [number, "null"]
+          description: Averages and peaks cover the samples in history
+        cpu_peak_pct:
+          type: [number, "null"]
+        host_mem_used_bytes:
+          type: [integer, "null"]
+          format: int64
+        host_mem_total_bytes:
+          type: [integer, "null"]
+          format: int64
+        mem_avg_pct:
+          type: [number, "null"]
+        mem_peak_pct:
+          type: [number, "null"]
+        swap_used_pct:
+          type: [number, "null"]
+          description: 0 on a machine without swap
+        swap_used_bytes:
+          type: [integer, "null"]
+          format: int64
+        swap_total_bytes:
+          type: [integer, "null"]
+          format: int64
+        swap_avg_pct:
+          type: [number, "null"]
+        swap_peak_pct:
+          type: [number, "null"]
+        disk_used_pct:
+          type: [number, "null"]
+          description: File system of the root directory
+        disk_used_bytes:
+          type: [integer, "null"]
+          format: int64
+        disk_total_bytes:
+          type: [integer, "null"]
+          format: int64
+        disk_free_bytes:
+          type: [integer, "null"]
+          format: int64
+          description: Available to ordinary users; reserved blocks are neither used nor free
+        disk_avg_pct:
+          type: [number, "null"]
+        net_tx_bps:
+          type: [number, "null"]
+          description: Sent bits per second of the physical interfaces since the previous sample
+        net_rx_bps:
+          type: [number, "null"]
+        net_total_tx_bytes:
+          type: [integer, "null"]
+          format: int64
+          description: Since the boot of the machine
+        net_total_rx_bytes:
+          type: [integer, "null"]
+          format: int64
+        net_avg_tx_bps:
+          type: [number, "null"]
+        net_avg_rx_bps:
+          type: [number, "null"]
+        net_peak_bps:
+          type: [number, "null"]
+          description: Highest rate in either direction
+        tcp_sockets:
+          type: [integer, "null"]
+          format: int64
+          description: IPv4 and IPv6 sockets in any state, including listening ones
+        udp_sockets:
+          type: [integer, "null"]
+          format: int64
+        total_sockets:
+          type: [integer, "null"]
+          format: int64
+        host_uptime_seconds:
+          type: [integer, "null"]
+          format: int64
+          description: Since the boot of the machine
+        server_ips:
+          type: array
+          description: Addresses of the interfaces, without loopback and link-local ones
+          items:
+            type: string
+        history_interval_seconds:
+          type: number
+        history_capacity:
+          type: integer
+          description: Number of samples in a full history
+        history:
+          type: array
+          description: Oldest first; starts with the panel
+          items:
+            $ref: "#/components/schemas/MetricSample"
+    MetricSample:
+      type: object
+      required: [timestamp, cpu_pct, mem_pct, swap_pct, disk_pct, net_tx_bps, net_rx_bps, tcp_sockets, udp_sockets]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        cpu_pct:
+          type: [number, "null"]
+        mem_pct:
+          type: [number, "null"]
+        swap_pct:
+          type: [number, "null"]
+        disk_pct:
+          type: [number, "null"]
+        net_tx_bps:
+          type: [number, "null"]
+          description: Bits per second
+        net_rx_bps:
+          type: [number, "null"]
+        tcp_sockets:
+          type: [integer, "null"]
+          format: int64
+        udp_sockets:
+          type: [integer, "null"]
+          format: int64
     SystemUpdate:
       type: object
       required: [current_version, latest_version, update_available, release_url, published_at, release_notes, checked_at, last_error, restart_required]
@@ -3945,6 +4235,87 @@ components:
           format: date-time
         healthy:
           type: boolean
+    CreateMasterRequest:
+      type: object
+      required: [name, role, priority]
+      properties:
+        name:
+          type: string
+          pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$"
+        address:
+          type: string
+          description: Domain or IP address for nodes, optionally with a port; may be empty
+        role:
+          type: string
+          enum: [standby, witness]
+        priority:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          description: The lowest number is preferred. It has no meaning for a witness.
+    CreatedMaster:
+      type: object
+      required: [master, join_token, expires_at, install_command]
+      properties:
+        master:
+          $ref: "#/components/schemas/MasterNode"
+        join_token:
+          type: string
+          description: Works once and is not shown again
+        expires_at:
+          type: string
+          format: date-time
+        install_command:
+          type: string
+          description: Shell command that installs the master and connects it; contains the token
+    UpdateMasterPriorityRequest:
+      type: object
+      required: [priority]
+      properties:
+        priority:
+          type: integer
+          minimum: 0
+          maximum: 10000
+    MasterJoinRequest:
+      type: object
+      required: [token]
+      properties:
+        token:
+          type: string
+        public_key:
+          type: string
+          contentEncoding: base64
+          description: X25519 key for which the key of the cluster CA is encrypted; required unless the master is a witness
+    MasterJoinResponse:
+      type: object
+      required: [master, credential, master_endpoints]
+      properties:
+        master:
+          $ref: "#/components/schemas/MasterNode"
+        credential:
+          type: string
+          description: Secret for heartbeats
+        master_endpoints:
+          type: array
+          description: Node listeners of the existing masters
+          items:
+            type: string
+        state:
+          type: object
+          description: State of the panel; absent for a witness, like the two fields below
+        ca_cert_pem:
+          type: string
+        ca_key_sealed:
+          type: string
+          contentEncoding: base64
+    MasterHeartbeatRequest:
+      type: object
+      required: [master_id, credential]
+      properties:
+        master_id:
+          type: string
+        credential:
+          type: string
     TransferLeadershipRequest:
       type: object
       required: [target_id]

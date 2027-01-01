@@ -1,0 +1,49 @@
+# systemd unit of an Orbita witness, installed by "install.sh --join-master ... --role witness".
+#
+# A witness only reports to the panel that manages the cluster. It opens no port and has neither
+# the state of the panel nor its keys, just a credential for these reports.
+[Unit]
+Description=Orbita cluster witness
+Documentation=https://github.com/NeciMNK/orbita
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Environment=ORBITA_DATA_DIR=/var/lib/orbita
+ExecStart=/usr/local/bin/orbita-panel cluster heartbeat
+Restart=always
+RestartSec=3
+
+# The same isolation as in orbita-panel.service.
+DynamicUser=yes
+StateDirectory=orbita
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/orbita
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target
