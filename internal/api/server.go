@@ -26,6 +26,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/NeciMNK/orbita/internal/access"
 	"github.com/NeciMNK/orbita/internal/acme"
 	"github.com/NeciMNK/orbita/internal/auth"
 	"github.com/NeciMNK/orbita/internal/backup"
@@ -73,6 +74,8 @@ type Options struct {
 	Certificates *acme.Manager
 	// Proxy may be nil; the routes for the outbound proxy then do not exist.
 	Proxy *netproxy.Manager
+	// Bridge may be nil; the status of the egress bridge is then always off. The caller runs it.
+	Bridge *netproxy.Bridge
 	// Backups may be nil; the backup routes then do not exist. The caller runs its schedule
 	// and closes it.
 	Backups *backup.Manager
@@ -152,22 +155,36 @@ func NewHandler(opts Options) http.Handler {
 		}
 		return guard.Require(p, h)
 	}
+	// scoped marks the routes that are also open to admins who are limited to some nodes. Their
+	// handlers check the nodes, or show nothing that belongs to the cluster.
+	scoped := func(p auth.Permission, h http.HandlerFunc) http.Handler {
+		if opts.disableAuth {
+			return h
+		}
+		return guard.RequireScoped(p, h)
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", s.getHealth)
 	mux.HandleFunc("POST /api/v1/auth/login", s.login)
-	mux.Handle("POST /api/v1/auth/logout", require(auth.PermRead, s.logout))
-	mux.Handle("GET /api/v1/auth/me", require(auth.PermRead, s.getMe))
+	mux.Handle("POST /api/v1/auth/logout", scoped(auth.PermRead, s.logout))
+	mux.Handle("GET /api/v1/auth/me", scoped(auth.PermRead, s.getMe))
 	// PermRead covers the own session and account, which is all that these can change.
-	mux.Handle("GET /api/v1/auth/totp", require(auth.PermRead, s.getTOTP))
-	mux.Handle("POST /api/v1/auth/totp/setup", require(auth.PermRead, s.setupTOTP))
-	mux.Handle("POST /api/v1/auth/totp/enable", require(auth.PermRead, s.enableTOTP))
-	mux.Handle("POST /api/v1/auth/totp/disable", require(auth.PermRead, s.disableTOTP))
+	mux.Handle("GET /api/v1/auth/totp", scoped(auth.PermRead, s.getTOTP))
+	mux.Handle("POST /api/v1/auth/totp/setup", scoped(auth.PermRead, s.setupTOTP))
+	mux.Handle("POST /api/v1/auth/totp/enable", scoped(auth.PermRead, s.enableTOTP))
+	mux.Handle("POST /api/v1/auth/totp/disable", scoped(auth.PermRead, s.disableTOTP))
+	mux.Handle("GET /api/v1/admins", require(auth.PermAdmins, s.listAdmins))
+	mux.Handle("POST /api/v1/admins", require(auth.PermAdmins, s.createAdmin))
+	mux.Handle("PUT /api/v1/admins/{id}", require(auth.PermAdmins, s.updateAdmin))
+	mux.Handle("DELETE /api/v1/admins/{id}", require(auth.PermAdmins, s.deleteAdmin))
 	mux.Handle("GET /api/v1/audit-logs", require(auth.PermAudit, s.listAuditLogs))
 	mux.Handle("GET /api/v1/system/metrics", require(auth.PermRead, s.getSystemMetrics))
-	mux.Handle("GET /api/v1/protocols", require(auth.PermRead, s.listProtocols))
+	mux.Handle("GET /api/v1/protocols", scoped(auth.PermRead, s.listProtocols))
 	mux.Handle("GET /api/v1/users", require(auth.PermRead, s.listUsers))
 	mux.Handle("POST /api/v1/users", require(auth.PermWrite, s.createUser))
+	mux.Handle("PUT /api/v1/users/{id}", require(auth.PermWrite, s.updateUser))
+	mux.Handle("DELETE /api/v1/users/{id}", require(auth.PermDeleteUser, s.deleteUser))
 	mux.Handle("POST /api/v1/users/{id}/extend", require(auth.PermWrite, s.extendUser))
 	mux.Handle("POST /api/v1/users/bulk-extend", require(auth.PermWrite, s.bulkExtendUsers))
 	mux.Handle("GET /api/v1/users/{id}/traffic-history", require(auth.PermRead, s.getTrafficHistory))
@@ -190,10 +207,13 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("POST /api/v1/squads", require(auth.PermWrite, s.createSquad))
 	mux.Handle("PUT /api/v1/squads/{id}", require(auth.PermWrite, s.updateSquad))
 	mux.Handle("PUT /api/v1/squads/{id}/speed-limit", require(auth.PermWrite, s.updateSquadSpeed))
-	mux.Handle("GET /api/v1/hosts", require(auth.PermRead, s.listHosts))
-	mux.Handle("GET /api/v1/hosts/health", require(auth.PermRead, s.listHostHealth))
-	mux.Handle("POST /api/v1/hosts", require(auth.PermWrite, s.createHost))
-	mux.Handle("DELETE /api/v1/hosts/{id}", require(auth.PermWrite, s.deleteHost))
+	mux.Handle("GET /api/v1/hosts", scoped(auth.PermRead, s.listHosts))
+	mux.Handle("GET /api/v1/hosts/health", scoped(auth.PermRead, s.listHostHealth))
+	mux.Handle("POST /api/v1/hosts", scoped(auth.PermWrite, s.createHost))
+	mux.Handle("DELETE /api/v1/hosts/{id}", scoped(auth.PermWrite, s.hostRoute(s.deleteHost)))
+	mux.Handle("PUT /api/v1/hosts/{id}/access-policy", scoped(auth.PermWrite, s.hostRoute(s.updateHostAccess)))
+	// Not for limited admins, even for their own relays: the DNS account belongs to the panel and
+	// may also hold the records of everything else.
 	mux.Handle("POST /api/v1/hosts/{id}/swap-relay-ip", require(auth.PermWrite, s.swapRelayIP))
 	mux.Handle("GET /api/v1/speed-tiers", require(auth.PermRead, s.listSpeedTiers))
 	mux.Handle("POST /api/v1/speed-tiers", require(auth.PermWrite, s.createSpeedTier))
@@ -210,9 +230,9 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("GET /api/v1/settings/edge-proxy/preview", require(auth.PermRead, s.previewEdgeProxy))
 	// The tools change nothing, but only those who may create hosts need them, and the scanner
 	// opens connections in the name of the server.
-	mux.Handle("POST /api/v1/tools/generate-keys", require(auth.PermWrite, s.generateKeys))
-	mux.Handle("POST /api/v1/tools/scan-sni", require(auth.PermWrite, s.scanSNI))
-	mux.Handle("POST /api/v1/tools/find-sni", require(auth.PermWrite, s.findSNI))
+	mux.Handle("POST /api/v1/tools/generate-keys", scoped(auth.PermWrite, s.generateKeys))
+	mux.Handle("POST /api/v1/tools/scan-sni", scoped(auth.PermWrite, s.scanSNI))
+	mux.Handle("POST /api/v1/tools/find-sni", scoped(auth.PermWrite, s.findSNI))
 	if opts.Webhooks != nil {
 		// Reading needs PermWrite too: URLs of receivers often contain access tokens.
 		mux.Handle("GET /api/v1/webhooks", require(auth.PermWrite, s.listWebhooks))
@@ -228,13 +248,14 @@ func NewHandler(opts Options) http.Handler {
 		mux.Handle("DELETE /api/v1/fixed-exits/{id}", require(auth.PermWrite, s.deleteFixedExit))
 		mux.Handle("GET /api/v1/ai-domains", require(auth.PermRead, s.getAIDomains))
 		mux.Handle("PUT /api/v1/ai-domains", require(auth.PermWrite, s.updateAIDomains))
-		mux.Handle("GET /api/v1/nodes/{id}/warp", require(auth.PermRead, s.getWarp))
-		mux.Handle("PUT /api/v1/nodes/{id}/warp", require(auth.PermWrite, s.updateWarp))
-		mux.Handle("GET /api/v1/nodes", require(auth.PermRead, s.listNodes))
+		mux.Handle("GET /api/v1/nodes/{id}/warp", scoped(auth.PermRead, s.nodeRoute(s.getWarp)))
+		mux.Handle("PUT /api/v1/nodes/{id}/warp", scoped(auth.PermWrite, s.nodeRoute(s.updateWarp)))
+		mux.Handle("PUT /api/v1/nodes/{id}/access-policy", scoped(auth.PermWrite, s.nodeRoute(s.updateNodeAccess)))
+		mux.Handle("GET /api/v1/nodes", scoped(auth.PermRead, s.listNodes))
 		mux.Handle("POST /api/v1/nodes", require(auth.PermWrite, s.createNode))
-		mux.Handle("POST /api/v1/nodes/join-tokens", require(auth.PermWrite, s.createJoinToken))
+		mux.Handle("POST /api/v1/nodes/join-tokens", scoped(auth.PermWrite, s.createJoinToken))
 		mux.Handle("POST /api/v1/nodes/{id}/restore-bundle", require(auth.PermRestoreNode, s.createRestoreBundle))
-		mux.Handle("POST /api/v1/nodes/{id}/probe-peer", require(auth.PermWrite, s.probePeer))
+		mux.Handle("POST /api/v1/nodes/{id}/probe-peer", scoped(auth.PermWrite, s.nodeRoute(s.probePeer)))
 		// Called by new servers, which have no session.
 		mux.HandleFunc("POST /api/v1/nodes/join", s.joinNode)
 		mux.HandleFunc("GET "+installScriptPath, s.getInstallScript)
@@ -502,10 +523,11 @@ func (s *server) writeStoreError(w http.ResponseWriter, err error) {
 	case errors.Is(err, errNotFound), errors.Is(err, billing.ErrPlanNotFound), errors.Is(err, webhooks.ErrNotFound),
 		errors.Is(err, acme.ErrNotFound), errors.Is(err, backup.ErrNotFound):
 		s.writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, errConflict), errors.Is(err, billing.ErrNameTaken), errors.Is(err, billing.ErrDuplicateRef), errors.Is(err, webhooks.ErrTooMany),
+	case errors.Is(err, errConflict), errors.Is(err, errOwnAdmin), errors.Is(err, errEnvAdmin), errors.Is(err, billing.ErrNameTaken), errors.Is(err, billing.ErrDuplicateRef), errors.Is(err, webhooks.ErrTooMany),
 		errors.Is(err, acme.ErrBusy), errors.Is(err, acme.ErrTooMany):
 		s.writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, errInvalidReference), errors.Is(err, billing.ErrInvalid), errors.Is(err, webhooks.ErrInvalid),
+	case errors.Is(err, errInvalidReference), errors.Is(err, errInvalidAdmin), errors.Is(err, errInvalidUser),
+		errors.Is(err, auth.ErrPasswordTooShort), errors.Is(err, access.ErrInvalid), errors.Is(err, billing.ErrInvalid), errors.Is(err, webhooks.ErrInvalid),
 		errors.Is(err, importer.ErrInvalidBundle), errors.Is(err, acme.ErrInvalid), errors.Is(err, netproxy.ErrInvalid):
 		s.writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, backup.ErrCorrupt):

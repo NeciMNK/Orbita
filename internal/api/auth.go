@@ -41,10 +41,14 @@ type sessionInfo struct {
 	Username  string    `json:"username"`
 	Role      auth.Role `json:"role"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// AllowedNodeIDs limits the admin to these nodes; empty means no limit.
+	AllowedNodeIDs []string `json:"allowed_node_ids"`
 }
 
 func newSessionInfo(session auth.Session) sessionInfo {
-	return sessionInfo{session.AdminID, session.Username, session.Role, session.ExpiresAt.UTC()}
+	return sessionInfo{
+		session.AdminID, session.Username, session.Role, session.ExpiresAt.UTC(), append([]string{}, session.AllowedNodeIDs...),
+	}
 }
 
 // actor describes the caller for the audit log.
@@ -86,7 +90,14 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 
 	// Drop the session this browser may still have; its cookie is overwritten.
 	s.sessions.Delete(s.cookies.Token(r))
-	token, session := s.sessions.Create(account.id, account.username, account.role)
+	token, session := s.sessions.Create(account.id, account.username, account.role, account.allowedNodeIDs...)
+	// The password check takes a while. If an owner changed or removed the account meanwhile, the
+	// sessions were ended before this one existed, so it has to go as well.
+	if !s.Store.sameLogin(account) {
+		s.sessions.Delete(token)
+		s.writeError(w, http.StatusUnauthorized, "invalid username, password or two-factor code")
+		return
+	}
 	s.Store.recordAuth("auth.login", account.id, Actor{AdminID: account.id, Username: account.username, IP: ip})
 	s.cookies.Set(w, token, session)
 	s.writeJSON(w, http.StatusOK, newSessionInfo(session))
@@ -100,7 +111,8 @@ func (s *server) checkCredentials(account admin, known bool, password, code stri
 		// which accounts exist.
 		hash = dummyHash()
 	}
-	if !auth.VerifyPassword(hash, password) || !known {
+	// A disabled account is refused only here, for the same reason.
+	if !auth.VerifyPassword(hash, password) || !known || account.disabled {
 		return false
 	}
 	if account.totpSecret == "" {

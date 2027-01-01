@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -163,7 +164,7 @@ func TestSessionLifecycle(t *testing.T) {
 	if created.CSRFToken == "" || created.CSRFToken == token {
 		t.Error("the CSRF token must be set and differ from the session token")
 	}
-	if got, ok := store.Get(token); !ok || got != created {
+	if got, ok := store.Get(token); !ok || !reflect.DeepEqual(got, created) {
 		t.Errorf("got %+v, %v", got, ok)
 	}
 	for _, unknown := range []string{"", token + "x"} {
@@ -389,5 +390,60 @@ func TestRateLimiterBoundsMemory(t *testing.T) {
 	now = now.Add(time.Minute)
 	if ok, _ := l.Allow("192.0.2.1"); !ok || len(l.buckets) != 1 {
 		t.Errorf("idle buckets were not evicted: %d stored", len(l.buckets))
+	}
+}
+
+// TestNodeScope covers admins who are limited to some nodes: only routes that opted in are open.
+func TestNodeScope(t *testing.T) {
+	g := newGuardTest()
+	request := func(h http.Handler, token string, session Session) int {
+		req := httptest.NewRequest("POST", "/", nil)
+		req.AddCookie(&http.Cookie{Name: g.guard.Cookies.SessionName(), Value: token})
+		req.AddCookie(&http.Cookie{Name: g.guard.Cookies.CSRFName(), Value: session.CSRFToken})
+		req.Header.Set(CSRFHeader, session.CSRFToken)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	const ok, no = http.StatusOK, http.StatusForbidden
+	for _, tt := range []struct {
+		name          string
+		role          Role
+		nodes         []string
+		plain, scoped int
+		a, b          bool
+	}{
+		{"free operator", RoleOperator, nil, ok, ok, true, true},
+		{"limited operator", RoleOperator, []string{"a"}, no, ok, true, false},
+		{"node admin", RoleNodeAdmin, []string{"a"}, no, ok, true, false},
+		{"node admin without nodes", RoleNodeAdmin, nil, no, ok, false, false},
+		{"limited viewer", RoleViewer, []string{"a"}, no, no, true, false},
+	} {
+		token, session := g.guard.Sessions.Create("id", "admin", tt.role, tt.nodes...)
+		plain := request(g.guard.Require(PermWrite, next), token, session)
+		scoped := request(g.guard.RequireScoped(PermWrite, next), token, session)
+		if plain != tt.plain || scoped != tt.scoped {
+			t.Errorf("%s: got %d and %d, want %d and %d", tt.name, plain, scoped, tt.plain, tt.scoped)
+		}
+		if session.AllowsNode("a") != tt.a || session.AllowsNode("b") != tt.b {
+			t.Errorf("%s: wrong nodes", tt.name)
+		}
+	}
+}
+
+func TestDeleteAdminSessions(t *testing.T) {
+	store := NewSessionStore(time.Hour)
+	own, _ := store.Create("a", "alice", RoleOwner)
+	stolen, _ := store.Create("a", "alice", RoleOwner)
+	other, _ := store.Create("b", "bob", RoleOwner)
+	store.DeleteAdmin("a", own)
+	for token, want := range map[string]bool{own: true, stolen: false, other: true} {
+		if _, ok := store.Get(token); ok != want {
+			t.Errorf("got %t, want %t", ok, want)
+		}
+	}
+	if store.DeleteAdmin("a", ""); len(store.sessions) != 1 {
+		t.Errorf("%d sessions are left", len(store.sessions))
 	}
 }

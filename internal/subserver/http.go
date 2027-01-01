@@ -67,16 +67,50 @@ type Settings struct {
 	PerAppMode     PerAppMode
 	PerAppPackages []string
 	ShuffleEnabled bool
+	// DisableURI, DisableJSON (Xray and Sing-box), DisableClash and DisableHTML switch formats off.
+	// The names are negative, so that the zero value serves everything.
+	DisableURI, DisableJSON, DisableClash, DisableHTML bool
 	// DataVersion must increase with every change of hosts, presets, squads or
 	// settings. It is part of the cache key.
 	DataVersion int64
 }
 
+// offers reports whether a format is switched on.
+func (s Settings) offers(format protocol.SubFormat) bool {
+	switch format {
+	case protocol.SubFormatURI:
+		return !s.DisableURI
+	case protocol.SubFormatXray, protocol.SubFormatSingBox:
+		return !s.DisableJSON
+	case protocol.SubFormatClash:
+		return !s.DisableClash
+	}
+	return false
+}
+
+// detected returns the format for a client that did not ask for one: the preferred format, or
+// else the first that is switched on, in the order of how many clients can import it.
+func (s Settings) detected(preferred protocol.SubFormat) (protocol.SubFormat, bool) {
+	for _, format := range []protocol.SubFormat{
+		preferred, protocol.SubFormatURI, protocol.SubFormatXray, protocol.SubFormatClash,
+	} {
+		if s.offers(format) {
+			return format, true
+		}
+	}
+	return "", false
+}
+
 // Catalog is what a user can connect to.
 type Catalog struct {
-	Hosts  []Host // enabled hosts in a stable order
-	Preset routingpreset.Preset
-	Pins   ExitPins
+	// Hosts are the enabled hosts that the user may use, in a stable order. The source applies the
+	// access policies and bound hosts; a repeated ID is dropped here.
+	Hosts []Host
+	// ExternalLinks are proxy URIs of other servers that belong to the user. Only the URI format
+	// contains them, as the panel does not translate foreign links.
+	ExternalLinks []string
+	Preset        routingpreset.Preset
+	Pins          ExitPins
 }
 
 // ExitPins are the exit nodes to which a user is pinned. The nodes enforce them on their own;
@@ -190,9 +224,21 @@ func (h *handler) serveSubscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	override := r.URL.Query().Get("format")
-	if _, valid := parseFormat(override); override != "" && !valid && !strings.EqualFold(override, formatHTML) {
+	asked, valid := parseFormat(override)
+	if override != "" && !valid && !strings.EqualFold(override, formatHTML) {
 		http.Error(w, formatError, http.StatusBadRequest)
 		return
+	}
+	page := wantsPage(r)
+	// An edge node names the format that it has detected, which is a guess and no request of the
+	// client; see autoParam.
+	auto := override == "" || r.URL.Query().Get(autoParam) == "1"
+	if !auto && (page && settings.DisableHTML || valid && !settings.offers(asked)) {
+		http.NotFound(w, r)
+		return
+	}
+	if page && settings.DisableHTML {
+		page, override = false, "" // a browser gets the format of its User-Agent instead
 	}
 	subURL, ok := h.subscriptionURL(r, token)
 	if !ok {
@@ -202,7 +248,7 @@ func (h *handler) serveSubscription(w http.ResponseWriter, r *http.Request) {
 
 	setProfileHeaders(w.Header(), account, settings, subURL)
 	setPerAppHeaders(w.Header(), settings, r.UserAgent())
-	if wantsPage(r) {
+	if page {
 		h.servePage(w, account, settings, subURL)
 		return
 	}
@@ -212,7 +258,11 @@ func (h *handler) serveSubscription(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "subscription is "+account.Status, http.StatusForbidden)
 		return
 	}
-	format := DetectFormat(r.UserAgent(), override)
+	format, ok := settings.detected(DetectFormat(r.UserAgent(), override))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
 	body, err := h.body(account, settings, format)
 	switch {
 	case errors.Is(err, errNoHosts):
@@ -231,7 +281,10 @@ func (h *handler) serveSubscription(w http.ResponseWriter, r *http.Request) {
 
 const (
 	// formatHTML is the ?format= value of the page for browsers.
-	formatHTML  = "html"
+	formatHTML = "html"
+	// autoParam=1 tells that ?format= was detected by an edge node. If that format is switched off,
+	// the master then chooses another one instead of answering 404.
+	autoParam   = "auto"
 	formatError = "format must be xray, singbox, clash, uri or html"
 )
 

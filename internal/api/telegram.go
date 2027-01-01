@@ -34,7 +34,8 @@ type invite struct {
 // TelegramBackend implements tgbot.Backend on top of the store.
 type TelegramBackend struct {
 	store     *MemoryStore
-	publicURL string // of the subscription server; may be empty
+	publicURL string          // of the subscription server; may be empty
+	routing   *RoutingService // may be nil; see WithRouting
 }
 
 var _ tgbot.Backend = (*TelegramBackend)(nil)

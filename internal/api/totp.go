@@ -7,7 +7,8 @@ package api
 // secret leaves the panel once, in the answer to setup.
 //
 // Boundary: a secret from ORBITA_ADMIN_TOTP_SECRET belongs to the server. The panel enforces it
-// but cannot remove it. Accounts get new IDs at each start, so stored secrets go by username.
+// but cannot remove it. Accounts from the environment get new IDs at each start, so stored secrets
+// go by username.
 
 import (
 	"encoding/json"

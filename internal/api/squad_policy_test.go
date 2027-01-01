@@ -44,7 +44,7 @@ func TestDefaultSquads(t *testing.T) {
 	for _, squad := range call[[]squadInfo](a, "GET", "/squads", "", http.StatusOK) {
 		got[squad.Name] = squad
 	}
-	if len(got) != 4 {
+	if len(got) != 5 {
 		t.Fatalf("got %d squads: %+v", len(got), got)
 	}
 	for name, slug := range map[string]string{"Админы": "admins", "Для сервера": "server"} {
@@ -72,13 +72,13 @@ func TestDefaultSquadsArePersistedOnce(t *testing.T) {
 		return store
 	}
 	store := open()
-	paid := store.Squads()[3]
+	paid := store.Squads()[4]
 	paid.Name, paid.DiscountPct = "VIP", 10
 	if _, err := store.UpdateSquad(paid, nil, Actor{}); err != nil {
 		t.Fatal(err)
 	}
 	squads := open().Squads()
-	if len(squads) != 4 || !slices.ContainsFunc(squads, func(s Squad) bool {
+	if len(squads) != 5 || !slices.ContainsFunc(squads, func(s Squad) bool {
 		return s.ID == paid.ID && s.Name == "VIP" && s.DiscountPct == 10 && s.IsSystem && s.MonthlyPriceCents == 50000
 	}) {
 		t.Errorf("unexpected squads after a restart: %+v", squads)
@@ -95,7 +95,7 @@ func TestDefaultSquadsArePersistedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := open().Squads()
-	if again := open().Squads(); len(first) != 4 || len(again) != 4 || first[0].ID != again[0].ID {
+	if again := open().Squads(); len(first) != 5 || len(again) != 5 || first[0].ID != again[0].ID {
 		t.Errorf("the squads were not stored: %+v, %+v", first, again)
 	}
 }

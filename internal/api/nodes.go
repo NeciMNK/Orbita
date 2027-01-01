@@ -14,6 +14,7 @@ import (
 	"time"
 
 	nodedeploy "github.com/NeciMNK/orbita/deploy/node"
+	"github.com/NeciMNK/orbita/internal/access"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 )
 
@@ -25,13 +26,17 @@ const (
 	installScriptPath = "/api/v1/nodes/install.sh"
 )
 
-func (s *server) listNodes(w http.ResponseWriter, _ *http.Request) {
-	s.writeJSON(w, http.StatusOK, s.Nodes.Nodes())
+func (s *server) listNodes(w http.ResponseWriter, r *http.Request) {
+	s.writeJSON(w, http.StatusOK, scopedNodes(scope(r), s.Nodes.Nodes()))
 }
 
 func (s *server) createNode(w http.ResponseWriter, r *http.Request) {
 	var spec nodecontrol.NodeSpec
 	if !s.readJSON(w, r, &spec) {
+		return
+	}
+	if err := s.Store.CheckAccessPolicy(spec.AccessPolicy, access.Policy{}); err != nil {
+		s.writeStoreError(w, err)
 		return
 	}
 	node, err := s.Nodes.RegisterNode(spec)
@@ -60,6 +65,16 @@ func (s *server) createJoinToken(w http.ResponseWriter, r *http.Request) {
 	if !s.readJSON(w, r, &req) {
 		return
 	}
+	nodeID := strings.ToLower(req.NodeID)
+	// An empty ID asks for a new node, which a limited admin cannot have either.
+	if !scope(r).AllowsNode(nodeID) {
+		s.denyScope(w)
+		return
+	}
+	if err := s.Store.CheckAccessPolicy(req.AccessPolicy, access.Policy{}); err != nil {
+		s.writeStoreError(w, err)
+		return
+	}
 	// Check the range before the conversion, which could overflow.
 	maxMinutes := int(nodecontrol.MaxTokenTTL / time.Minute)
 	if req.TTLMinutes < 0 || req.TTLMinutes > maxMinutes {
@@ -71,7 +86,6 @@ func (s *server) createJoinToken(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	nodeID := strings.ToLower(req.NodeID)
 	token, err := s.Nodes.CreateJoinToken(nodeID, req.NodeSpec, time.Duration(req.TTLMinutes)*time.Minute)
 	if err != nil {
 		s.writeNodeError(w, err)
@@ -143,7 +157,13 @@ func (s *server) probePeer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Store.recordNode("node.probe_peer", id, s.actor(r), map[string]any{"peers": len(peers)})
-	s.writeJSON(w, http.StatusAccepted, map[string]any{"node_id": id, "peer_ids": peers})
+	session, visible := scope(r), []string{}
+	for _, peer := range peers {
+		if session.AllowsNode(peer) {
+			visible = append(visible, peer)
+		}
+	}
+	s.writeJSON(w, http.StatusAccepted, map[string]any{"node_id": id, "peer_ids": visible})
 }
 
 func (s *server) getInstallScript(w http.ResponseWriter, _ *http.Request) {

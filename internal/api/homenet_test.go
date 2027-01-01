@@ -81,11 +81,11 @@ func TestHomeNetworks(t *testing.T) {
 	}
 
 	for body, status := range map[string]int{
-		fmt.Sprintf(`{"principal_type":"user","principal_id":%q,"allowed_cidrs":["192.168.1.0/24"]}`, alice):     http.StatusConflict,
-		fmt.Sprintf(`{"principal_type":"user","principal_id":%q,"allowed_cidrs":["192.168.0.0/16"]}`, bob):       http.StatusBadRequest,
-		fmt.Sprintf(`{"principal_type":"user","principal_id":%q,"allowed_cidrs":[]}`, bob):                       http.StatusBadRequest,
-		fmt.Sprintf(`{"principal_type":"user","principal_id":%q,"allowed_cidrs":["192.168.1.1"]}`, unknownID):    http.StatusBadRequest,
-		fmt.Sprintf(`{"principal_type":"squad","principal_id":%q,"allowed_cidrs":["192.168.1.1"]}`, alice):       http.StatusBadRequest,
+		fmt.Sprintf(`{"principal_type":"user","principal_id":%q,"allowed_cidrs":["192.168.1.0/24"]}`, alice):       http.StatusConflict,
+		fmt.Sprintf(`{"principal_type":"user","principal_id":%q,"allowed_cidrs":["192.168.0.0/16"]}`, bob):         http.StatusBadRequest,
+		fmt.Sprintf(`{"principal_type":"user","principal_id":%q,"allowed_cidrs":[]}`, bob):                         http.StatusBadRequest,
+		fmt.Sprintf(`{"principal_type":"user","principal_id":%q,"allowed_cidrs":["192.168.1.1"]}`, unknownID):      http.StatusBadRequest,
+		fmt.Sprintf(`{"principal_type":"squad","principal_id":%q,"allowed_cidrs":["192.168.1.1"]}`, alice):         http.StatusBadRequest,
 		fmt.Sprintf(`{"principal_type":"everybody","principal_id":%q,"allowed_cidrs":["192.168.1.1"]}`, unknownID): http.StatusBadRequest,
 	} {
 		a.wantError("POST", path, body, status)
@@ -155,7 +155,7 @@ func TestHomeNetworkRoutesAreGuarded(t *testing.T) {
 	viewer.want("GET", "/home-networks/"+unknownID+"/rules", "", http.StatusNotFound)
 	for route, status := range map[string]int{
 		"POST /home-networks": http.StatusBadRequest, "DELETE /home-networks/" + unknownID: http.StatusNotFound,
-		"POST /home-networks/" + unknownID + "/rules":                  http.StatusNotFound,
+		"POST /home-networks/" + unknownID + "/rules":                http.StatusNotFound,
 		"DELETE /home-networks/" + unknownID + "/rules/" + unknownID: http.StatusNotFound,
 	} {
 		method, path, _ := strings.Cut(route, " ")

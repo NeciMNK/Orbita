@@ -84,6 +84,14 @@ type Backend interface {
 	DueReminders(ctx context.Context) ([]Reminder, error)
 	ReminderSent(ctx context.Context, r Reminder) error
 
+	// AIExits returns the servers that the sender can choose for AI services.
+	AIExits(ctx context.Context, telegramID int64) ([]AIExit, error)
+	// SetAIExit sends the AI services of the sender through the server with the reference; an empty
+	// one returns to the automatic choice.
+	SetAIExit(ctx context.Context, telegramID int64, ref string) error
+	// NodeStatuses returns the state of all nodes. The bot has checked that an admin asks.
+	NodeStatuses(ctx context.Context) ([]NodeStatus, error)
+
 	// AnswerPinOutage stores whether the sender switches to another AI exit until the pinned
 	// one with this reference is back, or waits for it.
 	AnswerPinOutage(ctx context.Context, telegramID int64, ref string, switchNow bool) error
@@ -93,7 +101,7 @@ type Backend interface {
 type Options struct {
 	Token    string  // required; a credential, never log it
 	Backend  Backend // required
-	AdminIDs []int64 // Telegram IDs that may use /extend
+	AdminIDs []int64 // Telegram IDs that may extend users, send broadcasts and see the nodes
 	// Proxy carries all requests to Telegram, for servers from which the Bot API is not
 	// reachable. The schemes http, https, socks5 and socks5h are supported. It may
 	// contain credentials, never log it.
@@ -116,8 +124,11 @@ type Bot struct {
 
 	// broadcasts holds the unfinished broadcasts by admin. Only the goroutine of Run uses it.
 	broadcasts map[int64]*broadcast
-	lastSeq    int
-	sending    sync.WaitGroup // broadcasts being sent
+	// extending holds the admins who were asked for an extension, with the time of the question.
+	// Like broadcasts, it belongs to the goroutine of Run.
+	extending map[int64]time.Time
+	lastSeq   int
+	sending   sync.WaitGroup // broadcasts being sent
 }
 
 // New returns a bot. It does not contact Telegram yet.
@@ -149,7 +160,7 @@ func New(opts Options) (*Bot, error) {
 			Proxy: http.ProxyURL(opts.Proxy), TLSHandshakeTimeout: sendTimeout, IdleConnTimeout: 90 * time.Second,
 		}
 	}
-	return &Bot{opts: opts, now: time.Now, broadcasts: make(map[int64]*broadcast), client: &http.Client{
+	return &Bot{opts: opts, now: time.Now, broadcasts: make(map[int64]*broadcast), extending: make(map[int64]time.Time), client: &http.Client{
 		Transport: transport,
 		// The API does not redirect, and the URL contains the token.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -274,7 +285,7 @@ func (b *Bot) poll(ctx context.Context, offset int64) ([]update, error) {
 }
 
 // handle answers one message or button. Anything other than a command in a private chat with
-// a person is ignored, apart from the text of a broadcast that the bot is waiting for.
+// a person is ignored, apart from a text that the bot has asked an admin for.
 func (b *Bot) handle(ctx context.Context, u update) {
 	if u.Callback != nil {
 		b.press(ctx, u.Callback)
@@ -290,6 +301,8 @@ func (b *Bot) handle(ctx context.Context, u update) {
 		out = b.reply(ctx, m.From.ID, m.Text)
 	} else if composed, ok := b.compose(m.From.ID, m.Text); ok {
 		out = composed
+	} else if extended, ok := b.takeExtend(ctx, m.From.ID, m.Text); ok {
+		out = extended
 	} else {
 		return
 	}
@@ -306,16 +319,23 @@ func (b *Bot) press(ctx context.Context, c *callback) {
 	}
 	var out answer
 	var err error
+	var back [][]button // for an error, so that it does not end the menu
 	switch kind, rest, _ := strings.Cut(c.Data, ":"); kind {
 	case "bc":
 		out, err = b.pressBroadcast(ctx, c.From.ID, rest)
 	case "pin":
 		out, err = b.pressPin(ctx, c.From.ID, rest)
+	case "m":
+		out, err = b.pressMenu(ctx, c.From.ID, rest)
+		back = backKeys()
+	case "ai":
+		out, err = b.pressExit(ctx, c.From.ID, rest)
+		back = backKeys()
 	default:
 		return
 	}
 	if err != nil {
-		out = answer{text: b.explain("button", c.From.ID, err)}
+		out = answer{text: b.explain("button", c.From.ID, err), keys: back}
 	}
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
@@ -324,7 +344,7 @@ func (b *Bot) press(ctx context.Context, c *callback) {
 	}
 	params := out.params(c.Message.Chat.ID)
 	params["message_id"] = c.Message.ID
-	if err := b.call(ctx, "editMessageText", params, nil); err != nil {
+	if err := b.call(ctx, "editMessageText", params, nil); err != nil && !unchanged(err) {
 		b.opts.Logger.Error("edit Telegram message", "telegram_id", c.From.ID, "error", err)
 	}
 }
@@ -332,7 +352,7 @@ func (b *Bot) press(ctx context.Context, c *callback) {
 // helpText lists the commands. Users who do not pay do not see those about payments; the backend
 // refuses these commands for them as well.
 func helpText(hideBilling bool) string {
-	lines := []string{"Commands:", "/start – get your subscription", "/status – remaining traffic and expiry"}
+	lines := []string{"Commands:", "/start – get your subscription", "/menu – all functions as buttons", "/status – remaining traffic and expiry"}
 	if !hideBilling {
 		lines = append(lines, "/credit – extend now, pay later (once per 30 days)")
 	}
@@ -358,11 +378,20 @@ func (b *Bot) reply(ctx context.Context, sender int64, text string) answer {
 		}
 	case "/cancel":
 		delete(b.broadcasts, sender)
+		delete(b.extending, sender)
 		out = "Canceled."
 	case "/remind":
 		out, err = b.remind(ctx, sender, args)
 	case "/start":
-		out, err = b.start(ctx, sender, args)
+		var welcome answer
+		if welcome, err = b.start(ctx, sender, args); err == nil {
+			return welcome
+		}
+	case "/menu":
+		var menu answer
+		if menu, err = b.menu(ctx, sender); err == nil {
+			return menu
+		}
 	case "/status":
 		var account Account
 		if account, err = b.opts.Backend.Status(ctx, sender); err == nil {
@@ -374,12 +403,7 @@ func (b *Bot) reply(ctx context.Context, sender int64, text string) answer {
 			out = "Your subscription was extended. Please pay later.\n\n" + describe(account)
 		}
 	case "/invite":
-		var code string
-		var expiresAt time.Time
-		if code, expiresAt, err = b.opts.Backend.Invite(ctx, sender); err == nil {
-			out = fmt.Sprintf("Invite code for one person, valid until %s. They send me:\n\n/start %s",
-				expiresAt.UTC().Format(timeFormat), code)
-		}
+		out, err = b.invite(ctx, sender)
 	case "/extend":
 		out, err = b.extend(ctx, sender, args)
 	default:
@@ -403,10 +427,20 @@ func (b *Bot) explain(action string, sender int64, err error) string {
 	return "Something went wrong. Please try again later."
 }
 
-func (b *Bot) start(ctx context.Context, sender int64, code string) (string, error) {
-	account, created, err := b.opts.Backend.Start(ctx, sender, code)
+// invite creates an invite code and returns the message to pass on.
+func (b *Bot) invite(ctx context.Context, sender int64) (string, error) {
+	code, expiresAt, err := b.opts.Backend.Invite(ctx, sender)
 	if err != nil {
 		return "", err
+	}
+	return fmt.Sprintf("Invite code for one person, valid until %s. They send me:\n\n/start %s",
+		expiresAt.UTC().Format(timeFormat), code), nil
+}
+
+func (b *Bot) start(ctx context.Context, sender int64, code string) (answer, error) {
+	account, created, err := b.opts.Backend.Start(ctx, sender, code)
+	if err != nil {
+		return answer{}, err
 	}
 	greeting := "Welcome back!"
 	if created {
@@ -416,7 +450,10 @@ func (b *Bot) start(ctx context.Context, sender int64, code string) (string, err
 	if account.SubscriptionURL != "" {
 		link = "Your personal subscription link, do not share it:\n" + account.SubscriptionURL
 	}
-	return greeting + "\n\n" + describe(account) + "\n\n" + link + "\n\n" + helpText(account.HideBilling), nil
+	return answer{
+		text: greeting + "\n\n" + describe(account) + "\n\n" + link + "\n\n" + helpText(account.HideBilling),
+		keys: menuKeys(&account, b.isAdmin(sender)),
+	}, nil
 }
 
 // extend implements the admin command "/extend <user> <days>".
@@ -485,6 +522,13 @@ func (e *apiError) Error() string {
 func permanent(err error) bool {
 	var refusal *apiError
 	return errors.As(err, &refusal) && refusal.status >= 400 && refusal.status < 500 && refusal.status != http.StatusTooManyRequests
+}
+
+// unchanged reports whether Telegram refused an edit because the message already looks like that,
+// for example after the button "Обновить".
+func unchanged(err error) bool {
+	var refusal *apiError
+	return errors.As(err, &refusal) && strings.Contains(refusal.description, "message is not modified")
 }
 
 // call performs one Bot API method and decodes its result, unless result is nil.

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NeciMNK/orbita/internal/protocol"
 	"github.com/NeciMNK/orbita/internal/routingpreset"
 )
 
@@ -48,8 +49,9 @@ func importLinks(subURL, title string) []importLink {
 const maxRoutingLink = 16 << 10
 
 // routingLinks builds the one-click exports of the routing: deep links for apps with
-// separate routing profiles, and complete configs for the others.
-func routingLinks(subURL, title string, preset routingpreset.Preset) (apps, files []importLink) {
+// separate routing profiles, and complete configs in the formats that are switched on.
+func routingLinks(subURL string, settings Settings, preset routingpreset.Preset) (apps, files []importLink) {
+	title := settings.ProfileTitle
 	doc, err := json.Marshal(routingpreset.ToAppRouting(preset, title))
 	if err == nil {
 		profile := base64.StdEncoding.EncodeToString(doc)
@@ -59,8 +61,13 @@ func routingLinks(subURL, title string, preset routingpreset.Preset) (apps, file
 			}
 		}
 	}
-	for _, f := range []struct{ name, format string }{{"Xray", "xray"}, {"Sing-box", "singbox"}, {"Clash / Mihomo", "clash"}} {
-		files = append(files, importLink{f.name, template.URL(subURL + "?format=" + f.format)})
+	for _, f := range []struct {
+		name   string
+		format protocol.SubFormat
+	}{{"Xray", protocol.SubFormatXray}, {"Sing-box", protocol.SubFormatSingBox}, {"Clash / Mihomo", protocol.SubFormatClash}} {
+		if settings.offers(f.format) {
+			files = append(files, importLink{f.name, template.URL(subURL + "?format=" + string(f.format))})
+		}
 	}
 	return apps, files
 }
@@ -153,8 +160,8 @@ summary { cursor: pointer; font-weight: 600; }
 <h2>Routing</h2>
 {{if .RoutingApps}}<p>Add the routing rules to an app:</p>
 <div class="links">{{range .RoutingApps}}<a href="{{.URL}}">{{.Name}}</a>{{end}}</div>{{end}}
-<p>Complete configuration including the rules:</p>
-<div class="links">{{range .RoutingConfigs}}<a href="{{.URL}}" download>{{.Name}}</a>{{end}}</div>
+{{if .RoutingConfigs}}<p>Complete configuration including the rules:</p>
+<div class="links">{{range .RoutingConfigs}}<a href="{{.URL}}" download>{{.Name}}</a>{{end}}</div>{{end}}
 {{if .PerApp}}
 <h2>Apps</h2>
 <p>{{if .PerAppInclude}}Only these Android apps use the VPN:{{else}}These Android apps bypass the VPN:{{end}}</p>
@@ -239,7 +246,7 @@ func (h *handler) servePage(w http.ResponseWriter, account Account, settings Set
 	}
 	if data.Active {
 		data.Guide = connectionGuide
-		data.RoutingApps, data.RoutingConfigs = routingLinks(subURL, settings.ProfileTitle, h.Source.Catalog(account.ID).Preset)
+		data.RoutingApps, data.RoutingConfigs = routingLinks(subURL, settings, h.Source.Catalog(account.ID).Preset)
 		if settings.PerAppMode == PerAppExclude || settings.PerAppMode == PerAppInclude {
 			// Always complete, unlike the header, which may have to cut the list.
 			data.PerApp, data.PerAppInclude = settings.PerAppPackages, settings.PerAppMode == PerAppInclude

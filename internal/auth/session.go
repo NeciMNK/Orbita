@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 )
@@ -23,7 +24,10 @@ type Role string
 const (
 	RoleOwner    Role = "owner"
 	RoleOperator Role = "operator"
-	RoleViewer   Role = "viewer"
+	// RoleNodeAdmin manages single nodes and the hosts on them. It is always limited to the nodes
+	// of the account; see Session.Scoped.
+	RoleNodeAdmin Role = "node_admin"
+	RoleViewer    Role = "viewer"
 )
 
 // Permission is a capability that a route requires.
@@ -43,6 +47,8 @@ const (
 	PermResetTraffic                            // zero the traffic counters of all users
 	PermUpdatePanel                             // replace the program of the panel by a new release
 	PermAlerts                                  // change alert thresholds and who gets alerts
+	PermAdmins                                  // manage the accounts of other admins
+	PermDeleteUser                              // delete a user for good
 )
 
 // Can reports whether the role grants a permission. Unknown roles and
@@ -54,14 +60,21 @@ const (
 // external APIs travel, deleting a certificate, which can take down HTTPS endpoints, and
 // the bundle for restoring a node, whose holder can take the place of an existing node, and
 // updating the panel, which replaces the code that holds all keys. Alerts are reserved, too: a
-// wrong threshold or route can keep an outage from the owner.
+// wrong threshold or route can keep an outage from the owner. Whoever manages accounts could make
+// themselves an owner, and deleting a user cannot be undone.
+//
+// A node admin may write like an operator, but never reaches a route outside of their nodes; see
+// Guard.Require.
 func (r Role) Can(p Permission) bool {
 	switch p {
-	case PermCluster, PermImport, PermSettings, PermDeleteCertificate, PermRestoreNode, PermResetTraffic, PermUpdatePanel, PermAlerts:
+	case PermCluster, PermImport, PermSettings, PermDeleteCertificate, PermRestoreNode, PermResetTraffic, PermUpdatePanel, PermAlerts,
+		PermAdmins, PermDeleteUser:
 		return r == RoleOwner
 	case PermRead:
-		return r == RoleOwner || r == RoleOperator || r == RoleViewer
-	case PermWrite, PermAudit:
+		return r == RoleOwner || r == RoleOperator || r == RoleNodeAdmin || r == RoleViewer
+	case PermWrite:
+		return r == RoleOwner || r == RoleOperator || r == RoleNodeAdmin
+	case PermAudit:
 		return r == RoleOwner || r == RoleOperator
 	default:
 		return false
@@ -78,6 +91,17 @@ type Session struct {
 	Role      Role
 	CSRFToken string
 	ExpiresAt time.Time
+	// AllowedNodeIDs limits the admin to these nodes. The slice must not be modified.
+	AllowedNodeIDs []string
+}
+
+// Scoped reports whether the admin is limited to AllowedNodeIDs. A node admin always is: an empty
+// list then means no node at all and not all of them.
+func (s Session) Scoped() bool { return s.Role == RoleNodeAdmin || len(s.AllowedNodeIDs) > 0 }
+
+// AllowsNode reports whether the admin may see and manage the node.
+func (s Session) AllowsNode(nodeID string) bool {
+	return !s.Scoped() || slices.Contains(s.AllowedNodeIDs, nodeID)
 }
 
 // SessionStore keeps sessions in memory and is safe for concurrent use.
@@ -101,13 +125,13 @@ func NewSessionStore(ttl time.Duration) *SessionStore {
 
 // Create starts a session and returns its secret token, which is not stored.
 // Every login gets a new token, so a token planted before login (session
-// fixation) is never upgraded.
-func (s *SessionStore) Create(adminID, username string, role Role) (string, Session) {
+// fixation) is never upgraded. allowedNodeIDs limits the session, see Session.Scoped.
+func (s *SessionStore) Create(adminID, username string, role Role, allowedNodeIDs ...string) (string, Session) {
 	token := randomToken()
 	now := s.now()
 	session := Session{
 		AdminID: adminID, Username: username, Role: role,
-		CSRFToken: randomToken(), ExpiresAt: now.Add(s.ttl),
+		CSRFToken: randomToken(), ExpiresAt: now.Add(s.ttl), AllowedNodeIDs: slices.Clone(allowedNodeIDs),
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -138,6 +162,19 @@ func (s *SessionStore) Delete(token string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.sessions, sha256.Sum256([]byte(token)))
+}
+
+// DeleteAdmin ends all sessions of an admin except the one with the token exceptToken. Sessions
+// carry the role, so this is how a change or removal of an account takes effect at once.
+func (s *SessionStore) DeleteAdmin(adminID, exceptToken string) {
+	except := sha256.Sum256([]byte(exceptToken))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, session := range s.sessions {
+		if session.AdminID == adminID && key != except {
+			delete(s.sessions, key)
+		}
+	}
 }
 
 // randomToken returns 256 random bits in URL- and cookie-safe form.
@@ -252,8 +289,19 @@ type Guard struct {
 
 // Require lets a request reach next only with a valid session (else 401), a
 // valid CSRF token for unsafe methods (else 403), and a role that grants p
-// (else 403).
+// (else 403). Admins who are limited to some nodes are refused, so that a new route is closed
+// to them until somebody decides otherwise.
 func (g Guard) Require(p Permission, next http.Handler) http.Handler {
+	return g.require(p, false, next)
+}
+
+// RequireScoped is Require for routes that are also open to admins who are limited to some nodes.
+// next must check Session.AllowsNode for everything that it shows or changes.
+func (g Guard) RequireScoped(p Permission, next http.Handler) http.Handler {
+	return g.require(p, true, next)
+}
+
+func (g Guard) require(p Permission, scoped bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		session, ok := g.Sessions.Get(g.Cookies.Token(r))
 		if !ok {
@@ -268,6 +316,10 @@ func (g Guard) Require(p Permission, next http.Handler) http.Handler {
 		}
 		if !session.Role.Can(p) {
 			g.Deny(w, http.StatusForbidden, "your role does not permit this action")
+			return
+		}
+		if session.Scoped() && !scoped {
+			g.Deny(w, http.StatusForbidden, "your account is limited to its own nodes")
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), sessionKey{}, session)))

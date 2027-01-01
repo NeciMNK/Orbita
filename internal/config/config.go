@@ -55,7 +55,7 @@ type Config struct {
 	// the cluster CA of a panel, the identity of an agent.
 	DataDir string
 
-	// XrayBin (XRAY_BIN) is the xray executable, used by the agent only.
+	// XrayBin (XRAY_BIN) is the xray executable. The panel needs it only for the egress bridge.
 	XrayBin string
 
 	// NginxEnabled (ORBITA_NGINX_ENABLED) lets this process manage the Nginx of its server: an

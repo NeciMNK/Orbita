@@ -19,28 +19,20 @@ import (
 	"github.com/NeciMNK/orbita/internal/routing"
 )
 
-// inboundUsers returns the credentials of all users who may connect now. They must match those in
-// the subscriptions; see internal/subserver. The user ID is the label for traffic reports.
-func (s *MemoryStore) inboundUsers() []protocol.UserCredential {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	out := make([]protocol.UserCredential, 0, len(s.users))
-	for _, u := range s.users {
-		// The effective status, so that a lapsed expiry or quota closes the access by itself.
-		if s.effective(u).Status == StatusActive {
-			out = append(out, protocol.UserCredential{Email: u.ID, UUID: u.VLESSUUID})
-		}
-	}
-	return out
-}
-
 // assignInbounds hands the inbounds of the enabled hosts of a node to the hub. It requires r.mu to
 // be held. Inbounds that Xray cannot serve are left out and logged, because the hub refuses a
 // config as a whole, and one mistake must not take down all other hosts of the node.
-func (r *RoutingService) assignInbounds(nodeID string, hosts []Host, users []protocol.UserCredential) error {
+func (r *RoutingService) assignInbounds(nodeID string, hosts []Host, users inboundAccess) error {
 	var inbounds []nodecontrol.NodeInbound
 	var skipped []string
 	tags := make(map[string]protocol.Inbound)
+	// Several hosts may lead to one inbound, and each of them may admit other users.
+	sharing := make(map[string][]Host)
+	for _, h := range hosts {
+		if h.Enabled && h.Inbound.NodeID == nodeID {
+			sharing[h.Inbound.Tag] = append(sharing[h.Inbound.Tag], h)
+		}
+	}
 	for _, h := range nodeHosts(hosts, nodeID) {
 		in := h.Inbound
 		first, used := tags[in.Tag]
@@ -56,7 +48,7 @@ func (r *RoutingService) assignInbounds(nodeID string, hosts []Host, users []pro
 			}
 		default:
 			tags[in.Tag] = in
-			inbounds = append(inbounds, nodecontrol.NodeInbound{Inbound: in, Users: users})
+			inbounds = append(inbounds, nodecontrol.NodeInbound{Inbound: in, Users: users.credentials(sharing[in.Tag])})
 		}
 	}
 	// A node that was adopted after a loss of the state keeps what it runs, until this panel

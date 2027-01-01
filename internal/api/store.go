@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/NeciMNK/orbita/internal/access"
 	"github.com/NeciMNK/orbita/internal/alerts"
 	"github.com/NeciMNK/orbita/internal/billing"
 	"github.com/NeciMNK/orbita/internal/edgeproxy"
@@ -73,6 +74,31 @@ type User struct {
 	// RemindDaysBefore is how early the Telegram bot reminds of a payment: 0 means never, nil
 	// means the default of BillingSettings.
 	RemindDaysBefore *int `json:"remind_days_before"`
+
+	Comment string `json:"comment"` // of the admins; the user never sees it
+	// IPLimit and HWIDLimit are how many addresses and devices may use the account at once; 0 means
+	// any number. They are only stored so far, as nodes do not report addresses or devices.
+	IPLimit   int `json:"ip_limit"`
+	HWIDLimit int `json:"hwid_limit"`
+	// The lists below are never nil. They are replaced as a whole and never changed.
+
+	// BoundHostIDs adds to the bound hosts of the groups; see boundHosts.
+	BoundHostIDs []string `json:"bound_host_ids"`
+	// ExternalLinks are proxy URIs that are appended to the URI subscription of the user.
+	ExternalLinks []string `json:"external_links"`
+	// ExternalSubURLs are subscriptions at other providers. They are only noted for admins: the
+	// panel does not fetch them.
+	ExternalSubURLs []string `json:"external_sub_urls"`
+}
+
+// withDefaults replaces nil lists, which are missing in older state files.
+func (u User) withDefaults() User {
+	for _, list := range []*[]string{&u.BoundHostIDs, &u.ExternalLinks, &u.ExternalSubURLs} {
+		if *list == nil {
+			*list = []string{}
+		}
+	}
+	return u
 }
 
 // NewUser holds the parameters for creating a user.
@@ -111,6 +137,18 @@ type SubSettings struct {
 	// use the tunnel. The slice is replaced as a whole and never changed.
 	PerAppMode     string   `json:"per_app_mode"`
 	PerAppPackages []string `json:"per_app_packages"`
+	// The formats that the subscription server offers. EnableJSON covers Xray and Sing-box.
+	EnableURI   bool `json:"enable_uri"`
+	EnableJSON  bool `json:"enable_json"`
+	EnableClash bool `json:"enable_clash"`
+	EnableHTML  bool `json:"enable_html"`
+}
+
+// withAllFormats switches all formats on. It is the base for decoding a state file, so that one of
+// an older version, which lacks the switches, does not turn everything off.
+func (s SubSettings) withAllFormats() SubSettings {
+	s.EnableURI, s.EnableJSON, s.EnableClash, s.EnableHTML = true, true, true, true
+	return s
 }
 
 // withDefaults fills in what older state files do not contain.
@@ -148,6 +186,8 @@ type Host struct {
 	// Inbound terminates the connection. For a relay it is the exit inbound. It is
 	// stored with the host until inbounds become a resource of their own.
 	Inbound protocol.Inbound
+	// AccessPolicy limits who may use the host, in addition to the policies of its nodes.
+	AccessPolicy access.Policy
 }
 
 // Squad is a group of users who share a routing preset.
@@ -162,6 +202,9 @@ type Squad struct {
 	// limit. See shaper.GroupSpeedLimit.
 	GuaranteedMbps  int
 	FloatingCapMbps int
+	// BoundHostIDs are the hosts that members get, never nil; see boundHosts. The slice is replaced
+	// as a whole and never changed.
+	BoundHostIDs []string
 
 	members map[string]bool // user IDs
 }
@@ -206,6 +249,10 @@ type MemoryStore struct {
 	// their first code. Both are by username and contain credentials; see totp.go.
 	totpSecrets map[string]string
 	totpPending map[string]pendingTOTP
+
+	// techAccount is the account of the egress bridge, or nil while the bridge is off. It is kept
+	// apart from users, so that no list, limit, bill or report can contain it by mistake.
+	techAccount *internalAccount
 
 	users    []*User                     // in creation order; ExpireAt pointees are never mutated
 	byToken  map[[sha256.Size]byte]*User // the same users by hashed SubToken
@@ -267,7 +314,7 @@ func NewMemoryStore() *MemoryStore {
 			UpdateIntervalHours: defaultUpdateIntervalHours,
 			ShuffleEnabled:      true,
 			DataVersion:         1,
-		}.withDefaults(),
+		}.withDefaults().withAllFormats(),
 		pinSwitches:   make(map[string]string),
 		downgraded:    make(map[string]downgradedUser),
 		alertConfig:   alerts.DefaultConfig(),
@@ -393,6 +440,7 @@ func (s *MemoryStore) CreateUser(in NewUser, actor Actor) (User, error) {
 // be held for writing.
 func (s *MemoryStore) insertUser(u *User) {
 	s.touch()
+	*u = u.withDefaults()
 	s.users = append(s.users, u)
 	s.byToken[sha256.Sum256([]byte(u.SubToken))] = u
 }

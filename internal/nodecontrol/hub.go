@@ -20,6 +20,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/NeciMNK/orbita/internal/access"
 	"github.com/NeciMNK/orbita/internal/cluster"
 	"github.com/NeciMNK/orbita/internal/edgeproxy"
 	"github.com/NeciMNK/orbita/internal/pki"
@@ -205,6 +206,11 @@ func (s NodeSpec) normalize() (NodeSpec, error) {
 	case s.DailyEgressAlertGB < 0 || s.DailyEgressAlertGB > maxEgressAlertGB:
 		return s, fmt.Errorf("%w: daily_egress_alert_gb must be between 0 and %d", ErrInvalid, maxEgressAlertGB)
 	}
+	policy, err := s.AccessPolicy.Normalize()
+	if err != nil {
+		return s, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	s.AccessPolicy = policy
 	return s, nil
 }
 
@@ -254,6 +260,24 @@ func (h *Hub) RegisterNode(spec NodeSpec) (Node, error) {
 		return Node{}, ErrNameTaken
 	}
 	n := h.addNode(newUUID(), spec)
+	h.changed()
+	return h.view(n), nil
+}
+
+// SetAccessPolicy replaces the access policy of a node. Whether the users and squads in it exist
+// is checked by the caller.
+func (h *Hub) SetAccessPolicy(nodeID string, policy access.Policy) (Node, error) {
+	policy, err := policy.Normalize()
+	if err != nil {
+		return Node{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := h.nodes[nodeID]
+	if n == nil {
+		return Node{}, ErrNotFound
+	}
+	n.spec.AccessPolicy = policy
 	h.changed()
 	return h.view(n), nil
 }

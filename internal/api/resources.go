@@ -17,6 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/NeciMNK/orbita/internal/access"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 	"github.com/NeciMNK/orbita/internal/protocol"
 	"github.com/NeciMNK/orbita/internal/routingpreset"
@@ -90,6 +91,11 @@ func (s *server) updateSubSettings(w http.ResponseWriter, r *http.Request) {
 		UpdateIntervalHours *int      `json:"update_interval_hours"`
 		PerAppMode          *string   `json:"per_app_mode"`
 		PerAppPackages      *[]string `json:"per_app_packages"`
+		// The same applies to the formats.
+		EnableURI   *bool `json:"enable_uri"`
+		EnableJSON  *bool `json:"enable_json"`
+		EnableClash *bool `json:"enable_clash"`
+		EnableHTML  *bool `json:"enable_html"`
 	}
 	if !s.readJSON(w, r, &req) {
 		return
@@ -107,6 +113,8 @@ func (s *server) updateSubSettings(w http.ResponseWriter, r *http.Request) {
 	if req.PerAppPackages != nil {
 		settings.PerAppPackages = uniqueStrings(*req.PerAppPackages)
 	}
+	settings.EnableURI, settings.EnableJSON = valueOr(req.EnableURI, current.EnableURI), valueOr(req.EnableJSON, current.EnableJSON)
+	settings.EnableClash, settings.EnableHTML = valueOr(req.EnableClash, current.EnableClash), valueOr(req.EnableHTML, current.EnableHTML)
 	announceOK := utf8.ValidString(settings.AnnounceText) &&
 		utf8.RuneCountInString(settings.AnnounceText) <= maxAnnounceLength &&
 		!strings.ContainsFunc(settings.AnnounceText, func(r rune) bool { return r != '\n' && !unicode.IsPrint(r) })
@@ -124,6 +132,9 @@ func (s *server) updateSubSettings(w http.ResponseWriter, r *http.Request) {
 		problem = fmt.Sprintf("update_interval_hours must be between 1 and %d", maxUpdateIntervalHours)
 	case req.ShuffleEnabled == nil:
 		problem = "shuffle_enabled is required"
+	case !settings.EnableURI && !settings.EnableJSON && !settings.EnableClash:
+		// The page alone configures no client, and nobody could update a subscription any more.
+		problem = "at least one of enable_uri, enable_json and enable_clash must be true"
 	case !slices.Contains([]string{string(subserver.PerAppOff), string(subserver.PerAppExclude), string(subserver.PerAppInclude)}, settings.PerAppMode):
 		problem = "per_app_mode must be off, exclude or include"
 	case len(settings.PerAppPackages) > maxPerAppPackages ||
@@ -141,6 +152,14 @@ func (s *server) updateSubSettings(w http.ResponseWriter, r *http.Request) {
 // packagePattern describes Android package names. The list is sent in a header, separated by
 // commas, so nothing else may pass.
 var packagePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$`)
+
+// valueOr returns the value of an optional field or its default.
+func valueOr[T any](value *T, otherwise T) T {
+	if value == nil {
+		return otherwise
+	}
+	return *value
+}
 
 // uniqueStrings returns a copy without repetitions in the original order, never nil.
 func uniqueStrings(items []string) []string {
@@ -247,6 +266,8 @@ type squadInfo struct {
 	GuaranteedMbps  int     `json:"guaranteed_mbps"`
 	FloatingCapMbps int     `json:"floating_cap_mbps"` // 0 means no limit
 	IsSystem        bool    `json:"is_system"`
+	// BoundHostIDs are the hosts that members get; empty means no limit by this squad.
+	BoundHostIDs []string `json:"bound_host_ids"`
 	SquadPolicy
 }
 
@@ -255,7 +276,7 @@ func newSquadInfo(squad Squad) squadInfo {
 		ID: squad.ID, Name: squad.Name, RoutingPresetID: nullable(squad.RoutingPresetID),
 		IsDefaultFree: squad.IsDefaultFree, MemberCount: squad.MemberCount(),
 		GuaranteedMbps: squad.GuaranteedMbps, FloatingCapMbps: squad.FloatingCapMbps,
-		IsSystem: squad.IsSystem, SquadPolicy: squad.SquadPolicy,
+		IsSystem: squad.IsSystem, SquadPolicy: squad.SquadPolicy, BoundHostIDs: append([]string{}, squad.BoundHostIDs...),
 	}
 }
 
@@ -341,6 +362,8 @@ type hostInfo struct {
 	StandbyDomains   []string    `json:"standby_domains"`
 	Enabled          bool        `json:"enabled"`
 	Inbound          inboundInfo `json:"inbound"`
+
+	AccessPolicy access.Policy `json:"access_policy"`
 }
 
 // inboundInfo summarizes an inbound. It names its fields one by one instead of
@@ -360,6 +383,7 @@ func newHostInfo(h Host) hostInfo {
 		ID: h.ID, Name: h.Name, Domain: h.Domain, Port: h.Port, Weight: h.Weight,
 		IsWhitelistRelay: h.IsWhitelistRelay, RelayNodeID: nullable(h.RelayNodeID), DecoyHostID: nullable(h.DecoyHostID),
 		DNSProvider: h.DNSProvider, DNSZoneID: h.DNSZoneID, DNSRecordID: h.DNSRecordID, Enabled: h.Enabled,
+		AccessPolicy:   h.AccessPolicy.Canonical(),
 		StandbyDomains: append([]string{}, h.StandbyDomains...), // never null in JSON
 		Inbound: inboundInfo{
 			NodeID: nullable(h.Inbound.NodeID), Tag: h.Inbound.Tag, Protocol: h.Inbound.Protocol,
@@ -368,11 +392,13 @@ func newHostInfo(h Host) hostInfo {
 	}
 }
 
-func (s *server) listHosts(w http.ResponseWriter, _ *http.Request) {
-	hosts := s.Store.Hosts()
+func (s *server) listHosts(w http.ResponseWriter, r *http.Request) {
+	hosts, session := s.Store.Hosts(), scope(r)
 	out := make([]hostInfo, 0, len(hosts))
 	for _, h := range hosts {
-		out = append(out, newHostInfo(h))
+		if hostInScope(session, h) {
+			out = append(out, newHostInfo(h))
+		}
 	}
 	s.writeJSON(w, http.StatusOK, out)
 }
@@ -392,6 +418,7 @@ type createHostRequest struct {
 	StandbyDomains   []string        `json:"standby_domains"`
 	Enabled          *bool           `json:"enabled"`
 	Inbound          json.RawMessage `json:"inbound"`
+	AccessPolicy     access.Policy   `json:"access_policy"` // may be missing
 }
 
 // dnsRefPattern covers provider names and the opaque IDs of DNS providers.
@@ -436,6 +463,9 @@ func (req createHostRequest) host(registry *protocol.Registry) (Host, error) {
 
 	var err error
 	if h.StandbyDomains, err = req.standbyDomains(h); err != nil {
+		return Host{}, err
+	}
+	if h.AccessPolicy, err = req.AccessPolicy.Normalize(); err != nil {
 		return Host{}, err
 	}
 
@@ -522,6 +552,16 @@ func (s *server) createHost(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.writeError(w, http.StatusBadRequest, err.Error())
 		return
+	}
+	if session := scope(r); session.Scoped() {
+		decoy, err := Host{}, error(nil)
+		if host.DecoyHostID != "" {
+			decoy, err = s.Store.Host(host.DecoyHostID)
+		}
+		if !hostInScope(session, host) || host.DecoyHostID != "" && (err != nil || !hostInScope(session, decoy)) {
+			s.denyScope(w)
+			return
+		}
 	}
 	if s.Nodes != nil {
 		nodes := s.Nodes.Nodes()

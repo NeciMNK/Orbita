@@ -6,6 +6,8 @@
 // the answer. The Backend is the internal API of the panel, so the bot is bound to the
 // same rules, audit log and webhooks as the REST API.
 //
+// menu.go offers the same functions as buttons, and the choice of a server for AI services.
+//
 // The bot also writes on its own: reminders of payments (remind.go), alerts and questions
 // about a failed pinned server (prompt.go), and broadcasts (broadcast.go). The buttons under
 // its messages come back as callback queries, which Telegram authenticates like messages.

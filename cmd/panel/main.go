@@ -234,6 +234,12 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	routes := api.NewRoutingService(store, hub, nil, logger).WithCertificates(certificates)
 	go routes.Run(ctx)
 
+	// Off unless an owner enables it. Without an xray binary on this server it only reports that.
+	bridge := netproxy.NewBridge(netproxy.BridgeOptions{
+		Manager: outbound, Source: api.NewEgressBridgeSource(store, hub, routes, registry),
+		Binary: cfg.XrayBin, Dir: cfg.DataDir, Logger: logger,
+	})
+
 	var edge *edgeproxy.Applier
 	if cfg.NginxEnabled {
 		if edge, err = edgeproxy.NewApplier(edgeproxy.ApplierOptions{
@@ -285,7 +291,8 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		}
 		if bot, err = tgbot.New(tgbot.Options{
 			Token: cfg.TGBotToken, AdminIDs: cfg.TGAdminIDs, Proxy: cfg.TGProxy, Logger: logger,
-			Backend: api.NewTelegramBackend(store, cfg.SubPublicURL), Transport: outbound.Transport(),
+			Backend:   api.NewTelegramBackend(store, cfg.SubPublicURL).WithRouting(routes),
+			Transport: outbound.BridgedTransport(),
 		}); err != nil {
 			return fmt.Errorf("ORBITA_TG_BOT_TOKEN: %w", err)
 		}
@@ -319,6 +326,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			Webhooks:        hooks,
 			Certificates:    certificates,
 			Proxy:           outbound,
+			Bridge:          bridge,
 			Backups:         backups,
 			Updates:         updates,
 			Restart:         restart,
@@ -374,8 +382,20 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		logger.Info("subscription TLS listener started", "addr", tlsListener.Addr().String(),
 			"certificate_assigned", store.SubSettings().TLSCertPath != "")
 	}
+	bridgeDone := make(chan struct{})
+	go func() {
+		defer close(bridgeDone)
+		bridge.Run(ctx)
+	}()
+	// Waits for the end of the xray process, which would otherwise outlive the panel.
+	defer func() {
+		shutdown()
+		<-bridgeDone
+	}()
 	if bot != nil {
 		go bot.Run(ctx) // holds no resources and ends with ctx
+		// Without this, the reminders that users choose in the menu would never be sent.
+		go bot.RunReminders(ctx)
 		logger.Info("Telegram bot started", "admins", len(cfg.TGAdminIDs), "proxy", cfg.TGProxy != nil)
 	}
 	// Started only now, so that a panel which fails to start orders no certificates.

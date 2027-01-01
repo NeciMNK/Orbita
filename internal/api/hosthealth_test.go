@@ -85,7 +85,8 @@ func TestHostHealth(t *testing.T) {
 	}
 
 	var domains []string
-	for _, h := range NewSubscriptionSource(a.store, hub, nil).WithHealth(monitor).Catalog("").Hosts {
+	user := a.addUser("alice", StatusActive, nil)
+	for _, h := range NewSubscriptionSource(a.store, hub, nil).WithHealth(monitor).Catalog(user).Hosts {
 		domains = append(domains, h.Domain)
 	}
 	if !slices.Equal(domains, []string{"nl.example.net", "good.example.net"}) {

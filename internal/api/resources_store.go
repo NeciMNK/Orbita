@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/NeciMNK/orbita/internal/access"
 	"github.com/NeciMNK/orbita/internal/protocol"
 	"github.com/NeciMNK/orbita/internal/routingpreset"
 	"github.com/NeciMNK/orbita/internal/shaper"
@@ -146,7 +147,7 @@ func (s *MemoryStore) insertSquad(squad Squad, userIDs []string) (Squad, error) 
 	if err != nil {
 		return Squad{}, err
 	}
-	squad.members, squad.Features = members, sortedSet(squad.Features)
+	squad.members, squad.Features, squad.BoundHostIDs = members, sortedSet(squad.Features), uniqueStrings(squad.BoundHostIDs)
 	squad.ID = newUUID()
 	if squad.Name == "" {
 		squad.Name = "squad-" + squad.ID
@@ -240,6 +241,9 @@ func (s *MemoryStore) CreateHost(h Host, actor Actor) (Host, error) {
 		if i := s.hostIndex(h.DecoyHostID); i < 0 || s.hosts[i].IsWhitelistRelay {
 			return Host{}, fmt.Errorf("%w: decoy_host_id must be an existing direct host", errInvalidReference)
 		}
+	}
+	if err := s.checkPolicy(h.AccessPolicy, access.Policy{}); err != nil {
+		return Host{}, err
 	}
 	h, err := s.insertHost(h)
 	if err != nil {

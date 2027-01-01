@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -89,6 +90,9 @@ type fakeBackend struct {
 	credited bool
 	extended string
 	code     string
+	exits    []AIExit
+	exit     string // reference of the chosen one
+	remind   int
 }
 
 func (b *fakeBackend) Start(_ context.Context, id int64, code string) (Account, bool, error) {
@@ -135,7 +139,8 @@ func (b *fakeBackend) StartBroadcast(context.Context, int64, []string) ([]int64,
 	return nil, nil
 }
 
-func (b *fakeBackend) SetReminder(context.Context, int64, int) error {
+func (b *fakeBackend) SetReminder(_ context.Context, _ int64, days int) error {
+	b.remind = days
 	return nil
 }
 
@@ -145,6 +150,28 @@ func (b *fakeBackend) DueReminders(context.Context) ([]Reminder, error) {
 
 func (b *fakeBackend) ReminderSent(context.Context, Reminder) error {
 	return nil
+}
+
+func (b *fakeBackend) AIExits(context.Context, int64) ([]AIExit, error) {
+	out := slices.Clone(b.exits)
+	for i := range out {
+		out[i].Selected = out[i].Ref == b.exit
+	}
+	return out, nil
+}
+
+func (b *fakeBackend) SetAIExit(_ context.Context, _ int64, ref string) error {
+	if ref == "gone" {
+		return UserError("not available")
+	}
+	b.exit = ref
+	return nil
+}
+
+func (b *fakeBackend) NodeStatuses(context.Context) ([]NodeStatus, error) {
+	return []NodeStatus{
+		{Name: "n1", CountryCode: "NL", Status: "online", OnlineUsers: 7, CPUPercent: 12}, {Name: "n2", Status: "offline"},
+	}, nil
 }
 
 func (b *fakeBackend) AnswerPinOutage(context.Context, int64, string, bool) error {

@@ -75,6 +75,13 @@ func (h *TrafficHistory) List(userID string) []TrafficPeriod {
 	return out
 }
 
+// Forget removes the history of a deleted user.
+func (h *TrafficHistory) Forget(userID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.users, userID)
+}
+
 // Export returns all periods sorted by user and period.
 func (h *TrafficHistory) Export() []UserTrafficPeriod {
 	h.mu.RLock()

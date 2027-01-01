@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/NeciMNK/orbita/internal/access"
 	"github.com/NeciMNK/orbita/internal/acme"
 	"github.com/NeciMNK/orbita/internal/edgeproxy"
 	"github.com/NeciMNK/orbita/internal/homenet"
@@ -82,20 +83,24 @@ func (r *RoutingService) Reconcile() {
 	}
 	state.ActiveAIExit = r.failover.Evaluate(state.AI, nodes)
 	home := r.store.homeState()
-	hosts, users, edgeNodes := r.store.Hosts(), r.store.inboundUsers(), make(map[string]bool)
+	policies, edgeNodes := make(map[string]access.Policy, len(hubNodes)), make(map[string]bool)
+	for _, n := range hubNodes {
+		policies[n.ID] = n.AccessPolicy
+	}
+	hosts, users := r.store.Hosts(), r.store.inboundAccess(policies)
 	for _, n := range hubNodes {
 		if n.EdgeProxyActive {
 			edgeNodes[n.ID] = true
 		}
-		access, err := homenet.CompileAccessRules(home, n.ID)
+		homeAccess, err := homenet.CompileAccessRules(home, n.ID)
 		if err != nil {
-			// Fail closed: access is empty now, so the node blocks all home networks. Keeping
+			// Fail closed: homeAccess is empty now, so the node blocks all home networks. Keeping
 			// the previous rules could preserve access that was just revoked.
 			r.logger.Error("compile home network access, denying all", "node_id", n.ID, "error", err)
 		}
 		config, err := routing.Compile(state, n.ID)
 		if err == nil {
-			overlay := newOverlay(config, access)
+			overlay := newOverlay(config, homeAccess)
 			if overlay.Edge, err = r.edge(n, hosts, overlay); err == nil {
 				err = r.hub.SetOverlay(n.ID, overlay)
 			}
@@ -133,9 +138,9 @@ func routingNodes(nodes []nodecontrol.Node) []routing.Node {
 
 // newOverlay converts between the packages, which do not know each other. An empty
 // config yields the zero Overlay.
-func newOverlay(c routing.NodeConfig, access homenet.NodeAccess) nodecontrol.Overlay {
+func newOverlay(c routing.NodeConfig, home homenet.NodeAccess) nodecontrol.Overlay {
 	overlay := nodecontrol.Overlay{
-		Outbounds: append(c.Outbounds, access.Outbounds...), HomeRules: access.Rules,
+		Outbounds: append(c.Outbounds, home.Outbounds...), HomeRules: home.Rules,
 		Rules: c.Rules, Balancers: c.Balancers, Observatory: c.Observatory,
 	}
 	for _, in := range c.Inbounds {

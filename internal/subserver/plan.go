@@ -120,6 +120,7 @@ type plan struct {
 
 	pins      ExitPins
 	aiDomains []string // of pins, canonical
+	external  []string // see Catalog.ExternalLinks
 }
 
 // auto returns the direct hosts for automatic selection. A user pinned to an exit gets only
@@ -303,7 +304,7 @@ func renderNode(registry *protocol.Registry, host Host, vlessUUID, slug, name st
 func buildPlan(
 	registry *protocol.Registry, catalog Catalog, vlessUUID string, shuffle bool, rnd func() float64, logger *slog.Logger,
 ) plan {
-	p := plan{preset: catalog.Preset, pins: catalog.Pins}
+	p := plan{preset: catalog.Preset, pins: catalog.Pins, external: catalog.ExternalLinks}
 	for _, domain := range catalog.Pins.AIDomains {
 		// Checked again, because the result goes into rules in which a comma or a prefix has a
 		// meaning; see NormalizeDomain.
@@ -315,7 +316,14 @@ func buildPlan(
 	// Assign slugs in the order of the source, before shuffling and including failed
 	// hosts, so that tags stay stable between updates.
 	used := make(map[string]bool, len(catalog.Hosts))
+	seen := make(map[string]bool, len(catalog.Hosts))
 	for _, host := range catalog.Hosts {
+		// Several groups may bind one host. Clients would show it as two servers, and some refuse
+		// a config with a repeated tag.
+		if seen[host.ID] {
+			continue
+		}
+		seen[host.ID] = true
 		n, err := renderNode(registry, host, vlessUUID, uniqueSlug(host.Name, used), smartName(host, names))
 		if err != nil {
 			logger.Error("host left out of subscription", "host_id", host.ID, "error", err)

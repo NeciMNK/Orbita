@@ -6,6 +6,9 @@
 // singbox.go, clash.go and uri.go serializes the result. Browsers get the page
 // from web.go instead.
 //
+// Formats can be switched off in Settings: asking for one of them is answered with 404, while
+// automatic detection falls back to another format.
+//
 // naming.go names the entries, perapp.go sends the split tunneling of Android apps.
 //
 // edge.go is the counterpart for edge nodes: it forwards requests to the masters and, while

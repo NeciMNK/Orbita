@@ -3,11 +3,13 @@ package subserver
 import (
 	"encoding/base64"
 	"net/url"
+	"slices"
 	"strings"
 )
 
 // renderURI returns the base64-encoded list of vless:// and trojan:// links, one per
-// line. Links cannot express failover, so relays simply follow the direct hosts.
+// line. Links cannot express failover, so relays simply follow the direct hosts. The external
+// links of the user come last.
 //
 // A list has no groups either. If there is a choice, its first entry therefore repeats the
 // host that the server selected for this update, under the name of the auto-selector. The
@@ -23,6 +25,11 @@ func renderURI(p plan) ([]byte, error) {
 	}
 	for _, n := range p.relays {
 		links = append(links, n.uri)
+	}
+	for _, link := range p.external {
+		if !slices.Contains(links, link) {
+			links = append(links, link)
+		}
 	}
 	if len(links) == 0 {
 		return nil, errNoHosts

@@ -281,6 +281,13 @@ type CreditPolicy struct {
 	last map[string]time.Time // by user ID
 }
 
+// Forget removes what is known about a deleted user.
+func (p *CreditPolicy) Forget(userID string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.last, userID)
+}
+
 // Grant records a credit for the user, or returns ErrCreditCooldown and the time at
 // which the next one is possible. Checking and recording are one step, so two requests
 // at the same moment cannot both succeed.

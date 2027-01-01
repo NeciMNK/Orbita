@@ -42,6 +42,8 @@ type SquadPolicy struct {
 	HideBillingUI bool `json:"hide_billing_ui"`
 	// UnlimitedWhileMember suspends the expiry of members. It applies again once they leave.
 	UnlimitedWhileMember bool `json:"unlimited_while_member"`
+	// GrantsTrusted makes all members trusted; see UserInfo.EffectiveIsTrusted.
+	GrantsTrusted bool `json:"grants_trusted"`
 	// Features is sorted and never nil. The slice is replaced as a whole and never changed.
 	Features []string `json:"features"`
 }
@@ -145,6 +147,7 @@ func defaultSquads() []Squad {
 			Slug: "paid", MonthlyPriceCents: 50000, Currency: "RUB",
 			Features: []string{"ai_pin", "all_nodes", "speed_boost"},
 		}},
+		{Name: "Доверенные", IsSystem: true, SquadPolicy: SquadPolicy{Slug: "trusted", GrantsTrusted: true}},
 	}
 }
 
@@ -161,12 +164,14 @@ func (s *MemoryStore) seedDefaultSquads() {
 	}
 }
 
-// checkSquad reports whether the name, slug and preset of a squad are usable. Its own ID is
-// empty for a new squad. It requires s.mu to be held.
+// checkSquad reports whether the name, slug, preset and bound hosts of a squad are usable. Its own
+// ID is empty for a new squad. It requires s.mu to be held.
 func (s *MemoryStore) checkSquad(squad Squad) error {
+	var bound []string
 	for _, other := range s.squads {
 		switch {
 		case other.ID == squad.ID:
+			bound = other.BoundHostIDs
 		case other.Name == squad.Name:
 			return fmt.Errorf("squad name %w", errConflict)
 		case squad.Slug != "" && other.Slug == squad.Slug:
@@ -176,7 +181,7 @@ func (s *MemoryStore) checkSquad(squad Squad) error {
 	if squad.RoutingPresetID != "" && s.presetIndex(squad.RoutingPresetID) < 0 {
 		return fmt.Errorf("%w: routing_preset_id does not exist", errInvalidReference)
 	}
-	return nil
+	return s.checkBoundHosts(squad.BoundHostIDs, bound)
 }
 
 // Squad returns a copy of a squad by ID.
@@ -213,11 +218,12 @@ func (s *MemoryStore) UpdateSquad(squad Squad, userIDs []string, actor Actor) (S
 		}
 	}
 	stored.Name, stored.RoutingPresetID, stored.IsDefaultFree = squad.Name, squad.RoutingPresetID, squad.IsDefaultFree
-	stored.SquadPolicy, stored.members = squad.SquadPolicy, members
+	stored.SquadPolicy, stored.members, stored.BoundHostIDs = squad.SquadPolicy, members, uniqueStrings(squad.BoundHostIDs)
 	s.changed("squad.update", "squad", squad.ID, actor, map[string]any{
 		"name": squad.Name, "members": len(members), "monthly_price_cents": squad.MonthlyPriceCents, "currency": squad.Currency,
 		"discount_pct": squad.DiscountPct, "billing_exempt": squad.BillingExempt, "hide_billing_ui": squad.HideBillingUI,
-		"unlimited_while_member": squad.UnlimitedWhileMember,
+		"unlimited_while_member": squad.UnlimitedWhileMember, "grants_trusted": squad.GrantsTrusted,
+		"bound_host_ids": stored.BoundHostIDs,
 	})
 	return *stored, nil
 }
@@ -228,17 +234,17 @@ type UserInfo struct {
 	User
 	SquadIDs        []string    `json:"squad_ids"` // in creation order of the squads, never nil
 	EffectivePolicy GroupPolicy `json:"effective_policy"`
+	// EffectiveIsTrusted is true if the user or any of the groups is trusted. IsTrusted stays the
+	// flag of the user alone, or saving a form would copy the trust of a group to the user.
+	EffectiveIsTrusted bool `json:"effective_is_trusted"`
 }
 
 // userInfo requires s.mu to be held.
 func (s *MemoryStore) userInfo(u User) UserInfo {
-	ids := []string{}
-	for _, squad := range s.squads {
-		if squad.members[u.ID] {
-			ids = append(ids, squad.ID)
-		}
+	return UserInfo{
+		User: u, SquadIDs: s.squadIDs(u.ID), EffectivePolicy: s.policyFor(u.ID),
+		EffectiveIsTrusted: u.IsTrusted || slices.ContainsFunc(s.squads, func(squad *Squad) bool { return squad.GrantsTrusted && squad.members[u.ID] }),
 	}
-	return UserInfo{User: u, SquadIDs: ids, EffectivePolicy: s.policyFor(u.ID)}
 }
 
 // UserInfo adds the groups to a user returned by another operation.
@@ -296,7 +302,7 @@ func restoredSquad(r squadRecord) *Squad {
 	squad := &Squad{
 		ID: r.ID, Name: r.Name, RoutingPresetID: r.RoutingPresetID, IsDefaultFree: r.IsDefaultFree, IsSystem: r.IsSystem,
 		GuaranteedMbps: r.GuaranteedMbps, FloatingCapMbps: r.FloatingCapMbps, SquadPolicy: r.SquadPolicy,
-		members: make(map[string]bool, len(r.UserIDs)),
+		members: make(map[string]bool, len(r.UserIDs)), BoundHostIDs: uniqueStrings(r.BoundHostIDs),
 	}
 	squad.Features = sortedSet(r.Features) // missing in files of older versions
 	for _, id := range r.UserIDs {
@@ -310,7 +316,7 @@ func newSquadRecord(squad *Squad) squadRecord {
 	return squadRecord{
 		ID: squad.ID, Name: squad.Name, RoutingPresetID: squad.RoutingPresetID, IsDefaultFree: squad.IsDefaultFree,
 		IsSystem: squad.IsSystem, GuaranteedMbps: squad.GuaranteedMbps, FloatingCapMbps: squad.FloatingCapMbps,
-		SquadPolicy: squad.SquadPolicy, UserIDs: append([]string{}, slices.Sorted(maps.Keys(squad.members))...),
+		SquadPolicy: squad.SquadPolicy, BoundHostIDs: squad.BoundHostIDs, UserIDs: append([]string{}, slices.Sorted(maps.Keys(squad.members))...),
 	}
 }
 
@@ -325,7 +331,8 @@ func (s *server) readSquad(w http.ResponseWriter, r *http.Request, base Squad) (
 		RoutingPresetID *string `json:"routing_preset_id"`
 		IsDefaultFree   bool    `json:"is_default_free"`
 		SquadPolicy
-		UserIDs []string `json:"user_ids"`
+		UserIDs      []string  `json:"user_ids"`
+		BoundHostIDs *[]string `json:"bound_host_ids"`
 	}{
 		Name: base.Name, RoutingPresetID: nullable(base.RoutingPresetID), IsDefaultFree: base.IsDefaultFree, SquadPolicy: base.SquadPolicy,
 	}
@@ -354,6 +361,9 @@ func (s *server) readSquad(w http.ResponseWriter, r *http.Request, base Squad) (
 		for i, id := range req.UserIDs {
 			userIDs[i] = strings.ToLower(id)
 		}
+	}
+	if req.BoundHostIDs != nil {
+		base.BoundHostIDs = lowerAll(*req.BoundHostIDs)
 	}
 	base.Name, base.RoutingPresetID, base.IsDefaultFree, base.SquadPolicy = req.Name, presetID, req.IsDefaultFree, policy
 	return base, userIDs, true

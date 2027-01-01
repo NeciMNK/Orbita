@@ -96,6 +96,7 @@ func (b *Bot) startBroadcast(ctx context.Context, sender int64) (answer, error) 
 	if len(groups) == 0 {
 		return answer{}, UserError("There are no client groups yet.")
 	}
+	delete(b.extending, sender) // see startExtend
 	b.lastSeq++
 	d := &broadcast{seq: b.lastSeq, groups: groups[:min(len(groups), maxGroupButtons)], selected: make(map[int]bool), startedAt: b.now()}
 	b.broadcasts[sender] = d

@@ -29,6 +29,8 @@ const (
 type Manager struct {
 	statePath string // empty means that changes are kept in memory only
 	transport *http.Transport
+	bridged   *http.Transport // see BridgedTransport
+	changed   chan struct{}   // holds one token after an Update; received by Bridge.Run
 
 	// updateMu serializes Update including its file access, so that file and memory end up
 	// with the same setting. It is always taken before mu, which is never held during I/O.
@@ -37,6 +39,8 @@ type Manager struct {
 	mu    sync.RWMutex // guards the fields below
 	cfg   Config       // normalized; contains the password
 	route *route
+	// bridge is the loopback SOCKS5 listener of a running Bridge, or nil.
+	bridge *url.URL
 }
 
 // NewManager returns a manager with the given initial setting, normally that of the
@@ -62,18 +66,65 @@ func NewManager(initial Config, statePath string) (*Manager, error) {
 	if err != nil {
 		return nil, fmt.Errorf("netproxy: %w", err)
 	}
-	m := &Manager{statePath: statePath, cfg: cfg, route: r}
-	m.transport = &http.Transport{
-		Proxy:               m.proxyFor,
-		DialContext:         m.dial,
+	m := &Manager{statePath: statePath, cfg: cfg, route: r, changed: make(chan struct{}, 1)}
+	m.transport = newTransport(m.proxyFor, m.dial)
+	m.bridged = newTransport(m.bridgedProxyFor, m.bridgedDial)
+	return m, nil
+}
+
+func newTransport(
+	proxy func(*http.Request) (*url.URL, error), dial func(context.Context, string, string) (net.Conn, error),
+) *http.Transport {
+	return &http.Transport{
+		Proxy:               proxy,
+		DialContext:         dial,
 		TLSHandshakeTimeout: tlsHandshakeTimeout,
 		// A kept connection would still use the old path after a change, because the
 		// transport cannot see that dial now leads elsewhere. The panel sends few requests,
 		// so a new connection for each is cheap.
 		DisableKeepAlives: true,
 	}
-	return m, nil
 }
+
+// bridgeFor returns the bridge if it runs and the destination is not a direct one.
+func (m *Manager) bridgeFor(host string) *url.URL {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.bridge == nil || m.route.direct(host) {
+		return nil
+	}
+	return m.bridge
+}
+
+// setBridge starts or, with nil, ends the use of a bridge for new connections.
+func (m *Manager) setBridge(bridge *url.URL) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.bridge = bridge
+}
+
+// bridgedProxyFor is proxyFor for the bridged transport, which needs no HTTP proxy on top.
+func (m *Manager) bridgedProxyFor(req *http.Request) (*url.URL, error) {
+	if m.bridgeFor(req.URL.Hostname()) != nil {
+		return nil, nil
+	}
+	return m.proxyFor(req)
+}
+
+// bridgedDial is dial for the bridged transport.
+func (m *Manager) bridgedDial(ctx context.Context, network, addr string) (net.Conn, error) {
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		if bridge := m.bridgeFor(host); bridge != nil {
+			return dialSOCKS(ctx, &net.Dialer{Timeout: dialTimeout}, bridge, addr)
+		}
+	}
+	return m.dial(ctx, network, addr)
+}
+
+// BridgedTransport returns a shared transport that prefers a running Bridge and otherwise equals
+// Transport. It is meant for services that the network of the panel blocks, such as Telegram;
+// everything else keeps the address of the panel.
+func (m *Manager) BridgedTransport() *http.Transport { return m.bridged }
 
 // current returns the route for a new connection.
 func (m *Manager) current() *route {
@@ -135,7 +186,9 @@ func (m *Manager) GetRedacted() Config {
 
 // redacted requires mu.
 func (m *Manager) redacted() Config {
-	return Config{Enabled: m.cfg.Enabled, URL: redact(m.cfg.URL), NoProxy: slices.Clone(m.cfg.NoProxy)}
+	return Config{
+		Enabled: m.cfg.Enabled, URL: redact(m.cfg.URL), NoProxy: slices.Clone(m.cfg.NoProxy), AutoEgressBridge: m.cfg.AutoEgressBridge,
+	}
 }
 
 // Update validates, saves and applies a setting, and returns it with the password masked. A
@@ -168,6 +221,10 @@ func (m *Manager) Update(cfg Config) (Config, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.cfg, m.route = next, r
+	select {
+	case m.changed <- struct{}{}:
+	default: // the bridge will look at the latest setting anyway
+	}
 	return m.redacted(), nil
 }
 

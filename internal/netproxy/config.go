@@ -30,6 +30,8 @@ type Config struct {
 	// NoProxy lists further destinations that are reached directly: CIDRs, IP addresses, and
 	// host names, which include their subdomains.
 	NoProxy []string `json:"no_proxy"`
+	// AutoEgressBridge lets the panel reach Telegram through one of its own nodes; see Bridge.
+	AutoEgressBridge bool `json:"auto_egress_bridge"`
 }
 
 // ErrInvalid is wrapped by all errors about the content of a Config. Their texts may be shown
@@ -65,7 +67,7 @@ type route struct {
 
 // parse validates a Config. It returns the normalized form together with its route.
 func parse(cfg Config) (Config, *route, error) {
-	out := Config{Enabled: cfg.Enabled, URL: strings.TrimSpace(cfg.URL), NoProxy: []string{}}
+	out := Config{Enabled: cfg.Enabled, URL: strings.TrimSpace(cfg.URL), NoProxy: []string{}, AutoEgressBridge: cfg.AutoEgressBridge}
 	r := &route{enabled: cfg.Enabled}
 	if out.URL == "" {
 		if cfg.Enabled {

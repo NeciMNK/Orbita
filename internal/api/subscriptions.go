@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"slices"
 
+	"github.com/NeciMNK/orbita/internal/access"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 	"github.com/NeciMNK/orbita/internal/routing"
 	"github.com/NeciMNK/orbita/internal/routingpreset"
@@ -58,6 +59,8 @@ func (s *SubscriptionSource) Subscription(token string) (subserver.Account, subs
 			UpdateIntervalHours: settings.UpdateIntervalHours, ShuffleEnabled: settings.ShuffleEnabled,
 			DataVersion: settings.DataVersion,
 			PerAppMode:  subserver.PerAppMode(settings.PerAppMode), PerAppPackages: settings.PerAppPackages,
+			DisableURI: !settings.EnableURI, DisableJSON: !settings.EnableJSON,
+			DisableClash: !settings.EnableClash, DisableHTML: !settings.EnableHTML,
 		}, true
 }
 
@@ -65,15 +68,19 @@ func (s *SubscriptionSource) Subscription(token string) (subserver.Account, subs
 func (s *SubscriptionSource) Catalog(userID string) subserver.Catalog {
 	// Ask the hub before locking the store: the hub calls the store with its own lock
 	// held (see TrafficSink), so the opposite order could deadlock.
-	nodes := s.nodeStates()
+	nodes, policies := s.nodeStates()
 
 	s.store.mu.RLock()
 	defer s.store.mu.RUnlock()
 	catalog := subserver.Catalog{Preset: s.store.presetFor(userID), Pins: s.store.pinsFor(userID)}
-	for _, h := range s.store.hosts {
+	var hosts []Host // none if the user was deleted since the call of Subscription
+	if u := s.store.find(userID); u != nil {
+		hosts, catalog.ExternalLinks = s.store.usableHosts(u, policies), u.ExternalLinks
+	}
+	for _, h := range hosts {
 		// InService takes the lock of the monitor. That cannot deadlock, because the
 		// monitor never calls the store while holding it.
-		if h.Enabled && (s.health == nil || s.health.InService(h.ID)) {
+		if s.health == nil || s.health.InService(h.ID) {
 			exit := nodes[h.Inbound.NodeID] // the zero value if the host has no known node
 			port, plain := s.store.edgeEndpoint(h)
 			catalog.Hosts = append(catalog.Hosts, subserver.Host{
@@ -96,13 +103,14 @@ type exitState struct {
 	offline       bool
 }
 
-// nodeStates returns the state of each known node.
-func (s *SubscriptionSource) nodeStates() map[string]exitState {
-	out := make(map[string]exitState)
+// nodeStates returns the state and the access policy of each known node.
+func (s *SubscriptionSource) nodeStates() (map[string]exitState, map[string]access.Policy) {
+	out, policies := make(map[string]exitState), make(map[string]access.Policy)
 	if s.nodes == nil {
-		return out
+		return out, policies
 	}
 	for _, n := range s.nodes.Nodes() {
+		policies[n.ID] = n.AccessPolicy
 		state := exitState{load: n.LoadScore, country: n.CountryCode, role: string(n.Role)}
 		if n.Status == nodecontrol.StatusOffline {
 			// An offline node reports no load. Without this it would look idle and
@@ -113,7 +121,7 @@ func (s *SubscriptionSource) nodeStates() map[string]exitState {
 		}
 		out[n.ID] = state
 	}
-	return out
+	return out, policies
 }
 
 // pinsFor returns the exits to which a user is pinned. It requires s.mu to be held.

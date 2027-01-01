@@ -140,6 +140,9 @@ func (h *edgeHandler) serve(w http.ResponseWriter, r *http.Request) {
 	if page {
 		query = formatHTML
 	}
+	if override == "" {
+		query += "&" + autoParam + "=1" // only the master knows which formats are switched on
+	}
 
 	if resp, body, ok := h.fetch(r, token, query, clientIP); ok {
 		switch resp.StatusCode {

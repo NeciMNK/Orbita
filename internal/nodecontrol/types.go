@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/NeciMNK/orbita/internal/access"
 	"github.com/NeciMNK/orbita/internal/cluster"
 	"github.com/NeciMNK/orbita/internal/edgeproxy"
 )
@@ -76,6 +77,9 @@ type NodeSpec struct {
 	// operator is alerted; 0 means never. Like the address, it is not part of the node
 	// certificate, so a master that adopts an unknown node does not learn it.
 	DailyEgressAlertGB int `json:"daily_egress_alert_gb"`
+	// AccessPolicy limits which users may use the node. The hub only stores it. It is not part of
+	// the certificate either: after a loss of the state it has to be set again.
+	AccessPolicy access.Policy `json:"access_policy"`
 }
 
 // Node is the state of a node shown to admins.

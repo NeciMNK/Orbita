@@ -4,6 +4,7 @@ package api
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 	"github.com/NeciMNK/orbita/internal/wlrelay"
@@ -21,10 +22,16 @@ type HostHealthSource interface {
 
 var _ HostHealthSource = (*wlrelay.Monitor)(nil)
 
-func (s *server) listHostHealth(w http.ResponseWriter, _ *http.Request) {
+func (s *server) listHostHealth(w http.ResponseWriter, r *http.Request) {
 	health := []wlrelay.HostHealth{} // never null in JSON
 	if s.Health != nil {
 		health = s.Health.Snapshot()
+	}
+	if session := scope(r); session.Scoped() {
+		health = slices.DeleteFunc(slices.Clone(health), func(h wlrelay.HostHealth) bool {
+			host, err := s.Store.Host(h.HostID)
+			return err != nil || !hostInScope(session, host)
+		})
 	}
 	s.writeJSON(w, http.StatusOK, health)
 }

@@ -169,6 +169,83 @@ paths:
           $ref: "#/components/responses/TOTPConflict"
         "429":
           $ref: "#/components/responses/TooManyAttempts"
+  /admins:
+    get:
+      summary: List admin accounts (owner)
+      operationId: listAdmins
+      responses:
+        "200":
+          description: Accounts, those from the environment first
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Admin"
+    post:
+      summary: Create an admin account (owner)
+      operationId: createAdmin
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAdminRequest"
+      responses:
+        "201":
+          description: Created account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Admin"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /admins/{id}:
+    put:
+      summary: Change an admin account (owner)
+      description: |
+        Missing fields keep their value. All sessions of the account end, except the one that
+        makes the request. Of the own account only the password can be changed.
+      operationId: updateAdmin
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAdminRequest"
+      responses:
+        "200":
+          description: Changed account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Admin"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AdminProtected"
+    delete:
+      summary: Delete an admin account (owner)
+      operationId: deleteAdmin
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          $ref: "#/components/responses/Status"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/AdminProtected"
   /alerts/config:
     get:
       summary: Get the alert thresholds and routes
@@ -357,6 +434,49 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/User"
+  /users/{id}:
+    put:
+      summary: Edit a user (owner and operator)
+      description: The change applies as a whole or not at all. Missing fields keep their value.
+      operationId: updateUser
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateUserRequest"
+      responses:
+        "200":
+          description: Updated user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The username or Telegram account belongs to another user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      summary: Delete a user for good (owner)
+      description: Ledger entries stay, and so does the note that the free plan was used.
+      operationId: deleteUser
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          $ref: "#/components/responses/Status"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /users/{id}/traffic-history:
     get:
       summary: List the monthly traffic of a user, newest month first
@@ -714,6 +834,30 @@ paths:
           $ref: "#/components/responses/Status"
         "404":
           $ref: "#/components/responses/NotFound"
+  /hosts/{id}/access-policy:
+    put:
+      summary: Replace the access policy of a host (owner, operator and node_admin)
+      operationId: updateHostAccessPolicy
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccessPolicy"
+      responses:
+        "200":
+          description: Changed host
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Host"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /hosts/{id}/swap-relay-ip:
     post:
       summary: Swap allowlist relay DNS A-record IP (TTL=60, proxied=false)
@@ -807,6 +951,30 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /nodes/{id}/access-policy:
+    put:
+      summary: Replace the access policy of a node (owner, operator and node_admin)
+      operationId: updateNodeAccessPolicy
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccessPolicy"
+      responses:
+        "200":
+          description: Changed node
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Node"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /nodes/join-tokens:
     post:
       summary: Create a single-use join token (owner and operator)
@@ -1383,11 +1551,11 @@ paths:
       operationId: getProxyConfig
       responses:
         "200":
-          description: Current setting with the password masked
+          description: Current setting with the password masked, and the state of the egress bridge
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ProxyConfig"
+                $ref: "#/components/schemas/ProxyStatus"
     put:
       summary: Replace the outbound proxy setting (owner)
       description: |
@@ -1405,11 +1573,13 @@ paths:
               $ref: "#/components/schemas/ProxyConfig"
       responses:
         "200":
-          description: Saved setting with the password masked
+          description: |
+            Saved setting with the password masked. The bridge needs some seconds to start, so its
+            state follows with a later GET.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ProxyConfig"
+                $ref: "#/components/schemas/ProxyStatus"
         "400":
           $ref: "#/components/responses/BadRequest"
   /settings/edge-proxy:
@@ -1872,6 +2042,12 @@ components:
         type: string
         pattern: "^cert-[0-9a-f]{32}$"
   responses:
+    AdminProtected:
+      description: The account is the own one or comes from the environment of the panel
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     CertificateBusy:
       description: The certificate is being issued right now
       content:
@@ -2108,9 +2284,104 @@ components:
         totp_code:
           type: string
           description: Six-digit code, required if the account has 2FA enabled
+    AdminRole:
+      type: string
+      enum: [owner, operator, node_admin, viewer]
+      description: A `node_admin` manages only the nodes in `allowed_node_ids` and the hosts on them
+    AllowedNodeIDs:
+      type: array
+      maxItems: 1000
+      description: |
+        If not empty, the admin sees and manages only these nodes and the hosts on them; all other
+        routes answer 403. Required for a `node_admin`, refused for an `owner`.
+      items:
+        type: string
+        format: uuid
+    Admin:
+      type: object
+      required: [id, username, role, allowed_node_ids, disabled, totp_enabled, source, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Changes with every start of the panel if `source` is `env`
+        username:
+          type: string
+        role:
+          $ref: "#/components/schemas/AdminRole"
+        allowed_node_ids:
+          $ref: "#/components/schemas/AllowedNodeIDs"
+        disabled:
+          type: boolean
+        totp_enabled:
+          type: boolean
+        source:
+          type: string
+          enum: [env, store]
+          description: Accounts from the environment (`env`) cannot be changed here
+        created_at:
+          type: string
+          format: date-time
+    CreateAdminRequest:
+      type: object
+      required: [username, password, role]
+      properties:
+        username:
+          type: string
+          maxLength: 64
+        password:
+          type: string
+          minLength: 12
+        role:
+          $ref: "#/components/schemas/AdminRole"
+        allowed_node_ids:
+          $ref: "#/components/schemas/AllowedNodeIDs"
+    UpdateAdminRequest:
+      type: object
+      properties:
+        password:
+          type: string
+          description: At least 12 characters; empty keeps the current one
+        role:
+          $ref: "#/components/schemas/AdminRole"
+        allowed_node_ids:
+          $ref: "#/components/schemas/AllowedNodeIDs"
+        disabled:
+          type: boolean
+    AccessPolicy:
+      type: object
+      description: |
+        Who may use a node or host. In the mode `allowlist` a user needs to be listed or to be in a
+        listed squad; empty lists admit nobody. The policies of a host and its nodes must all admit
+        the user.
+      required: [mode]
+      properties:
+        mode:
+          type: string
+          enum: [all, allowlist]
+        allowed_user_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        allowed_squad_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+    BoundHostIDs:
+      type: array
+      maxItems: 1000
+      description: |
+        Hosts in the subscription. A user gets the union of the lists of all their squads and of
+        their own, each host once; if all lists are empty, there is no limit. Deleted hosts stay in
+        the list.
+      items:
+        type: string
+        format: uuid
     Session:
       type: object
-      required: [id, username, role, expires_at]
+      required: [id, username, role, expires_at, allowed_node_ids]
       properties:
         id:
           type: string
@@ -2119,11 +2390,12 @@ components:
         username:
           type: string
         role:
-          type: string
-          enum: [owner, operator, viewer]
+          $ref: "#/components/schemas/AdminRole"
         expires_at:
           type: string
           format: date-time
+        allowed_node_ids:
+          $ref: "#/components/schemas/AllowedNodeIDs"
     AuditEntry:
       type: object
       required: [id, admin_id, admin_username, action, resource_type, resource_id, payload, ip_address, created_at]
@@ -2198,7 +2470,7 @@ components:
           format: date-time
     User:
       type: object
-      required: [id, username, vless_uuid, sub_token, status, traffic_limit_bytes, traffic_used_bytes, squad_ids, effective_policy]
+      required: [id, username, vless_uuid, sub_token, status, traffic_limit_bytes, traffic_used_bytes, squad_ids, effective_policy, effective_is_trusted, comment, ip_limit, hwid_limit, bound_host_ids, external_links, external_sub_urls]
       properties:
         id:
           type: string
@@ -2237,6 +2509,29 @@ components:
           type: integer
           format: int64
           description: Absent if no Telegram account is linked
+        effective_is_trusted:
+          type: boolean
+          description: Whether the user has `is_trusted` or is in a squad with `grants_trusted`
+        comment:
+          type: string
+        ip_limit:
+          type: integer
+          description: 0 means no limit. Stored only, the nodes do not enforce it yet
+        hwid_limit:
+          type: integer
+          description: 0 means no limit. Stored only, the nodes do not enforce it yet
+        bound_host_ids:
+          $ref: "#/components/schemas/BoundHostIDs"
+        external_links:
+          type: array
+          description: Proxy links that are appended to the URI subscription
+          items:
+            type: string
+        external_sub_urls:
+          type: array
+          description: Noted for admins; the panel does not fetch them
+          items:
+            type: string
         squad_ids:
           type: array
           items:
@@ -2498,6 +2793,80 @@ components:
           format: int64
         is_free_plan:
           type: boolean
+    UpdateUserRequest:
+      type: object
+      properties:
+        username:
+          type: string
+          maxLength: 64
+        status:
+          type: string
+          enum: [active, disabled]
+        expire_at:
+          type: [string, "null"]
+          format: date-time
+          description: Null means never
+        traffic_limit_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        reset_traffic:
+          type: boolean
+          description: Move the current traffic to the history
+        comment:
+          type: string
+          maxLength: 500
+        ip_limit:
+          type: integer
+          minimum: 0
+          maximum: 10000
+        hwid_limit:
+          type: integer
+          minimum: 0
+          maximum: 10000
+        is_free_plan:
+          type: boolean
+        is_trusted:
+          type: boolean
+        is_friend:
+          type: boolean
+        is_non_paying:
+          type: boolean
+        grace_days:
+          type: integer
+          minimum: 0
+          maximum: 3650
+        telegram_id:
+          type: integer
+          format: int64
+          minimum: 0
+          description: 0 removes the link
+        squad_ids:
+          type: array
+          description: Replaces all squads
+          items:
+            type: string
+            format: uuid
+        bound_host_ids:
+          $ref: "#/components/schemas/BoundHostIDs"
+        external_links:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            maxLength: 4096
+        external_sub_urls:
+          type: array
+          maxItems: 10
+          items:
+            type: string
+            description: An https:// URL
+        regenerate_sub_token:
+          type: boolean
+          description: The old subscription link stops working at once
+        regenerate_uuid:
+          type: boolean
+          description: Clients must update their subscription to connect again
     NodeRole:
       type: string
       enum: [direct, wl_relay, gaming]
@@ -2521,6 +2890,8 @@ components:
           $ref: "#/components/schemas/NodeRole"
         daily_egress_alert_gb:
           $ref: "#/components/schemas/DailyEgressAlertGB"
+        access_policy:
+          $ref: "#/components/schemas/AccessPolicy"
     DailyEgressAlertGB:
       type: integer
       minimum: 0
@@ -2531,7 +2902,7 @@ components:
         that triggers an alert; 0 means never
     Node:
       type: object
-      required: [id, name, address, country_code, role, daily_egress_alert_gb, status, enrolled, cpu_percent, ram_percent, load_score, online_users, desired_config_version, applied_config_version, config_error, agent_version, uplink_bytes, downlink_bytes, last_seen_at, created_at]
+      required: [id, name, address, country_code, role, daily_egress_alert_gb, access_policy, status, enrolled, cpu_percent, ram_percent, load_score, online_users, desired_config_version, applied_config_version, config_error, agent_version, uplink_bytes, downlink_bytes, last_seen_at, created_at]
       properties:
         id:
           type: string
@@ -3105,6 +3476,35 @@ components:
             Loopback, private and link-local networks always are.
           items:
             type: string
+        auto_egress_bridge:
+          type: boolean
+          description: |
+            Reach Telegram through a healthy node on another server, using a local Xray process. A
+            missing value keeps the current one. Needs an xray binary on the panel server.
+    BridgeStatus:
+      type: object
+      required: [active, node_name, last_check, last_error]
+      properties:
+        active:
+          type: boolean
+        node_name:
+          type: string
+          description: Empty unless active
+        last_check:
+          type: [string, "null"]
+          format: date-time
+          description: Null while the bridge is off
+        last_error:
+          type: string
+          description: Empty if active
+    ProxyStatus:
+      allOf:
+        - $ref: "#/components/schemas/ProxyConfig"
+        - type: object
+          required: [auto_egress_bridge, bridge_status]
+          properties:
+            bridge_status:
+              $ref: "#/components/schemas/BridgeStatus"
     CreateCertificateRequest:
       type: object
       required: [domains, dns_zone_id]
@@ -3617,6 +4017,9 @@ components:
         unlimited_while_member:
           type: boolean
           description: Suspends the expiry of members until they leave
+        grants_trusted:
+          type: boolean
+          description: Makes all members trusted
         features:
           type: array
           maxItems: 32
@@ -3649,8 +4052,10 @@ components:
       allOf:
         - $ref: "#/components/schemas/SquadPolicy"
         - type: object
-          required: [id, name, routing_preset_id, is_default_free, is_system, member_count, guaranteed_mbps, floating_cap_mbps]
+          required: [id, name, routing_preset_id, is_default_free, is_system, member_count, guaranteed_mbps, floating_cap_mbps, bound_host_ids]
           properties:
+            bound_host_ids:
+              $ref: "#/components/schemas/BoundHostIDs"
             id:
               type: string
               format: uuid
@@ -3685,6 +4090,8 @@ components:
               format: uuid
             is_default_free:
               type: boolean
+            bound_host_ids:
+              $ref: "#/components/schemas/BoundHostIDs"
             user_ids:
               type: array
               items:
@@ -3697,8 +4104,10 @@ components:
           required: [name]
     Host:
       type: object
-      required: [id, name, domain, port, weight, is_whitelist_relay, relay_node_id, decoy_host_id, dns_provider, dns_zone_id, dns_record_id, standby_domains, enabled, inbound]
+      required: [id, name, domain, port, weight, is_whitelist_relay, relay_node_id, decoy_host_id, dns_provider, dns_zone_id, dns_record_id, standby_domains, enabled, inbound, access_policy]
       properties:
+        access_policy:
+          $ref: "#/components/schemas/AccessPolicy"
         id:
           type: string
           format: uuid
@@ -3752,6 +4161,8 @@ components:
       type: object
       required: [name, domain, port, inbound]
       properties:
+        access_policy:
+          $ref: "#/components/schemas/AccessPolicy"
         name:
           type: string
           maxLength: 64
@@ -3865,10 +4276,32 @@ components:
           maximum: 168
         shuffle_enabled:
           type: boolean
+        enable_uri:
+          type: boolean
+          description: |
+            A missing switch keeps its value, and one of `enable_uri`, `enable_json` and
+            `enable_clash` must stay on. Asking for a format that is off is answered with 404;
+            detected clients get another one.
+        enable_json:
+          type: boolean
+          description: Xray and Sing-box
+        enable_clash:
+          type: boolean
+        enable_html:
+          type: boolean
     SubSettings:
       type: object
-      required: [profile_title, update_interval_hours, shuffle_enabled, data_version, tls_cert_path, tls_key_path, public_url]
+      required: [profile_title, update_interval_hours, shuffle_enabled, data_version, tls_cert_path, tls_key_path, public_url, enable_uri, enable_json, enable_clash, enable_html]
       properties:
+        enable_uri:
+          type: boolean
+        enable_json:
+          type: boolean
+          description: Xray and Sing-box
+        enable_clash:
+          type: boolean
+        enable_html:
+          type: boolean
         profile_title:
           type: string
         announce_text:

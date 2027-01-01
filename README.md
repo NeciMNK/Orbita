@@ -105,7 +105,7 @@ The panel creates one `owner` account at startup, configured by environment vari
 | `NODE_LISTEN_ADDR` | panel | mTLS listener for agents, default `:8443`. A proxy in front must pass TCP through and not terminate TLS |
 | `ORBITA_PUBLIC_URL` | panel | `https://` URL in install commands. Default: the address in the admin's browser |
 | `ORBITA_DATA_DIR` | both | State and private keys, default `data`. On the panel it also contains the cluster CA: back it up, all nodes must join again if it is lost |
-| `XRAY_BIN` | agent | Path of the `xray` executable, default `xray` |
+| `XRAY_BIN` | agent, panel | Path of the `xray` executable, default `xray`. The panel needs it only for the auto egress bridge |
 
 Joined nodes, their configs and traffic totals survive a restart of the panel; open join tokens do not.
 

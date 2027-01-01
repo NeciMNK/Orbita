@@ -12,8 +12,8 @@ package api
 // others then find their change already stored. Many simultaneous changes thus share few
 // writes, and an older state can never replace a newer one.
 //
-// Admin accounts are not part of the file, as they come from the environment at each start. Only
-// the second factors that admins enabled in the panel are, by username.
+// Admin accounts from the environment are not part of the file, since they are created at each
+// start; those created in the panel are, and so are all second factors, by username.
 // Certificates and the proxy setting have files of their own, which are authoritative; their
 // public parts are only copied into the document, so that a backup is complete.
 
@@ -32,6 +32,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/NeciMNK/orbita/internal/access"
 	"github.com/NeciMNK/orbita/internal/acme"
 	"github.com/NeciMNK/orbita/internal/alerts"
 	"github.com/NeciMNK/orbita/internal/atomicfile"
@@ -114,6 +115,10 @@ type stateDocument struct {
 	AuditLogs    []AuditEntry             `json:"audit_logs"`   // oldest first
 
 	AdminTOTP map[string]string `json:"admin_totp"` // secrets by username; missing in older files
+	Admins    []adminRecord     `json:"admins,omitempty"`
+
+	// TechAccount is missing while the egress bridge is off.
+	TechAccount *internalAccount `json:"tech_account,omitempty"`
 }
 
 // The records below give types without JSON names a stable stored form. Where a type is
@@ -135,6 +140,7 @@ type hostRecord struct {
 	Enabled          bool             `json:"enabled"`
 	StandbyDomains   []string         `json:"standby_domains"`
 	Inbound          protocol.Inbound `json:"inbound"`
+	AccessPolicy     access.Policy    `json:"access_policy"`
 }
 
 type squadRecord struct {
@@ -146,7 +152,8 @@ type squadRecord struct {
 	FloatingCapMbps int    `json:"floating_cap_mbps"`
 	IsSystem        bool   `json:"is_system"`
 	SquadPolicy
-	UserIDs []string `json:"user_ids"`
+	UserIDs      []string `json:"user_ids"`
+	BoundHostIDs []string `json:"bound_host_ids"`
 }
 
 type routingRecord struct {
@@ -274,7 +281,8 @@ func CheckState(data []byte) error {
 func decodeState(data []byte) (*stateDocument, error) {
 	// The version comes first: a later format may not fit into the types of this one.
 	var header struct {
-		SchemaVersion int `json:"schema_version"`
+		SchemaVersion int             `json:"schema_version"`
+		SubSettings   json.RawMessage `json:"sub_settings"`
 	}
 	if err := json.Unmarshal(data, &header); err != nil {
 		return nil, fmt.Errorf("invalid JSON: %w", err)
@@ -283,6 +291,10 @@ func decodeState(data []byte) (*stateDocument, error) {
 		return nil, fmt.Errorf("schema_version is %d, but this panel needs %d", header.SchemaVersion, backup.StateSchemaVersion)
 	}
 	doc := &stateDocument{}
+	if header.SubSettings != nil { // or the check below could not see that they are missing
+		defaults := SubSettings{}.withAllFormats()
+		doc.SubSettings = &defaults
+	}
 	if err := json.Unmarshal(data, doc); err != nil {
 		return nil, fmt.Errorf("invalid content: %w", err)
 	}
@@ -317,7 +329,21 @@ func (s *MemoryStore) restore(doc *stateDocument) error {
 		if h.ID == "" || h.IsWhitelistRelay && !protocol.IsFQDN(h.Domain) {
 			return fmt.Errorf("host %q has no id, or is an allowlist relay without an FQDN", h.ID)
 		}
+		policy, err := h.AccessPolicy.Normalize() // missing in older files
+		if err != nil {
+			return fmt.Errorf("host %q: %w", h.ID, err)
+		}
+		h.AccessPolicy = policy
 		s.hosts = append(s.hosts, Host(h))
+	}
+	if err := s.restoreAdmins(doc.Admins); err != nil {
+		return err
+	}
+	if t := doc.TechAccount; t != nil {
+		if t.ID == "" || !uuidPattern.MatchString(t.VLESSUUID) {
+			return errors.New("tech_account is invalid")
+		}
+		s.techAccount = t
 	}
 	s.presets, s.settings = doc.RoutingPresets, doc.SubSettings.withDefaults()
 
@@ -469,7 +495,8 @@ func (s *MemoryStore) collect(doc *stateDocument) {
 			doc.Announced[id] = announcedRecord{Expired: state.expired, Limited: state.limited, RemindedFor: state.remindedFor}
 		}
 	}
-	doc.AdminTOTP = maps.Clone(s.totpSecrets)
+	doc.AdminTOTP, doc.Admins = maps.Clone(s.totpSecrets), s.adminRecords()
+	doc.TechAccount = s.techAccount // never changed, only replaced
 	doc.AuditLogs = append([]AuditEntry{}, s.audit[max(0, len(s.audit)-maxStoredAudit):]...)
 }
 

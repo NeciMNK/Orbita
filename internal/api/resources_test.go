@@ -32,7 +32,7 @@ func TestUpdateSubSettings(t *testing.T) {
 	want := SubSettings{
 		ProfileTitle: "My VPN", AnnounceText: "Hi\nthere", SupportURL: "https://help.example.com",
 		UpdateIntervalHours: 6, DataVersion: 2, PerAppMode: "off", PerAppPackages: []string{}, // counted up, not taken from the request
-	}
+	}.withAllFormats()
 	if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(a.store.SubSettings(), want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
