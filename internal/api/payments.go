@@ -147,10 +147,15 @@ func (s *server) resetMonthlyTraffic(w http.ResponseWriter, r *http.Request) {
 
 // downgradeDue reports whether the paid term of a user including the grace days is over.
 // Disabled users stay as they are: an admin locked them out on purpose. So do users who never
-// pay, as their expiry does not mean a missing payment.
+// pay, as their expiry does not mean a missing payment, and members of a group that suspends the
+// expiry or frees them from paying: the move would also take them out of that group.
 func (s *MemoryStore) downgradeDue(u *User) bool {
-	return !u.IsFreePlan && !u.IsNonPaying && u.Status != StatusDisabled && u.ExpireAt != nil &&
-		!s.now().Before(addDays(*u.ExpireAt, u.GraceDays))
+	if u.IsFreePlan || u.IsNonPaying || u.Status == StatusDisabled || u.ExpireAt == nil ||
+		s.now().Before(addDays(*u.ExpireAt, u.GraceDays)) {
+		return false
+	}
+	policy := s.policyFor(u.ID)
+	return !policy.UnlimitedWhileMember && !policy.BillingExempt
 }
 
 // downgradeAll moves all users whose time is over to the free plan. It requires s.mu to be
@@ -469,7 +474,10 @@ func (s *MemoryStore) startPaidTerm(u *User, plan billing.Plan, days int, actor 
 		now := s.now()
 		u.IsFreePlan, u.ExpireAt, u.PlanID = false, &now, ""
 		if before, ok := s.downgraded[u.ID]; ok {
-			s.setSquads(u.ID, func(squad *Squad) bool { return slices.Contains(before.SquadIDs, squad.ID) })
+			// Groups that an admin assigned after the downgrade stay; only the free one ends.
+			s.setSquads(u.ID, func(squad *Squad) bool {
+				return slices.Contains(before.SquadIDs, squad.ID) || squad.members[u.ID] && !squad.IsDefaultFree
+			})
 			delete(s.downgraded, u.ID)
 			s.settings.DataVersion++
 		}
@@ -536,6 +544,9 @@ func (s *MemoryStore) dueReminders() []reminder {
 			!u.ExpireAt.After(now) || now.Before(u.ExpireAt.AddDate(0, 0, -days)) ||
 			s.announced[u.ID].remindedFor == u.ExpireAt.Unix() {
 			continue
+		}
+		if policy := s.policyFor(u.ID); policy.HideBilling || policy.UnlimitedWhileMember {
+			continue // nothing to pay, or nothing that ends
 		}
 		out = append(out, reminder{u.ID, u.TelegramID, *u.ExpireAt})
 	}

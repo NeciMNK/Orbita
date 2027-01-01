@@ -112,10 +112,12 @@ type server struct {
 	sessions *auth.SessionStore
 	cookies  auth.Cookies
 	logins   *auth.RateLimiter
-	scanner  *sniscan.Scanner
-	swapMu   sync.Mutex // keeps DNS updates and their audit entries in order
-	started  time.Time  // for the uptime
-	host     *hostStats
+	// totpAttempts limits codes and passwords entered in a session, per account.
+	totpAttempts *auth.RateLimiter
+	scanner      *sniscan.Scanner
+	swapMu       sync.Mutex // keeps DNS updates and their audit entries in order
+	started      time.Time  // for the uptime
+	host         *hostStats
 }
 
 // NewHandler returns the HTTP handler for all /api/v1 routes.
@@ -131,9 +133,12 @@ func NewHandler(opts Options) http.Handler {
 		sessions: auth.NewSessionStore(sessionTTL),
 		cookies:  auth.Cookies{Insecure: opts.InsecureCookies},
 		logins:   auth.NewRateLimiter(loginBurst, loginRefill),
-		scanner:  opts.scanner,
-		started:  time.Now(),
-		host:     &hostStats{dir: "/proc"},
+
+		totpAttempts: auth.NewRateLimiter(loginBurst, loginRefill),
+
+		scanner: opts.scanner,
+		started: time.Now(),
+		host:    &hostStats{dir: "/proc"},
 	}
 	if s.scanner == nil {
 		s.scanner = &sniscan.Scanner{}
@@ -153,6 +158,11 @@ func NewHandler(opts Options) http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/login", s.login)
 	mux.Handle("POST /api/v1/auth/logout", require(auth.PermRead, s.logout))
 	mux.Handle("GET /api/v1/auth/me", require(auth.PermRead, s.getMe))
+	// PermRead covers the own session and account, which is all that these can change.
+	mux.Handle("GET /api/v1/auth/totp", require(auth.PermRead, s.getTOTP))
+	mux.Handle("POST /api/v1/auth/totp/setup", require(auth.PermRead, s.setupTOTP))
+	mux.Handle("POST /api/v1/auth/totp/enable", require(auth.PermRead, s.enableTOTP))
+	mux.Handle("POST /api/v1/auth/totp/disable", require(auth.PermRead, s.disableTOTP))
 	mux.Handle("GET /api/v1/audit-logs", require(auth.PermAudit, s.listAuditLogs))
 	mux.Handle("GET /api/v1/system/metrics", require(auth.PermRead, s.getSystemMetrics))
 	mux.Handle("GET /api/v1/protocols", require(auth.PermRead, s.listProtocols))
@@ -162,13 +172,14 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("POST /api/v1/users/bulk-extend", require(auth.PermWrite, s.bulkExtendUsers))
 	mux.Handle("GET /api/v1/users/{id}/traffic-history", require(auth.PermRead, s.getTrafficHistory))
 	mux.Handle("PUT /api/v1/users/{id}/billing", require(auth.PermWrite, s.updateUserBilling))
+	mux.Handle("PUT /api/v1/users/{id}/squads", require(auth.PermWrite, s.updateUserSquads))
 	mux.Handle("POST /api/v1/traffic/reset-monthly", require(auth.PermResetTraffic, s.resetMonthlyTraffic))
 	mux.Handle("GET /api/v1/billing/settings", require(auth.PermRead, s.getBillingSettings))
 	mux.Handle("PUT /api/v1/billing/settings", require(auth.PermWrite, s.updateBillingSettings))
 	mux.Handle("POST /api/v1/billing/payments", require(auth.PermWrite, s.createPayment))
 	mux.Handle("POST /api/v1/billing/downgrade-expired", require(auth.PermWrite, s.downgradeExpired))
 	mux.Handle("GET /api/v1/alerts/config", require(auth.PermRead, s.getAlertConfig))
-	mux.Handle("PUT /api/v1/alerts/config", require(auth.PermWrite, s.updateAlertConfig))
+	mux.Handle("PUT /api/v1/alerts/config", require(auth.PermAlerts, s.updateAlertConfig))
 	mux.Handle("GET /api/v1/sub-settings", require(auth.PermRead, s.getSubSettings))
 	mux.Handle("PUT /api/v1/sub-settings", require(auth.PermWrite, s.updateSubSettings))
 	mux.Handle("GET /api/v1/routing-presets", require(auth.PermRead, s.listRoutingPresets))
@@ -177,6 +188,7 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("DELETE /api/v1/routing-presets/{id}", require(auth.PermWrite, s.deleteRoutingPreset))
 	mux.Handle("GET /api/v1/squads", require(auth.PermRead, s.listSquads))
 	mux.Handle("POST /api/v1/squads", require(auth.PermWrite, s.createSquad))
+	mux.Handle("PUT /api/v1/squads/{id}", require(auth.PermWrite, s.updateSquad))
 	mux.Handle("PUT /api/v1/squads/{id}/speed-limit", require(auth.PermWrite, s.updateSquadSpeed))
 	mux.Handle("GET /api/v1/hosts", require(auth.PermRead, s.listHosts))
 	mux.Handle("GET /api/v1/hosts/health", require(auth.PermRead, s.listHostHealth))
@@ -285,7 +297,7 @@ func (s *server) listProtocols(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *server) listUsers(w http.ResponseWriter, _ *http.Request) {
-	s.writeJSON(w, http.StatusOK, s.Store.ListUsers())
+	s.writeJSON(w, http.StatusOK, s.Store.UserInfos())
 }
 
 func (s *server) createUser(w http.ResponseWriter, r *http.Request) {
@@ -315,7 +327,7 @@ func (s *server) createUser(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
-	s.writeJSON(w, http.StatusCreated, user)
+	s.writeJSON(w, http.StatusCreated, s.Store.UserInfo(user))
 }
 
 func (s *server) extendUser(w http.ResponseWriter, r *http.Request) {
@@ -334,7 +346,7 @@ func (s *server) extendUser(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreError(w, err)
 		return
 	}
-	s.writeJSON(w, http.StatusOK, user)
+	s.writeJSON(w, http.StatusOK, s.Store.UserInfo(user))
 }
 
 func (s *server) bulkExtendUsers(w http.ResponseWriter, r *http.Request) {

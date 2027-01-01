@@ -66,3 +66,23 @@ export function nameRules(t: Translate, label: string): FormRule[] {
 export function httpsLinkRule(t: Translate): FormRule {
   return textRule(isHttpsLink, t('Enter an https:// URL without credentials, or leave this empty'));
 }
+
+/** Accepts an empty value or a three-letter upper-case currency code. */
+export function currencyCodeRule(t: Translate): FormRule {
+  return textRule((text) => /^[A-Z]{3}$/.test(text), t('Use a three-letter code such as EUR'));
+}
+
+/** Rules for a mandatory currency. */
+export function currencyRules(t: Translate): FormRule[] {
+  return [{ required: true, message: t('Currency is required') }, currencyCodeRule(t)];
+}
+
+/** Upper-cases while typing, as the API accepts only that form. */
+export function upperCase(value: unknown): unknown {
+  return typeof value === 'string' ? value.toUpperCase() : value;
+}
+
+/** Rules for a code from an authenticator app. */
+export function totpCodeRules(t: Translate): FormRule[] {
+  return [{ required: true, pattern: /^\d{6}$/, message: t('The code has 6 digits') }];
+}

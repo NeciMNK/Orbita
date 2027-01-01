@@ -36,6 +36,8 @@ export interface User {
   grace_days?: number;
   /** Absent if no Telegram account is linked. */
   telegram_id?: number;
+  squad_ids: string[];
+  effective_policy: EffectivePolicy;
 }
 
 export interface CreateUserRequest {
@@ -107,21 +109,54 @@ export type SubSettingsInput = Required<
 > &
   Partial<PerAppSettings>;
 
-export interface Squad {
+/** What a squad decides about the payment and the term of its members. */
+export interface SquadPolicy {
+  /** Optional and unique, for integrations. */
+  slug: string;
+  monthly_price_cents: number;
+  /** Three-letter code; may be empty without a price. */
+  currency: string;
+  /** 0 to 100. */
+  discount_pct: number;
+  /** Members pay nothing, whatever their other squads cost. */
+  billing_exempt: boolean;
+  hide_billing_ui: boolean;
+  /** Suspends the expiry of members until they leave the squad. */
+  unlimited_while_member: boolean;
+  features: string[];
+}
+
+/** What all squads of a user result in together; computed by the server. */
+export interface EffectivePolicy {
+  billing_exempt: boolean;
+  hide_billing: boolean;
+  unlimited_while_member: boolean;
+  discount_pct: number;
+  effective_price_cents: number;
+  currency: string;
+  features: string[];
+}
+
+export interface Squad extends SquadPolicy {
   id: string;
   name: string;
   /** null means the default routing policy. */
   routing_preset_id: string | null;
   is_default_free: boolean;
+  /** Created by the panel itself; it can be edited like any other. */
+  is_system: boolean;
   member_count: number;
 }
 
-export interface CreateSquadRequest {
+export interface CreateSquadRequest extends Partial<SquadPolicy> {
   name: string;
   routing_preset_id?: string | null;
   is_default_free?: boolean;
   user_ids?: string[];
 }
+
+/** Fields that are left out keep their value; user_ids replaces all members. */
+export type UpdateSquadRequest = Partial<CreateSquadRequest>;
 
 /** Summary of an inbound. The API never returns its key material. */
 export interface InboundInfo {
@@ -215,6 +250,21 @@ export interface Session {
   username: string;
   role: Role;
   expires_at: string;
+}
+
+/** Second factor of the logged-in admin. It never contains the secret. */
+export interface TOTPStatus {
+  enabled: boolean;
+  /** "env" means ORBITA_ADMIN_TOTP_SECRET, which only the server can remove. */
+  source: 'store' | 'env' | 'none';
+  issuer: string;
+  account: string;
+}
+
+/** A secret that takes effect once a code confirms it. It is returned only once. */
+export interface TOTPSetup {
+  secret: string;
+  otpauth_uri: string;
 }
 
 export interface AuditEntry {
@@ -1000,6 +1050,25 @@ export function getMe(signal?: AbortSignal): Promise<Session> {
   return get<Session>('/auth/me', signal);
 }
 
+export function getTOTP(signal?: AbortSignal): Promise<TOTPStatus> {
+  return get<TOTPStatus>('/auth/totp', signal);
+}
+
+/** Creates a pending secret, which replaces an earlier pending one. */
+export function setupTOTP(): Promise<TOTPSetup> {
+  return post<TOTPSetup>('/auth/totp/setup', {});
+}
+
+/** Turns the pending secret on, given a code made with it. */
+export function enableTOTP(code: string): Promise<TOTPStatus> {
+  return post<TOTPStatus>('/auth/totp/enable', { code });
+}
+
+/** Needs a current code or the password of the admin. */
+export function disableTOTP(body: { code: string } | { password: string }): Promise<TOTPStatus> {
+  return post<TOTPStatus>('/auth/totp/disable', body);
+}
+
 export function listAuditLogs(signal?: AbortSignal): Promise<AuditEntry[]> {
   return get<AuditEntry[]>('/audit-logs?limit=500', signal);
 }
@@ -1085,6 +1154,15 @@ export function listSquads(signal?: AbortSignal): Promise<Squad[]> {
 
 export function createSquad(body: CreateSquadRequest): Promise<Squad> {
   return post<Squad>('/squads', body);
+}
+
+export function updateSquad(id: string, body: UpdateSquadRequest): Promise<Squad> {
+  return put<Squad>(`/squads/${encodeURIComponent(id)}`, body);
+}
+
+/** Makes the user a member of exactly these squads; an empty list removes all. */
+export function updateUserSquads(id: string, squadIds: string[]): Promise<User> {
+  return put<User>(`/users/${encodeURIComponent(id)}/squads`, { squad_ids: squadIds });
 }
 
 export function listNodes(signal?: AbortSignal): Promise<ClusterNode[]> {
@@ -1237,6 +1315,11 @@ export function getBillingSettings(signal?: AbortSignal): Promise<BillingSetting
 
 export function getAlertConfig(signal?: AbortSignal): Promise<AlertConfig> {
   return get<AlertConfig>('/alerts/config', signal);
+}
+
+/** Replaces the whole configuration. Owners only. */
+export function updateAlertConfig(body: AlertConfig): Promise<AlertConfig> {
+  return put<AlertConfig>('/alerts/config', body);
 }
 
 /** Predicts the result of an import without changing anything. Owners only. */

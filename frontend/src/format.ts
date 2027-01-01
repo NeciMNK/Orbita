@@ -21,3 +21,8 @@ export function formatMoney(cents: number, currency: string): string {
 export function formatPercent(percent: number): string {
   return `${Math.round(percent)}%`;
 }
+
+/** Turns an amount into hundredths. Rounds, because 19.99 * 100 is not an integer in floating point. */
+export function toCents(amount: number): number {
+  return Math.round(amount * 100);
+}

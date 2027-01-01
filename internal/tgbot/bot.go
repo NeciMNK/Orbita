@@ -50,6 +50,8 @@ type Account struct {
 	TrafficLimitBytes int64      // 0 means unlimited
 	TrafficUsedBytes  int64
 	SubscriptionURL   string // a credential; empty if the panel does not know its public URL
+	// HideBilling means that the user must see nothing about payments.
+	HideBilling bool
 }
 
 // Backend is the part of the panel that the bot needs. It enforces the business rules,
@@ -327,12 +329,19 @@ func (b *Bot) press(ctx context.Context, c *callback) {
 	}
 }
 
-const helpText = `Commands:
-/start – get your subscription
-/status – remaining traffic and expiry
-/credit – extend now, pay later (once per 30 days)
-/invite – create an invite code
-/remind <days> – payment reminder before the end, 0 turns it off`
+// helpText lists the commands. Users who do not pay do not see those about payments; the backend
+// refuses these commands for them as well.
+func helpText(hideBilling bool) string {
+	lines := []string{"Commands:", "/start – get your subscription", "/status – remaining traffic and expiry"}
+	if !hideBilling {
+		lines = append(lines, "/credit – extend now, pay later (once per 30 days)")
+	}
+	lines = append(lines, "/invite – create an invite code")
+	if !hideBilling {
+		lines = append(lines, "/remind <days> – payment reminder before the end, 0 turns it off")
+	}
+	return strings.Join(lines, "\n")
+}
 
 // reply runs a command and returns the answer.
 func (b *Bot) reply(ctx context.Context, sender int64, text string) answer {
@@ -374,7 +383,9 @@ func (b *Bot) reply(ctx context.Context, sender int64, text string) answer {
 	case "/extend":
 		out, err = b.extend(ctx, sender, args)
 	default:
-		return answer{text: helpText}
+		// Without an account, or if it cannot be read, the full list does no harm.
+		account, _ := b.opts.Backend.Status(ctx, sender)
+		return answer{text: helpText(account.HideBilling)}
 	}
 	if err != nil {
 		out = b.explain(command, sender, err)
@@ -405,7 +416,7 @@ func (b *Bot) start(ctx context.Context, sender int64, code string) (string, err
 	if account.SubscriptionURL != "" {
 		link = "Your personal subscription link, do not share it:\n" + account.SubscriptionURL
 	}
-	return greeting + "\n\n" + describe(account) + "\n\n" + link + "\n\n" + helpText, nil
+	return greeting + "\n\n" + describe(account) + "\n\n" + link + "\n\n" + helpText(account.HideBilling), nil
 }
 
 // extend implements the admin command "/extend <user> <days>".

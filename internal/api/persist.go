@@ -12,7 +12,8 @@ package api
 // others then find their change already stored. Many simultaneous changes thus share few
 // writes, and an older state can never replace a newer one.
 //
-// Admin accounts are not part of the file, as they come from the environment at each start.
+// Admin accounts are not part of the file, as they come from the environment at each start. Only
+// the second factors that admins enabled in the panel are, by username.
 // Certificates and the proxy setting have files of their own, which are authoritative; their
 // public parts are only copied into the document, so that a backup is complete.
 
@@ -34,6 +35,7 @@ import (
 	"github.com/NeciMNK/orbita/internal/acme"
 	"github.com/NeciMNK/orbita/internal/alerts"
 	"github.com/NeciMNK/orbita/internal/atomicfile"
+	"github.com/NeciMNK/orbita/internal/auth"
 	"github.com/NeciMNK/orbita/internal/backup"
 	"github.com/NeciMNK/orbita/internal/billing"
 	"github.com/NeciMNK/orbita/internal/edgeproxy"
@@ -110,6 +112,8 @@ type stateDocument struct {
 	Certificates []acme.Certificate       `json:"certificates"` // for information, see above
 	ProxyConfig  *netproxy.Config         `json:"proxy_config"` // likewise, with a masked password
 	AuditLogs    []AuditEntry             `json:"audit_logs"`   // oldest first
+
+	AdminTOTP map[string]string `json:"admin_totp"` // secrets by username; missing in older files
 }
 
 // The records below give types without JSON names a stable stored form. Where a type is
@@ -134,13 +138,15 @@ type hostRecord struct {
 }
 
 type squadRecord struct {
-	ID              string   `json:"id"`
-	Name            string   `json:"name"`
-	RoutingPresetID string   `json:"routing_preset_id"`
-	IsDefaultFree   bool     `json:"is_default_free"`
-	GuaranteedMbps  int      `json:"guaranteed_mbps"`
-	FloatingCapMbps int      `json:"floating_cap_mbps"`
-	UserIDs         []string `json:"user_ids"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	RoutingPresetID string `json:"routing_preset_id"`
+	IsDefaultFree   bool   `json:"is_default_free"`
+	GuaranteedMbps  int    `json:"guaranteed_mbps"`
+	FloatingCapMbps int    `json:"floating_cap_mbps"`
+	IsSystem        bool   `json:"is_system"`
+	SquadPolicy
+	UserIDs []string `json:"user_ids"`
 }
 
 type routingRecord struct {
@@ -206,6 +212,8 @@ type webhookRecord struct {
 // A missing file means a first start: the defaults are kept and written at once, so that an
 // unusable directory is noticed now. A damaged file is an error. Starting empty instead
 // would replace all data with the first change.
+//
+// A state without squads gets the default ones, also if it is from an older version.
 func (s *MemoryStore) OpenState(opts StateOptions) error {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
@@ -213,6 +221,7 @@ func (s *MemoryStore) OpenState(opts StateOptions) error {
 	p := &persistence{opts: opts}
 	if opts.Dir == "" {
 		s.persist = p // describes the other components for MarshalState, but never writes
+		s.seedDefaultSquads()
 		return nil
 	}
 	if err := os.MkdirAll(opts.Dir, 0o700); err != nil {
@@ -222,6 +231,7 @@ func (s *MemoryStore) OpenState(opts StateOptions) error {
 	data, err := os.ReadFile(p.path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
+		s.seedDefaultSquads() // before the file exists, so that the first write contains them
 		s.persist = p
 		s.MarkDirty()
 		return s.Flush()
@@ -248,6 +258,7 @@ func (s *MemoryStore) OpenState(opts StateOptions) error {
 	}
 	// Loading counts as changes too, but the file already contains them.
 	s.persist, p.saved, s.touched = p, s.revision.Load(), false
+	s.seedDefaultSquads()
 	return nil
 }
 
@@ -299,13 +310,7 @@ func (s *MemoryStore) restore(doc *stateDocument) error {
 		s.insertUser(&u)
 	}
 	for _, r := range doc.Squads {
-		squad := &Squad{ID: r.ID, Name: r.Name, RoutingPresetID: r.RoutingPresetID, IsDefaultFree: r.IsDefaultFree,
-			GuaranteedMbps: r.GuaranteedMbps, FloatingCapMbps: r.FloatingCapMbps,
-			members: make(map[string]bool, len(r.UserIDs))}
-		for _, id := range r.UserIDs {
-			squad.members[id] = true
-		}
-		s.squads = append(s.squads, squad)
+		s.squads = append(s.squads, restoredSquad(r))
 	}
 	for _, h := range doc.Hosts {
 		// The same rule as in insertHost: it must hold for every host, no matter its origin.
@@ -364,6 +369,13 @@ func (s *MemoryStore) restore(doc *stateDocument) error {
 	for id, state := range doc.Announced {
 		s.announced[id] = announced{expired: state.Expired, limited: state.Limited, remindedFor: state.RemindedFor}
 	}
+	for username, secret := range doc.AdminTOTP {
+		// Ignoring a damaged secret would silently turn the second factor off.
+		if err := auth.ValidateTOTPSecret(secret); err != nil {
+			return fmt.Errorf("admin_totp of %q: %w", username, err)
+		}
+		s.totpSecrets[username] = secret
+	}
 	s.audit = doc.AuditLogs
 	if n := len(s.audit); n > 0 {
 		s.auditID = s.audit[n-1].ID // IDs continue, as clients sort by them
@@ -419,11 +431,7 @@ func (s *MemoryStore) collect(doc *stateDocument) {
 	}
 	doc.Squads = make([]squadRecord, 0, len(s.squads))
 	for _, squad := range s.squads {
-		doc.Squads = append(doc.Squads, squadRecord{
-			ID: squad.ID, Name: squad.Name, RoutingPresetID: squad.RoutingPresetID, IsDefaultFree: squad.IsDefaultFree,
-			GuaranteedMbps: squad.GuaranteedMbps, FloatingCapMbps: squad.FloatingCapMbps,
-			UserIDs: append([]string{}, slices.Sorted(maps.Keys(squad.members))...),
-		})
+		doc.Squads = append(doc.Squads, newSquadRecord(squad))
 	}
 	doc.Hosts = make([]hostRecord, 0, len(s.hosts))
 	for _, h := range s.hosts {
@@ -461,6 +469,7 @@ func (s *MemoryStore) collect(doc *stateDocument) {
 			doc.Announced[id] = announcedRecord{Expired: state.expired, Limited: state.limited, RemindedFor: state.remindedFor}
 		}
 	}
+	doc.AdminTOTP = maps.Clone(s.totpSecrets)
 	doc.AuditLogs = append([]AuditEntry{}, s.audit[max(0, len(s.audit)-maxStoredAudit):]...)
 }
 

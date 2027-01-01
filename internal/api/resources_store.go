@@ -142,13 +142,11 @@ func (s Squad) MemberCount() int { return len(s.members) }
 // insertSquad requires s.mu to be held for writing. The member set is never changed
 // afterwards, so copies of the squad may share it.
 func (s *MemoryStore) insertSquad(squad Squad, userIDs []string) (Squad, error) {
-	squad.members = make(map[string]bool, len(userIDs))
-	for _, id := range userIDs {
-		if s.find(id) == nil {
-			return Squad{}, fmt.Errorf("user %w", errNotFound)
-		}
-		squad.members[id] = true
+	members, err := s.memberSet(userIDs)
+	if err != nil {
+		return Squad{}, err
 	}
+	squad.members, squad.Features = members, sortedSet(squad.Features)
 	squad.ID = newUUID()
 	if squad.Name == "" {
 		squad.Name = "squad-" + squad.ID
@@ -171,11 +169,8 @@ func (s *MemoryStore) AddSquad(userIDs ...string) (string, error) {
 func (s *MemoryStore) CreateSquad(squad Squad, userIDs []string, actor Actor) (Squad, error) {
 	s.mu.Lock()
 	defer s.unlock()
-	if slices.ContainsFunc(s.squads, func(other *Squad) bool { return other.Name == squad.Name }) {
-		return Squad{}, fmt.Errorf("squad name %w", errConflict)
-	}
-	if squad.RoutingPresetID != "" && s.presetIndex(squad.RoutingPresetID) < 0 {
-		return Squad{}, fmt.Errorf("%w: routing_preset_id does not exist", errInvalidReference)
+	if err := s.checkSquad(squad); err != nil {
+		return Squad{}, err
 	}
 	squad, err := s.insertSquad(squad, userIDs)
 	if err != nil {

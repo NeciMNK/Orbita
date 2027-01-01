@@ -89,6 +89,118 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /auth/totp:
+    get:
+      summary: Get the state of your own two-factor authentication
+      description: Never contains the secret.
+      operationId: getTOTP
+      responses:
+        "200":
+          $ref: "#/components/responses/TOTPStatus"
+  /auth/totp/setup:
+    post:
+      summary: Create a pending two-factor secret for your own account
+      description: |
+        Any role may change its own account. The secret replaces an earlier pending one, expires
+        after 10 minutes and has no effect until `enableTOTP` confirms it.
+      operationId: setupTOTP
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      responses:
+        "200":
+          description: The pending secret, returned only once
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TOTPSetup"
+        "409":
+          $ref: "#/components/responses/TOTPConflict"
+  /auth/totp/enable:
+    post:
+      summary: Enable two-factor authentication with a code for the pending secret
+      operationId: enableTOTP
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+                  pattern: "^[0-9]{6}$"
+      responses:
+        "200":
+          $ref: "#/components/responses/TOTPStatus"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/TOTPConflict"
+        "429":
+          $ref: "#/components/responses/TooManyAttempts"
+  /auth/totp/disable:
+    post:
+      summary: Disable two-factor authentication with a code or the password
+      description: A secret from ORBITA_ADMIN_TOTP_SECRET cannot be disabled here.
+      operationId: disableTOTP
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: One of both is required; `code` wins.
+              properties:
+                code:
+                  type: string
+                password:
+                  type: string
+      responses:
+        "200":
+          $ref: "#/components/responses/TOTPStatus"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/TOTPConflict"
+        "429":
+          $ref: "#/components/responses/TooManyAttempts"
+  /alerts/config:
+    get:
+      summary: Get the alert thresholds and routes
+      operationId: getAlertConfig
+      responses:
+        "200":
+          description: Alert configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertConfig"
+    put:
+      summary: Replace the alert thresholds and routes (owner)
+      description: Fields that are left out get their defaults.
+      operationId: updateAlertConfig
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AlertConfig"
+      responses:
+        "200":
+          description: Stored configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertConfig"
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /audit-logs:
     get:
       summary: List recent audit log entries, newest first (owner and operator)
@@ -312,6 +424,38 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/User"
+  /users/{id}/squads:
+    put:
+      summary: Set all squads of a user (owner and operator)
+      operationId: updateUserSquads
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [squad_ids]
+              properties:
+                squad_ids:
+                  type: array
+                  description: An empty list removes the user from all squads
+                  items:
+                    type: string
+                    format: uuid
+      responses:
+        "200":
+          description: Updated user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /users/bulk-extend:
     post:
       summary: Bulk extend subscriptions for a squad
@@ -447,6 +591,33 @@ paths:
                 $ref: "#/components/schemas/Squad"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /squads/{id}:
+    put:
+      summary: Update a squad (owner and operator)
+      description: Fields that are left out keep their value. `user_ids` replaces all members.
+      operationId: updateSquad
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateSquadRequest"
+      responses:
+        "200":
+          description: Updated squad
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Squad"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
   /sub-settings:
@@ -1717,6 +1888,29 @@ components:
             properties:
               status:
                 type: string
+    TOTPStatus:
+      description: State of the two-factor authentication
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/TOTPStatus"
+    TOTPConflict:
+      description: The state does not allow it, such as no pending setup; the message says why
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    TooManyAttempts:
+      description: Too many attempts
+      headers:
+        Retry-After:
+          description: Seconds until the next attempt is allowed
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     BadRequest:
       description: The input is invalid; the message says why
       content:
@@ -2004,7 +2198,7 @@ components:
           format: date-time
     User:
       type: object
-      required: [id, username, vless_uuid, sub_token, status, traffic_limit_bytes, traffic_used_bytes]
+      required: [id, username, vless_uuid, sub_token, status, traffic_limit_bytes, traffic_used_bytes, squad_ids, effective_policy]
       properties:
         id:
           type: string
@@ -2043,6 +2237,13 @@ components:
           type: integer
           format: int64
           description: Absent if no Telegram account is linked
+        squad_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        effective_policy:
+          $ref: "#/components/schemas/EffectivePolicy"
     CreatePlanRequest:
       type: object
       required: [name, currency, duration_days]
@@ -3306,41 +3507,194 @@ components:
         bittorrent_direct:
           type: boolean
           default: true
-    Squad:
+    TOTPStatus:
       type: object
-      required: [id, name, routing_preset_id, is_default_free, member_count]
+      required: [enabled, source, issuer, account]
       properties:
-        id:
-          type: string
-          format: uuid
-        name:
-          type: string
-        routing_preset_id:
-          type: [string, "null"]
-          format: uuid
-          description: Null means the default policy
-        is_default_free:
+        enabled:
           type: boolean
-        member_count:
+        source:
+          type: string
+          enum: [store, env, none]
+          description: "`env` means ORBITA_ADMIN_TOTP_SECRET"
+        issuer:
+          type: string
+        account:
+          type: string
+    TOTPSetup:
+      type: object
+      required: [secret, otpauth_uri]
+      properties:
+        secret:
+          type: string
+          description: Base32
+        otpauth_uri:
+          type: string
+    AlertThresholds:
+      type: object
+      required: [cpu_percent, ram_percent, hold_seconds]
+      description: A percentage of 0 turns the alert off.
+      properties:
+        cpu_percent:
+          type: number
+          minimum: 0
+          maximum: 100
+        ram_percent:
+          type: number
+          minimum: 0
+          maximum: 100
+        hold_seconds:
           type: integer
-    CreateSquadRequest:
+          minimum: 0
+          maximum: 86400
+    AlertRoute:
       type: object
-      required: [name]
+      required: [events]
+      description: Needs at least one squad or user. Admins get every alert anyway.
       properties:
-        name:
-          type: string
-          maxLength: 64
-        routing_preset_id:
-          type: [string, "null"]
-          format: uuid
-        is_default_free:
-          type: boolean
-          default: false
+        events:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [node.down, node.up, node.isolated, node.cpu_high, node.ram_high, speed_drop]
+        squad_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
         user_ids:
           type: array
           items:
             type: string
             format: uuid
+    AlertConfig:
+      type: object
+      properties:
+        default:
+          $ref: "#/components/schemas/AlertThresholds"
+        nodes:
+          type: object
+          description: By node ID; an entry replaces the default as a whole
+          additionalProperties:
+            $ref: "#/components/schemas/AlertThresholds"
+        speed_drop_percent:
+          type: number
+          minimum: 1
+          maximum: 100
+        speed_recheck_seconds:
+          type: integer
+          minimum: 1
+          maximum: 86400
+        routes:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/AlertRoute"
+    SquadPolicy:
+      type: object
+      properties:
+        slug:
+          type: string
+          description: Empty or unique; 1-32 characters of a-z, 0-9, "_" and "-"
+        monthly_price_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 100000000000
+        currency:
+          type: string
+          description: Three upper-case letters; may be empty without a price
+        discount_pct:
+          type: integer
+          minimum: 0
+          maximum: 100
+        billing_exempt:
+          type: boolean
+          description: Members pay nothing, whatever their other squads cost
+        hide_billing_ui:
+          type: boolean
+        unlimited_while_member:
+          type: boolean
+          description: Suspends the expiry of members until they leave
+        features:
+          type: array
+          maxItems: 32
+          items:
+            type: string
+            pattern: "^[a-z][a-z0-9_]{0,31}$"
+    EffectivePolicy:
+      type: object
+      description: What all squads of a user result in together
+      required: [billing_exempt, hide_billing, unlimited_while_member, discount_pct, effective_price_cents, currency, features]
+      properties:
+        billing_exempt:
+          type: boolean
+        hide_billing:
+          type: boolean
+        unlimited_while_member:
+          type: boolean
+        discount_pct:
+          type: integer
+        effective_price_cents:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        features:
+          type: array
+          items:
+            type: string
+    Squad:
+      allOf:
+        - $ref: "#/components/schemas/SquadPolicy"
+        - type: object
+          required: [id, name, routing_preset_id, is_default_free, is_system, member_count, guaranteed_mbps, floating_cap_mbps]
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+            routing_preset_id:
+              type: [string, "null"]
+              format: uuid
+              description: Null means the default policy
+            is_default_free:
+              type: boolean
+            is_system:
+              type: boolean
+              description: Created by the panel itself; read-only
+            member_count:
+              type: integer
+            guaranteed_mbps:
+              type: integer
+            floating_cap_mbps:
+              type: integer
+              description: 0 means no limit
+    UpdateSquadRequest:
+      allOf:
+        - $ref: "#/components/schemas/SquadPolicy"
+        - type: object
+          properties:
+            name:
+              type: string
+              maxLength: 64
+            routing_preset_id:
+              type: [string, "null"]
+              format: uuid
+            is_default_free:
+              type: boolean
+            user_ids:
+              type: array
+              items:
+                type: string
+                format: uuid
+    CreateSquadRequest:
+      allOf:
+        - $ref: "#/components/schemas/UpdateSquadRequest"
+        - type: object
+          required: [name]
     Host:
       type: object
       required: [id, name, domain, port, weight, is_whitelist_relay, relay_node_id, decoy_host_id, dns_provider, dns_zone_id, dns_record_id, standby_domains, enabled, inbound]

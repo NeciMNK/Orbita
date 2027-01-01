@@ -789,6 +789,21 @@ func TestPage(t *testing.T) {
 	}
 }
 
+// TestPageWithoutExpiry covers users whose group suspends the expiry. The page must not mention
+// payments to anybody, as it cannot tell who pays.
+func TestPageWithoutExpiry(t *testing.T) {
+	s := newTestServer(t)
+	s.source.account.ExpireAt = nil
+	rec := s.get("/sub/"+testToken, "Accept: text/html", "User-Agent: Mozilla/5.0")
+	body := rec.Body.String()
+	if !strings.Contains(body, "<dt>Expires</dt><dd>Never</dd>") || strings.Contains(rec.Header().Get("Subscription-Userinfo"), "expire") {
+		t.Errorf("the page shows an expiry: %s", body)
+	}
+	if regexp.MustCompile(`(?i)\b(pay|payment|billing|price|credit)\b`).MatchString(body) {
+		t.Error("the page mentions payments")
+	}
+}
+
 func TestRejectsBadInput(t *testing.T) {
 	s := newTestServer(t)
 	if code := s.get("/sub/" + testToken + "?format=exe").Code; code != http.StatusBadRequest {

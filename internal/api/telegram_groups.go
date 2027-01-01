@@ -58,6 +58,9 @@ func (b *TelegramBackend) SetReminder(_ context.Context, telegramID int64, days 
 	if err != nil {
 		return err
 	}
+	if policy := s.policyFor(u.ID); days > 0 && (policy.HideBilling || policy.UnlimitedWhileMember) {
+		return tgbot.UserError("You do not have to pay, so there is nothing to remind you of.")
+	}
 	u.RemindDaysBefore = &days
 	s.record("user.remind_days", "user", u.ID, telegramActor(telegramID), map[string]any{"days": days})
 	return nil

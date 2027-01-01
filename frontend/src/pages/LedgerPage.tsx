@@ -22,7 +22,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import type { FormRule, TableProps } from 'antd';
+import type { TableProps } from 'antd';
 import { useState } from 'react';
 import {
   createLedgerEntry,
@@ -43,12 +43,11 @@ import type {
 import { DeleteButton } from '../components/DeleteButton';
 import { LoadError } from '../components/LoadError';
 import { WebhooksCard } from '../components/WebhooksCard';
-import { formatBytes, formatMoney } from '../format';
+import { formatBytes, formatMoney, toCents } from '../format';
 import { useApi } from '../hooks/useApi';
 import { canWrite, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
-import type { Translate } from '../i18n';
-import { nameRules, textRule } from '../validation';
+import { currencyRules, nameRules, upperCase } from '../validation';
 
 // Limits enforced by the API.
 const MAX_AMOUNT = 1_000_000_000;
@@ -57,23 +56,6 @@ const MAX_NOTE_LENGTH = 500;
 
 const GIB = 2 ** 30;
 const MAX_TRAFFIC_GIB = 8_000_000; // keeps the byte count an exact JS integer
-
-function currencyRules(t: Translate): FormRule[] {
-  return [
-    { required: true, message: t('Currency is required') },
-    textRule((text) => /^[A-Z]{3}$/.test(text), t('Use a three-letter code such as EUR')),
-  ];
-}
-
-/** Upper-cases while typing, as the API accepts only that form. */
-function upperCase(value: unknown): unknown {
-  return typeof value === 'string' ? value.toUpperCase() : value;
-}
-
-/** Rounds, because 19.99 * 100 is not an integer in floating point. */
-function toCents(amount: number): number {
-  return Math.round(amount * 100);
-}
 
 interface PlanForm {
   name: string;

@@ -1,9 +1,9 @@
-// Users page: the VPN users with their traffic, expiry and subscription link.
+// Users page: the VPN users with their traffic, expiry, squads and subscription link.
 //
 // Data flow: the link consists of the public URL of the subscription server and the token of the
 // user. Only the panel knows that URL, as subscriptions have a port or domain of their own. A link
 // is a credential: it is shown on request, not in the table.
-import { PlusOutlined, QrcodeOutlined, ReloadOutlined } from '@ant-design/icons';
+import { PlusOutlined, QrcodeOutlined, ReloadOutlined, TeamOutlined } from '@ant-design/icons';
 import {
   App,
   Button,
@@ -15,6 +15,7 @@ import {
   Modal,
   Progress,
   QRCode,
+  Select,
   Space,
   Switch,
   Table,
@@ -24,8 +25,16 @@ import {
 } from 'antd';
 import type { TableProps } from 'antd';
 import { useState } from 'react';
-import { createUser, errorMessage, extendUser, getSubSettings, listUsers } from '../api/client';
-import type { User, UserStatus } from '../api/client';
+import {
+  createUser,
+  errorMessage,
+  extendUser,
+  getSubSettings,
+  listSquads,
+  listUsers,
+  updateUserSquads,
+} from '../api/client';
+import type { Squad, User, UserStatus } from '../api/client';
 import { LoadError } from '../components/LoadError';
 import { formatBytes } from '../format';
 import { useApi } from '../hooks/useApi';
@@ -249,25 +258,104 @@ function CustomDaysModal({ user, saving, onClose, onSubmit }: CustomDaysModalPro
   );
 }
 
+/** Squads of a user and what they result in together. */
+function SquadTags({ user, squads }: { user: User; squads: Squad[] }) {
+  const { t } = useI18n();
+  const policy = user.effective_policy;
+  return (
+    <Flex wrap gap={4} style={{ maxWidth: 320 }}>
+      {/* Falls back to the ID, so that the squads stay visible if their names failed to load. */}
+      {user.squad_ids.map((id) => (
+        <Tag key={id}>{squads.find((squad) => squad.id === id)?.name ?? id}</Tag>
+      ))}
+      {policy.billing_exempt && <Tag color="green">{t('No payment')}</Tag>}
+      {policy.unlimited_while_member && <Tag color="cyan">{t('No expiry')}</Tag>}
+      {/* Exempt users always have 100%, which would only repeat the first badge. */}
+      {!policy.billing_exempt && policy.discount_pct > 0 && (
+        <Tag color="gold">{t('Discount {percent}%', { percent: policy.discount_pct })}</Tag>
+      )}
+    </Flex>
+  );
+}
+
+interface UserSquadsModalProps {
+  user: User;
+  squads: Squad[];
+  onClose: () => void;
+  onSaved: (user: User) => void;
+}
+
+function UserSquadsModal({ user, squads, onClose, onSaved }: UserSquadsModalProps) {
+  const { t } = useI18n();
+  const { message } = App.useApp();
+  const [ids, setIds] = useState(user.squad_ids);
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const updated = await updateUserSquads(user.id, ids);
+      message.success(t('Saved {name}', { name: updated.username }));
+      onSaved(updated);
+    } catch (error) {
+      message.error(errorMessage(error));
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      title={t('Squads of {name}', { name: user.username })}
+      okText={t('Save')}
+      confirmLoading={saving}
+      onOk={() => void save()}
+      onCancel={onClose}
+    >
+      <Flex vertical gap="small">
+        <Typography.Text type="secondary">
+          {t('A user can be in several squads. One squad that does not pay is enough to pay nothing.')}
+        </Typography.Text>
+        <Select
+          mode="multiple"
+          allowClear
+          aria-label={t('Squads')}
+          value={ids}
+          onChange={setIds}
+          disabled={saving}
+          showSearch={{ optionFilterProp: 'label' }}
+          options={squads.map(({ id, name }) => ({ value: id, label: name }))}
+          style={{ width: '100%' }}
+        />
+      </Flex>
+    </Modal>
+  );
+}
+
 export function UsersPage() {
   const { t, locale } = useI18n();
   const { message } = App.useApp();
   const users = useApi(listUsers);
   const subSettings = useApi(getSubSettings);
+  const squads = useApi(listSquads);
   const writable = canWrite(useSession());
   const [creating, setCreating] = useState(false);
   const [qrUser, setQRUser] = useState<User | null>(null);
+  const [squadsUser, setSquadsUser] = useState<User | null>(null);
   const [customUser, setCustomUser] = useState<User | null>(null);
   const [extendingId, setExtendingId] = useState<string | null>(null);
 
   const publicURL = subSettings.data?.public_url ?? '';
   const linkOf = (user: User) => (publicURL ? `${publicURL}/sub/${user.sub_token}` : '');
 
+  const replaceUser = (updated: User) =>
+    users.setData((current) => current?.map((item) => (item.id === updated.id ? updated : item)));
+
   const extend = async (user: User, days: number) => {
     setExtendingId(user.id);
     try {
       const updated = await extendUser(user.id, { days });
-      users.setData((current) => current?.map((item) => (item.id === updated.id ? updated : item)));
+      replaceUser(updated);
       setCustomUser(null);
       message.success(`${updated.username}: ${signedDays(days, t)}`);
     } catch (error) {
@@ -292,6 +380,23 @@ export function UsersPage() {
       title: t('Flags'),
       key: 'flags',
       render: (_, user) => <FlagTags user={user} />,
+    },
+    {
+      title: t('Squads'),
+      key: 'squads',
+      render: (_, user) => (
+        <Flex align="center" gap="small">
+          <SquadTags user={user} squads={squads.data ?? []} />
+          <Button
+            size="small"
+            icon={<TeamOutlined />}
+            disabled={!writable || !squads.data || users.loading}
+            onClick={() => setSquadsUser(user)}
+          >
+            {t('Squads')}
+          </Button>
+        </Flex>
+      ),
     },
     {
       title: t('Expires'),
@@ -338,6 +443,7 @@ export function UsersPage() {
   return (
     <Flex vertical gap="middle">
       <LoadError what={t('users')} error={users.error} onRetry={users.reload} />
+      <LoadError what={t('squads')} error={squads.error} onRetry={squads.reload} />
       <LoadError what={t('subscription settings')} error={subSettings.error} onRetry={subSettings.reload} />
       <Card
         title={t('Users')}
@@ -375,6 +481,17 @@ export function UsersPage() {
         />
       )}
       {qrUser && <QRCodeModal user={qrUser} link={linkOf(qrUser)} onClose={() => setQRUser(null)} />}
+      {squadsUser && (
+        <UserSquadsModal
+          user={squadsUser}
+          squads={squads.data ?? []}
+          onClose={() => setSquadsUser(null)}
+          onSaved={(updated) => {
+            replaceUser(updated);
+            setSquadsUser(null);
+          }}
+        />
+      )}
       {customUser && (
         <CustomDaysModal
           user={customUser}

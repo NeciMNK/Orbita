@@ -18,7 +18,7 @@ type admin struct {
 	username     string
 	passwordHash string
 	role         auth.Role
-	totpSecret   string // empty means that 2FA is disabled
+	totpSecret   string // from the environment; empty means none, see MemoryStore.totpFor
 
 	// lastTOTPStep is the time step of the last accepted code, guarded by
 	// MemoryStore.mu. See consumeTOTPStep.
@@ -56,16 +56,18 @@ func (s *MemoryStore) AddAdmin(username, password string, role auth.Role, totpSe
 	return a.id, nil
 }
 
-// adminByUsername returns a copy of the account.
+// adminByUsername returns a copy of the account. Its totpSecret is the one that a login needs,
+// whether it comes from the panel or from the environment.
 func (s *MemoryStore) adminByUsername(username string) (admin, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	for _, a := range s.admins {
-		if a.username == username {
-			return *a, true
-		}
+	a, err := s.findAdmin(username)
+	if err != nil {
+		return admin{}, false
 	}
-	return admin{}, false
+	account := *a
+	account.totpSecret, _ = s.totpFor(a)
+	return account, true
 }
 
 // consumeTOTPStep marks a time step as used and reports whether it was newer
@@ -75,12 +77,20 @@ func (s *MemoryStore) consumeTOTPStep(adminID string, step int64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, a := range s.admins {
-		if a.id == adminID && step > a.lastTOTPStep {
-			a.lastTOTPStep = step
-			return true
+		if a.id == adminID {
+			return a.consumeStep(step)
 		}
 	}
 	return false
+}
+
+// consumeStep requires MemoryStore.mu to be held for writing.
+func (a *admin) consumeStep(step int64) bool {
+	if step <= a.lastTOTPStep {
+		return false
+	}
+	a.lastTOTPStep = step
+	return true
 }
 
 // recordAuth writes an audit entry for a login or logout of an admin account. It is stored

@@ -56,6 +56,7 @@ func (b *TelegramBackend) account(u *User) tgbot.Account {
 	account := tgbot.Account{
 		Username: v.Username, Status: string(v.Status), ExpireAt: v.ExpireAt,
 		TrafficLimitBytes: v.TrafficLimitBytes, TrafficUsedBytes: v.TrafficUsedBytes,
+		HideBilling: b.store.policyFor(u.ID).HideBilling,
 	}
 	if b.publicURL != "" {
 		account.SubscriptionURL = b.publicURL + "/sub/" + v.SubToken
@@ -140,13 +141,16 @@ func (b *TelegramBackend) Credit(_ context.Context, telegramID int64) (tgbot.Acc
 		return tgbot.Account{}, err
 	}
 	// Refused before asking the policy, so that a useless request costs no credit.
+	policy := s.policyFor(u.ID)
 	switch {
+	case policy.HideBilling:
+		return tgbot.Account{}, tgbot.UserError("You do not have to pay, so you need no credit.")
 	case u.IsFreePlan:
 		// Otherwise credit would prolong the free plan every month.
 		return tgbot.Account{}, tgbot.UserError("Credit is not available on the free plan.")
 	case u.Status == StatusDisabled:
 		return tgbot.Account{}, tgbot.UserError("Your account is disabled. Please contact the administrator.")
-	case u.ExpireAt == nil:
+	case u.ExpireAt == nil || policy.UnlimitedWhileMember:
 		return tgbot.Account{}, tgbot.UserError("Your subscription does not expire, so you need no credit.")
 	}
 	next, err := s.credit.Grant(u.ID, s.now())

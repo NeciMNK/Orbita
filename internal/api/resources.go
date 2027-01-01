@@ -246,6 +246,8 @@ type squadInfo struct {
 	MemberCount     int     `json:"member_count"`
 	GuaranteedMbps  int     `json:"guaranteed_mbps"`
 	FloatingCapMbps int     `json:"floating_cap_mbps"` // 0 means no limit
+	IsSystem        bool    `json:"is_system"`
+	SquadPolicy
 }
 
 func newSquadInfo(squad Squad) squadInfo {
@@ -253,6 +255,7 @@ func newSquadInfo(squad Squad) squadInfo {
 		ID: squad.ID, Name: squad.Name, RoutingPresetID: nullable(squad.RoutingPresetID),
 		IsDefaultFree: squad.IsDefaultFree, MemberCount: squad.MemberCount(),
 		GuaranteedMbps: squad.GuaranteedMbps, FloatingCapMbps: squad.FloatingCapMbps,
+		IsSystem: squad.IsSystem, SquadPolicy: squad.SquadPolicy,
 	}
 }
 
@@ -282,31 +285,11 @@ func (s *server) listSquads(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *server) createSquad(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name            string   `json:"name"`
-		RoutingPresetID *string  `json:"routing_preset_id"`
-		IsDefaultFree   bool     `json:"is_default_free"`
-		UserIDs         []string `json:"user_ids"`
-	}
-	if !s.readJSON(w, r, &req) {
-		return
-	}
-	if !validName(req.Name, maxUsernameLength) {
-		s.writeError(w, http.StatusBadRequest,
-			fmt.Sprintf("name must be 1-%d printable characters without surrounding spaces", maxUsernameLength))
-		return
-	}
-	presetID, ok := optionalID(req.RoutingPresetID)
+	squad, userIDs, ok := s.readSquad(w, r, Squad{})
 	if !ok {
-		s.writeError(w, http.StatusBadRequest, "routing_preset_id must be a UUID")
 		return
 	}
-	userIDs := make([]string, len(req.UserIDs))
-	for i, id := range req.UserIDs {
-		userIDs[i] = strings.ToLower(id)
-	}
-	squad, err := s.Store.CreateSquad(
-		Squad{Name: req.Name, RoutingPresetID: presetID, IsDefaultFree: req.IsDefaultFree}, userIDs, s.actor(r))
+	squad, err := s.Store.CreateSquad(squad, userIDs, s.actor(r))
 	if err != nil {
 		s.writeStoreError(w, err)
 		return

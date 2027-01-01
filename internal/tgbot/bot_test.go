@@ -233,6 +233,24 @@ func TestCommands(t *testing.T) {
 	}
 }
 
+// TestHiddenBilling checks that users who do not pay see no command about payments.
+func TestHiddenBilling(t *testing.T) {
+	telegram := newFakeTelegram(t)
+	server := httptest.NewServer(telegram)
+	defer server.Close()
+	startBot(t, Options{Backend: &fakeBackend{accounts: map[int64]Account{
+		userID: {Username: "staff", Status: "active", HideBilling: true}, adminID: {Username: "payer", Status: "active"},
+	}}, baseURL: server.URL})
+	for i, text := range []string{"/start", "/help"} {
+		telegram.pending <- messageUpdate(2*i+1, "private", userID, text)
+		if got := <-telegram.sent; !strings.Contains(got, "/invite") || strings.Contains(got, "/credit") || strings.Contains(got, "/remind") || strings.Contains(got, "pay") {
+			t.Errorf("%s of a user who does not pay: %q", text, got)
+		}
+		telegram.pending <- messageUpdate(2*i+2, "private", adminID, text)
+		telegram.wantAnswer("/credit", "/remind")
+	}
+}
+
 func TestInternalErrorsAreHidden(t *testing.T) {
 	telegram := newFakeTelegram(t)
 	server := httptest.NewServer(telegram)

@@ -156,6 +156,8 @@ type Squad struct {
 	Name            string
 	RoutingPresetID string // empty means the default policy
 	IsDefaultFree   bool   // marks the squad meant for free-plan users
+	IsSystem        bool   // created by the panel itself; informative
+	SquadPolicy
 	// GuaranteedMbps and FloatingCapMbps limit all members together; a cap of 0 means no
 	// limit. See shaper.GroupSpeedLimit.
 	GuaranteedMbps  int
@@ -197,9 +199,14 @@ type MemoryStore struct {
 	persist  *persistence  // nil without OpenState; never changed afterwards
 	revision atomic.Uint64 // counts the changes of everything in the state file
 
-	mu       sync.RWMutex // guards all fields below
-	touched  bool         // whether the current holder of mu has changed something; see touch
-	admins   []*admin
+	mu      sync.RWMutex // guards all fields below
+	touched bool         // whether the current holder of mu has changed something; see touch
+	admins  []*admin
+	// totpSecrets holds the second factors enabled in the panel, totpPending those that wait for
+	// their first code. Both are by username and contain credentials; see totp.go.
+	totpSecrets map[string]string
+	totpPending map[string]pendingTOTP
+
 	users    []*User                     // in creation order; ExpireAt pointees are never mutated
 	byToken  map[[sha256.Size]byte]*User // the same users by hashed SubToken
 	squads   []*Squad                    // in creation order
@@ -251,6 +258,10 @@ func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
 		now:     time.Now,
 		byToken: make(map[[sha256.Size]byte]*User),
+
+		totpSecrets: make(map[string]string),
+		totpPending: make(map[string]pendingTOTP),
+
 		settings: SubSettings{
 			ProfileTitle:        "Orbita VPN",
 			UpdateIntervalHours: defaultUpdateIntervalHours,
@@ -283,9 +294,17 @@ func addDays(t time.Time, days int) time.Time {
 }
 
 // snapshot returns a copy of u in which a lapsed expiry is visible as status
-// "expired", even when no background job has updated the stored status yet.
+// "expired", even when no background job has updated the stored status yet. A group that
+// suspends the expiry hides it in both forms; ExpireAt stays, as it applies again after the user
+// has left the group. It requires s.mu to be held.
 func (s *MemoryStore) snapshot(u *User) User {
 	out := *u
+	if s.neverExpires(u.ID) {
+		if out.Status == StatusExpired {
+			out.Status = StatusActive
+		}
+		return out
+	}
 	if out.Status == StatusActive && out.ExpireAt != nil && !out.ExpireAt.After(s.now()) {
 		out.Status = StatusExpired
 	}
@@ -294,9 +313,13 @@ func (s *MemoryStore) snapshot(u *User) User {
 
 // effective is like snapshot but also shows a used-up quota as status "limited". Like a
 // lapsed expiry, it takes effect at once and does not wait for a job to update the
-// stored status.
+// stored status. An expiry that a group suspends is left out, since this is the view of
+// everybody but the admins.
 func (s *MemoryStore) effective(u *User) User {
 	out := s.snapshot(u)
+	if s.neverExpires(u.ID) {
+		out.ExpireAt = nil
+	}
 	if out.Status == StatusActive && out.TrafficLimitBytes > 0 && out.TrafficUsedBytes >= out.TrafficLimitBytes {
 		out.Status = StatusLimited
 	}

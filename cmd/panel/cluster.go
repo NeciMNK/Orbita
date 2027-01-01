@@ -16,6 +16,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/NeciMNK/orbita/internal/api"
 	"github.com/NeciMNK/orbita/internal/auth"
 	"github.com/NeciMNK/orbita/internal/cluster"
 	"github.com/NeciMNK/orbita/internal/config"
@@ -81,9 +82,14 @@ func queryMasters(ctx context.Context, cfg config.Config) ([]cluster.MasterNode,
 	if cfg.AdminUser == "" {
 		credentials["username"] = defaultAdminUser
 	}
-	if cfg.AdminTOTPSecret != "" {
-		if credentials["totp_code"], err = auth.TOTPCode(cfg.AdminTOTPSecret, time.Now()); err != nil {
-			return nil, errors.New("ORBITA_ADMIN_TOTP_SECRET is invalid")
+	// The same precedence as at login: a secret enabled in the panel replaces the configured one.
+	secret := api.StoredTOTPSecret(cfg.DataDir, credentials["username"])
+	if secret == "" {
+		secret = cfg.AdminTOTPSecret
+	}
+	if secret != "" {
+		if credentials["totp_code"], err = auth.TOTPCode(secret, time.Now()); err != nil {
+			return nil, errors.New("the TOTP secret of the admin is invalid")
 		}
 	}
 
