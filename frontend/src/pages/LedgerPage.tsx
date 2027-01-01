@@ -397,7 +397,14 @@ export function LedgerPage() {
         </Flex>
       </Card>
       <ServerCostsCard writable={writable} onChanged={ledger.reload} />
-      <FreePlanCard plans={plans} tiers={tiers.data ?? []} />
+      <FreePlanCard
+        plans={plans}
+        tiers={tiers.data ?? []}
+        onChanged={() => {
+          ledger.reload();
+          users.reload();
+        }}
+      />
       <Card
         id="plans"
         title={t('Plans')}

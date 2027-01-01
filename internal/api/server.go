@@ -207,6 +207,10 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("GET /api/v1/billing/settings", require(auth.PermRead, s.getBillingSettings))
 	mux.Handle("PUT /api/v1/billing/settings", require(auth.PermWrite, s.updateBillingSettings))
 	mux.Handle("POST /api/v1/billing/payments", require(auth.PermWrite, s.createPayment))
+	mux.Handle("GET /api/v1/billing/free-requests", require(auth.PermRead, s.listFreeRequests))
+	mux.Handle("POST /api/v1/billing/free-requests/{id}/approve", require(auth.PermWrite, s.approveFreeRequest))
+	mux.Handle("POST /api/v1/billing/free-requests/{id}/reject", require(auth.PermWrite, s.rejectFreeRequest))
+	mux.Handle("POST /api/v1/billing/free-deposit", require(auth.PermWrite, s.createFreeDeposit))
 	mux.Handle("POST /api/v1/billing/downgrade-expired", require(auth.PermWrite, s.downgradeExpired))
 	mux.Handle("GET /api/v1/alerts/config", require(auth.PermRead, s.getAlertConfig))
 	mux.Handle("PUT /api/v1/alerts/config", require(auth.PermAlerts, s.updateAlertConfig))
@@ -547,7 +551,8 @@ func (s *server) writeStoreError(w http.ResponseWriter, err error) {
 	case errors.Is(err, errNotFound), errors.Is(err, billing.ErrPlanNotFound), errors.Is(err, billing.ErrServerNotFound), errors.Is(err, webhooks.ErrNotFound),
 		errors.Is(err, acme.ErrNotFound), errors.Is(err, backup.ErrNotFound):
 		s.writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, errConflict), errors.Is(err, errOwnAdmin), errors.Is(err, errEnvAdmin), errors.Is(err, billing.ErrNameTaken), errors.Is(err, billing.ErrDuplicateRef), errors.Is(err, webhooks.ErrTooMany),
+	case errors.Is(err, errConflict), errors.Is(err, errOwnAdmin), errors.Is(err, errEnvAdmin), errors.Is(err, billing.ErrNameTaken), errors.Is(err, billing.ErrDuplicateRef),
+		errors.Is(err, billing.ErrFreePlanUsed), errors.Is(err, errDecided), errors.Is(err, webhooks.ErrTooMany),
 		errors.Is(err, acme.ErrBusy), errors.Is(err, acme.ErrTooMany):
 		s.writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errInvalidReference), errors.Is(err, errInvalidAdmin), errors.Is(err, errInvalidUser),

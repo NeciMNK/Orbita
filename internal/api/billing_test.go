@@ -241,7 +241,7 @@ func TestTelegramBackend(t *testing.T) {
 			t.Errorf("%s: got %v", what, err)
 		}
 	}
-	_, _, err := b.Start(ctx, 42, "")
+	_, _, err := b.Start(ctx, 42, "", "")
 	refused("no free plan", err)
 	if _, err := a.store.CreatePlan(billing.Plan{Name: "Free", Currency: "EUR", DurationDays: 3, TrafficLimitBytes: 9, IsFreePlan: true}, Actor{}); err != nil {
 		t.Fatal(err)
@@ -252,7 +252,7 @@ func TestTelegramBackend(t *testing.T) {
 	_, err = b.Status(ctx, 42)
 	refused("status without account", err)
 
-	alice, created, err := b.Start(ctx, 42, "")
+	alice, created, err := b.Start(ctx, 42, "", "")
 	if err != nil || !created || alice.TrafficLimitBytes != 9 || !alice.ExpireAt.Equal(*inDays(3)) ||
 		!strings.HasPrefix(alice.SubscriptionURL, "https://sub.example.com/sub/") {
 		t.Fatalf("got %+v, %t, %v", alice, created, err)
@@ -260,7 +260,7 @@ func TestTelegramBackend(t *testing.T) {
 	if n := a.store.Squads()[0].MemberCount(); n != 1 {
 		t.Errorf("the free squad has %d members", n)
 	}
-	if again, created, err := b.Start(ctx, 42, ""); err != nil || created || again.SubscriptionURL != alice.SubscriptionURL {
+	if again, created, err := b.Start(ctx, 42, "", ""); err != nil || created || again.SubscriptionURL != alice.SubscriptionURL {
 		t.Errorf("second start: got %+v, %t, %v", again, created, err)
 	}
 	_, err = b.Credit(ctx, 42)
@@ -271,7 +271,7 @@ func TestTelegramBackend(t *testing.T) {
 	a.store.find(a.store.users[0].ID).TelegramID = 0
 	a.store.users[0].Username = "renamed"
 	a.store.mu.Unlock()
-	_, _, err = b.Start(ctx, 42, "")
+	_, _, err = b.Start(ctx, 42, "", "")
 	refused("second free plan", err)
 
 	a.store.mu.Lock()
@@ -292,12 +292,12 @@ func TestTelegramBackend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = b.Start(ctx, 43, "wrong")
+	_, _, err = b.Start(ctx, 43, "", "wrong")
 	refused("wrong invite code", err)
-	if _, created, err := b.Start(ctx, 43, code); err != nil || !created {
+	if _, created, err := b.Start(ctx, 43, "", code); err != nil || !created {
 		t.Errorf("invited user: got %t, %v", created, err)
 	}
-	_, _, err = b.Start(ctx, 44, code)
+	_, _, err = b.Start(ctx, 44, "", code)
 	refused("used invite code", err)
 	for range maxOpenInvites {
 		if code, _, err = b.Invite(ctx, 42); err != nil {
@@ -307,7 +307,7 @@ func TestTelegramBackend(t *testing.T) {
 	_, _, err = b.Invite(ctx, 42)
 	refused("too many invites", err)
 	now = now.Add(inviteTTL)
-	_, _, err = b.Start(ctx, 44, code)
+	_, _, err = b.Start(ctx, 44, "", code)
 	refused("expired invite code", err)
 	if _, _, err = b.Invite(ctx, 42); err != nil {
 		t.Errorf("expired codes still count: %v", err)

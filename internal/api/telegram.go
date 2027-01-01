@@ -16,7 +16,6 @@ import (
 
 	"github.com/NeciMNK/orbita/internal/billing"
 	"github.com/NeciMNK/orbita/internal/tgbot"
-	"github.com/NeciMNK/orbita/internal/webhooks"
 )
 
 const (
@@ -67,14 +66,14 @@ func (b *TelegramBackend) account(u *User) tgbot.Account {
 
 // sender returns the user linked to a Telegram ID. It requires the store lock to be held.
 func (b *TelegramBackend) sender(telegramID int64) (*User, error) {
-	if i := slices.IndexFunc(b.store.users, func(u *User) bool { return u.TelegramID == telegramID }); telegramID != 0 && i >= 0 {
-		return b.store.users[i], nil
+	if u := b.store.userByTelegram(telegramID); u != nil {
+		return u, nil
 	}
 	return nil, tgbot.UserError("You have no subscription yet. Send /start to get one.")
 }
 
 // Start implements tgbot.Backend.
-func (b *TelegramBackend) Start(_ context.Context, telegramID int64, code string) (tgbot.Account, bool, error) {
+func (b *TelegramBackend) Start(_ context.Context, telegramID int64, name, code string) (tgbot.Account, bool, error) {
 	s := b.store
 	s.mu.Lock()
 	defer s.unlock()
@@ -89,40 +88,33 @@ func (b *TelegramBackend) Start(_ context.Context, telegramID int64, code string
 		}
 		details["invited_by"] = inv.inviterID
 	}
-	plan, ok := s.ledger.FreePlan()
-	if !ok {
-		return tgbot.Account{}, false, tgbot.UserError("There is no free plan at the moment. Please contact the administrator.")
+	// Before the gate: nobody should wait or pay for a plan that they cannot get.
+	if _, _, err := s.checkFreePlan(telegramID); err != nil {
+		return tgbot.Account{}, false, freePlanRefusal(err)
 	}
-	// Named after the ID, not after the Telegram username, which can change and could
-	// imitate another user.
-	username := "tg_" + strconv.FormatInt(telegramID, 10)
-	if slices.ContainsFunc(s.users, func(u *User) bool { return u.Username == username }) {
-		return tgbot.Account{}, false, tgbot.UserError("Your account name is taken. Please contact the administrator.")
+	if s.billingSettings.FreePlanGate != GateNone {
+		return tgbot.Account{}, false, s.gateFreePlan(telegramID, name, code)
 	}
-	// The last check, because a claim cannot be undone.
-	if err := s.freePlans.Claim(telegramID); errors.Is(err, billing.ErrFreePlanUsed) {
-		return tgbot.Account{}, false, tgbot.UserError("You have already used the free plan. Please contact the administrator.")
-	} else if err != nil {
-		return tgbot.Account{}, false, err
+	u, err := s.issueFreePlan(telegramID, telegramActor(telegramID), details)
+	if err != nil {
+		return tgbot.Account{}, false, freePlanRefusal(err)
 	}
 	delete(s.invites, code)
-
-	var expireAt *time.Time // stays nil for a perpetual plan, which has no duration
-	if plan.DurationDays > 0 {
-		t := addDays(s.now(), plan.DurationDays)
-		expireAt = &t
-	}
-	u := &User{
-		ID: newUUID(), Username: username, VLESSUUID: newUUID(), SubToken: newSubToken(), Status: StatusActive,
-		ExpireAt: expireAt, TrafficLimitBytes: plan.TrafficLimitBytes, SpeedTierID: plan.SpeedTierID,
-		IsFreePlan: true, TelegramID: telegramID, PlanID: plan.ID, SpeedTierFromFreePlan: true,
-	}
-	s.insertUser(u)
-	s.setSquads(u.ID, func(squad *Squad) bool { return squad.IsDefaultFree })
-	details["username"], details["plan_id"] = username, plan.ID
-	s.record("user.create", "user", u.ID, telegramActor(telegramID), details)
-	s.publishUser(webhooks.EventUserCreated, u, nil)
 	return b.account(u), true, nil
+}
+
+// freePlanRefusal explains to a user why there is no free plan for them. Other errors stay as they
+// are, so that the bot logs them.
+func freePlanRefusal(err error) error {
+	switch {
+	case errors.Is(err, errNoFreePlan):
+		return tgbot.UserError("There is no free plan at the moment. Please contact the administrator.")
+	case errors.Is(err, errConflict):
+		return tgbot.UserError("Your account name is taken. Please contact the administrator.")
+	case errors.Is(err, billing.ErrFreePlanUsed):
+		return tgbot.UserError("You have already used the free plan. Please contact the administrator.")
+	}
+	return err
 }
 
 // Status implements tgbot.Backend.

@@ -31,6 +31,12 @@ type BillingSettings struct {
 	AutoDowngradeFree bool `json:"auto_downgrade_free"`
 	// RemindDaysBefore applies to users without a setting of their own; 0 means never.
 	RemindDaysBefore int `json:"remind_days_before"`
+	// FreePlanGate is what a new Telegram user must do for the free plan; see free_gate.go.
+	FreePlanGate string `json:"free_plan_gate"`
+	// FreePlanDepositCents and FreePlanDepositCurrency are the verification deposit. The gates that
+	// take one require both.
+	FreePlanDepositCents    int64  `json:"free_plan_deposit_cents"`
+	FreePlanDepositCurrency string `json:"free_plan_deposit_currency"`
 }
 
 // downgradedUser is what a user had before the move to the free plan, so that the next
@@ -236,13 +242,23 @@ func (s *MemoryStore) BillingSettings() BillingSettings {
 	return s.billingSettings
 }
 
-// UpdateBillingSettings replaces the billing settings by validated ones.
-func (s *MemoryStore) UpdateBillingSettings(settings BillingSettings, actor Actor) {
+// UpdateBillingSettings applies a change to the billing settings and returns the new ones. Taking a
+// function keeps reading and writing in one step, so that two admins cannot undo each other's gate.
+func (s *MemoryStore) UpdateBillingSettings(change func(*BillingSettings), actor Actor) (BillingSettings, error) {
 	s.mu.Lock()
 	defer s.unlock()
+	settings := s.billingSettings
+	change(&settings)
+	settings, err := settings.normalize()
+	if err != nil {
+		return BillingSettings{}, err
+	}
 	s.billingSettings = settings
 	s.record("billing_settings.update", "billing_settings", "", actor, map[string]any{
-		"auto_downgrade_free": settings.AutoDowngradeFree, "remind_days_before": settings.RemindDaysBefore})
+		"auto_downgrade_free": settings.AutoDowngradeFree, "remind_days_before": settings.RemindDaysBefore,
+		"free_plan_gate": settings.FreePlanGate, "free_plan_deposit_cents": settings.FreePlanDepositCents,
+		"free_plan_deposit_currency": settings.FreePlanDepositCurrency})
+	return settings, nil
 }
 
 func (s *server) getBillingSettings(w http.ResponseWriter, _ *http.Request) {
@@ -254,6 +270,10 @@ func (s *server) updateBillingSettings(w http.ResponseWriter, r *http.Request) {
 		// Pointers tell a missing value from false and 0, see updateSubSettings.
 		AutoDowngradeFree *bool `json:"auto_downgrade_free"`
 		RemindDaysBefore  *int  `json:"remind_days_before"`
+		// Optional: a client that does not know the gate must not turn it off.
+		FreePlanGate            *string `json:"free_plan_gate"`
+		FreePlanDepositCents    *int64  `json:"free_plan_deposit_cents"`
+		FreePlanDepositCurrency *string `json:"free_plan_deposit_currency"`
 	}
 	if !s.readJSON(w, r, &req) {
 		return
@@ -266,8 +286,22 @@ func (s *server) updateBillingSettings(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	settings := BillingSettings{AutoDowngradeFree: *req.AutoDowngradeFree, RemindDaysBefore: *req.RemindDaysBefore}
-	s.Store.UpdateBillingSettings(settings, s.actor(r))
+	settings, err := s.Store.UpdateBillingSettings(func(b *BillingSettings) {
+		b.AutoDowngradeFree, b.RemindDaysBefore = *req.AutoDowngradeFree, *req.RemindDaysBefore
+		if req.FreePlanGate != nil {
+			b.FreePlanGate = *req.FreePlanGate
+		}
+		if req.FreePlanDepositCents != nil {
+			b.FreePlanDepositCents = *req.FreePlanDepositCents
+		}
+		if req.FreePlanDepositCurrency != nil {
+			b.FreePlanDepositCurrency = *req.FreePlanDepositCurrency
+		}
+	}, s.actor(r))
+	if err != nil {
+		s.writeStoreError(w, err)
+		return
+	}
 	s.writeJSON(w, http.StatusOK, settings)
 }
 
@@ -421,22 +455,38 @@ type PaymentResult struct {
 	User  User                `json:"user"`
 	// Duplicate is true if the payment was booked before and nothing changed now.
 	Duplicate bool `json:"duplicate"`
+	// AppliedCreditCents is the verification deposit that counted towards the term.
+	AppliedCreditCents int64 `json:"applied_credit_cents"`
+}
+
+// netAmount checks what a client paid and returns what is booked as income: the given net amount, or
+// all of it.
+func netAmount(paid int64, net *int64) (int64, error) {
+	if paid < 1 || paid > billing.MaxAmountCents {
+		return 0, fmt.Errorf("%w: amount_cents must be between 1 and %d", billing.ErrInvalid, int64(billing.MaxAmountCents))
+	}
+	if net == nil {
+		return paid, nil
+	}
+	if *net < 1 || *net > paid {
+		return 0, fmt.Errorf("%w: net_amount_cents must be between 1 and amount_cents", billing.ErrInvalid)
+	}
+	return *net, nil
 }
 
 // CreatePayment books a payment and extends the term of the user in one step. Providers repeat
 // their notifications, so a second call with the same reference returns the first booking.
+//
+// The first payment whose term is calculated also uses up the verification deposit of the user, as if
+// it had been paid now. The deposit stays for a later payment where it would have no effect: if the
+// caller names the days, the currency differs, or the user never expires.
 func (s *MemoryStore) CreatePayment(p Payment, actor Actor) (PaymentResult, error) {
 	if !billing.ValidRef(p.ExternalRef) {
 		return PaymentResult{}, fmt.Errorf("%w: external_ref must be 1-128 printable ASCII characters without spaces", billing.ErrInvalid)
 	}
-	if p.AmountCents < 1 || p.AmountCents > billing.MaxAmountCents {
-		return PaymentResult{}, fmt.Errorf("%w: amount_cents must be between 1 and %d", billing.ErrInvalid, int64(billing.MaxAmountCents))
-	}
-	net := p.AmountCents
-	if p.NetAmountCents != nil {
-		if net = *p.NetAmountCents; net < 1 || net > p.AmountCents {
-			return PaymentResult{}, fmt.Errorf("%w: net_amount_cents must be between 1 and amount_cents", billing.ErrInvalid)
-		}
+	net, err := netAmount(p.AmountCents, p.NetAmountCents)
+	if err != nil {
+		return PaymentResult{}, err
 	}
 	s.mu.Lock()
 	defer s.unlock()
@@ -447,12 +497,12 @@ func (s *MemoryStore) CreatePayment(p Payment, actor Actor) (PaymentResult, erro
 	if entry, ok := s.ledger.EntryByRef(p.ExternalRef); ok {
 		// A repetition may leave out the net amount, for example if an admin has added it. One that
 		// names another is no repetition.
-		if entry.UserID != p.UserID || entry.PaidCents() != p.AmountCents || entry.Currency != p.Currency ||
+		if entry.UserID != p.UserID || entry.PaidCents() != p.AmountCents || entry.Currency != p.Currency || entry.IsDeposit ||
 			p.NetAmountCents != nil && entry.AmountCents != net {
 			// Two different payments under one reference: confirming the second would lose it.
 			return PaymentResult{}, fmt.Errorf("%w with another user, amount or currency", billing.ErrDuplicateRef)
 		}
-		return PaymentResult{Entry: entry, User: s.snapshot(u), Duplicate: true}, nil
+		return PaymentResult{Entry: entry, User: s.snapshot(u), Duplicate: true, AppliedCreditCents: entry.AppliedCreditCents}, nil
 	}
 
 	planID := p.PlanID
@@ -468,7 +518,8 @@ func (s *MemoryStore) CreatePayment(p Payment, actor Actor) (PaymentResult, erro
 	case hasPlan && plan.IsFreePlan:
 		return PaymentResult{}, fmt.Errorf("%w: a payment cannot be for a free plan", billing.ErrInvalid)
 	}
-	days := p.Days
+	unlimited := !u.IsFreePlan && u.ExpireAt == nil
+	days, credit := p.Days, int64(0)
 	if days == 0 {
 		if !hasPlan {
 			return PaymentResult{}, fmt.Errorf("%w: the user has no paid plan, so plan_id or days is required", billing.ErrInvalid)
@@ -477,30 +528,40 @@ func (s *MemoryStore) CreatePayment(p Payment, actor Actor) (PaymentResult, erro
 		if quote.Currency != p.Currency {
 			return PaymentResult{}, fmt.Errorf("%w: the plan is priced in %s, so days is required", billing.ErrInvalid, quote.Currency)
 		}
-		var err error
-		if days, err = quote.DaysFor(p.AmountCents); err != nil {
+		if u.CreditCurrency == quote.Currency && !unlimited {
+			credit = u.CreditCents
+		}
+		if days, err = quote.DaysFor(p.AmountCents + credit); err != nil {
 			return PaymentResult{}, err
 		}
+		if days == 0 {
+			credit = 0 // both together buy nothing yet, so the deposit must not be lost
+		}
 	}
-	if !u.IsFreePlan && u.ExpireAt == nil {
+	if unlimited {
 		days = 0 // already unlimited, so there is nothing to extend
 	}
 	entry := billing.LedgerEntry{
 		ID: newUUID(), Kind: billing.KindIncome, AmountCents: net, GrossAmountCents: p.AmountCents, Currency: p.Currency, UserID: u.ID,
 		PlanID: plan.ID, Note: p.Note, CreatedAt: s.now().UTC(), ExternalRef: p.ExternalRef, TermDays: days,
+		AppliedCreditCents: credit,
 	}
 	// The first change, and the last step that can fail.
 	if err := s.ledger.AddEntry(entry); err != nil {
 		return PaymentResult{}, err
 	}
+	if credit > 0 { // under the same lock as the booking, so it counts only once
+		u.CreditCents, u.CreditCurrency = 0, ""
+	}
 	s.record("payment.create", "ledger_entry", entry.ID, actor, map[string]any{
-		"amount_cents": p.AmountCents, "net_amount_cents": net, "currency": p.Currency, "user_id": u.ID, "days": days, "external_ref": p.ExternalRef})
+		"amount_cents": p.AmountCents, "net_amount_cents": net, "currency": p.Currency, "user_id": u.ID, "days": days, "external_ref": p.ExternalRef,
+		"credit_applied_cents": credit})
 	if days > 0 {
 		s.startPaidTerm(u, plan, days, actor)
 	}
 	s.publishUser(webhooks.EventPaymentSucceeded, u, map[string]any{
 		"entry_id": entry.ID, "amount_cents": p.AmountCents, "net_amount_cents": net, "currency": p.Currency, "plan_id": plan.ID})
-	return PaymentResult{Entry: entry, User: s.snapshot(u)}, nil
+	return PaymentResult{Entry: entry, User: s.snapshot(u), AppliedCreditCents: credit}, nil
 }
 
 // startPaidTerm extends a user after a payment. plan is the zero value if the payment only

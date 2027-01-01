@@ -102,6 +102,11 @@ type LedgerEntry struct {
 	// GrossAmountCents is what the user paid if the entry is a payment of a user. AmountCents is
 	// then what arrived after the fees of the payment provider. 0 means that it is not known.
 	GrossAmountCents int64 `json:"gross_amount_cents,omitempty"`
+	// IsDeposit marks a verification deposit for the free plan, which buys no term by itself.
+	IsDeposit bool `json:"is_deposit,omitempty"`
+	// AppliedCreditCents is the deposit that was added to this payment when its term was calculated.
+	// It is no income: the deposit has an entry of its own.
+	AppliedCreditCents int64 `json:"applied_credit_cents,omitempty"`
 }
 
 // PaidCents returns what the payer paid, including fees.
@@ -111,6 +116,9 @@ func (e LedgerEntry) PaidCents() int64 {
 	}
 	return e.AmountCents
 }
+
+// ValidCurrency reports whether a text has the form of a currency code.
+func ValidCurrency(code string) bool { return currencyPattern.MatchString(code) }
 
 // refPattern allows the IDs of all common providers, but no spaces or control characters.
 var refPattern = regexp.MustCompile(`^[!-~]{1,128}$`)
@@ -133,6 +141,8 @@ func (e LedgerEntry) Validate() error {
 		return fmt.Errorf("%w: note must be at most %d printable characters", ErrInvalid, maxNoteLength)
 	case e.ExternalRef != "" && !ValidRef(e.ExternalRef):
 		return fmt.Errorf("%w: external_ref must be 1-128 printable ASCII characters without spaces", ErrInvalid)
+	case e.AppliedCreditCents < 0 || e.AppliedCreditCents > MaxAmountCents:
+		return fmt.Errorf("%w: applied_credit_cents must be between 0 and %d", ErrInvalid, int64(MaxAmountCents))
 	case e.TermDays < 0 || e.TermDays > maxDurationDays:
 		return fmt.Errorf("%w: term_days must be between 0 and %d", ErrInvalid, maxDurationDays)
 	}
@@ -335,6 +345,13 @@ func (p *CreditPolicy) Grant(userID string, now time.Time) (next time.Time, err 
 type FreePlanGuard struct {
 	mu   sync.Mutex // guards used; a leaf lock like Ledger.mu
 	used map[int64]bool
+}
+
+// Used reports whether the Telegram ID has received a free plan.
+func (g *FreePlanGuard) Used(telegramID int64) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.used[telegramID]
 }
 
 // Claim marks the Telegram ID as served, or returns ErrFreePlanUsed. There is no way

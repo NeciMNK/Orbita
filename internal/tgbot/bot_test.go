@@ -66,7 +66,7 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func messageUpdate(id int, chatType string, sender int, text string) string {
-	return fmt.Sprintf(`{"update_id":%d,"message":{"from":{"id":%d},"chat":{"id":%d,"type":%q},"text":%q}}`,
+	return fmt.Sprintf(`{"update_id":%d,"message":{"from":{"id":%d,"username":"name"},"chat":{"id":%d,"type":%q},"text":%q}}`,
 		id, sender, sender, chatType, text)
 }
 
@@ -89,14 +89,15 @@ type fakeBackend struct {
 	accounts map[int64]Account
 	credited bool
 	extended string
+	name     string
 	code     string
 	exits    []AIExit
 	exit     string // reference of the chosen one
 	remind   int
 }
 
-func (b *fakeBackend) Start(_ context.Context, id int64, code string) (Account, bool, error) {
-	b.code = code
+func (b *fakeBackend) Start(_ context.Context, id int64, name, code string) (Account, bool, error) {
+	b.name, b.code = name, code
 	if a, ok := b.accounts[id]; ok {
 		return a, false, nil
 	}
@@ -221,8 +222,8 @@ func TestCommands(t *testing.T) {
 	telegram.wantAnswer("42: no account")
 	say(userID, "/start CODE")
 	telegram.wantAnswer("free plan is active", "https://sub.example.com/sub/token", "4 GiB of 5 GiB left", "Expires: never")
-	if backend.code != "CODE" {
-		t.Errorf("invite code: got %q", backend.code)
+	if backend.code != "CODE" || backend.name != "@name" {
+		t.Errorf("got invite code %q of %q", backend.code, backend.name)
 	}
 	say(userID, "/start@OrbitaBot")
 	telegram.wantAnswer("Welcome back")

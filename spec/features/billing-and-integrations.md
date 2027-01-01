@@ -11,6 +11,14 @@
 - A ledger entry only records money. It does not extend the user.
 - **Credit** ("pay later"): extends a user by 3 days, at most once per 30 days and user. Users on a free plan, without an expiry or disabled cannot take credit, and a refused request does not start the cooldown.
 - **Free plan**: issued at most once per Telegram ID, forever. The first plan with `is_free_plan` is used. The user joins the squads marked `is_default_free`. A perpetual plan (`duration_days` 0) sets no expiry; the monthly traffic limit and the speed tier of the plan limit its use. The tier of the free plan ends with the next payment, which restores the tier from before a downgrade and charges no surcharge for the free one.
+- **Free plan gate** (`free_plan_gate` of the billing settings) protects the free plan against bots. It applies to Telegram users without an account:
+  - `none` (default, also for older state files): the plan is issued at once.
+  - `admin_approval`: `/start` creates a pending request, at most one per Telegram ID and 1000 pending ones in total. An admin approves it, which issues the plan, or rejects it, which is final for the user; an admin can still approve it. An invite code is used up by the request.
+  - `deposit`: the bot names the verification deposit (`free_plan_deposit_cents` > 0, `free_plan_deposit_currency`).
+  - `either`: both; whichever comes first issues the plan.
+  - An unknown gate in the state file is an error, so that damage does not open the plan.
+- **Verification deposit** (`POST /billing/free-deposit`): issues the free plan, books an income entry with `is_deposit` (net amount and gross amount as for payments), adds the gross amount to `credit_cents` of the user and approves an open request. A user who already has an account only gets the credit. The same `external_ref` is booked once.
+- **Deduction of the deposit**: the first payment whose term is calculated from its amount buys as many days as amount + `credit_cents`, and sets the credit to 0. Price minus deposit therefore buys a full term. The payment reports it as `applied_credit_cents`, the audit log as `credit_applied_cents`; it is not booked as income again. The credit stays if it would have no effect: with explicit `days`, another currency, a user without an expiry, or a result of 0 days.
 - **Grace period**: `grace_days` exists on users and squads, and the largest value counts. Until it is over, an expired user keeps access, is not reported as expired and is not moved to the free plan. Users on a free plan have no grace period.
 
 ## 2. Webhooks
@@ -28,7 +36,7 @@
 - Enabled by `ORBITA_TG_BOT_TOKEN`. Uses long polling, so it needs no public URL. Only one panel may poll with a token.
 - `ORBITA_TG_PROXY` (`http`, `https`, `socks5`, `socks5h`) carries all bot traffic if the Bot API is not reachable directly.
 - The bot answers in private chats only, because replies contain subscription links. The sender ID supplied by Telegram is the identity.
-- `/start [code]`: issues the free plan, or shows the existing account. A valid invite code is consumed and the inviter noted in the audit log. An invalid code is refused, so that a typing mistake does not lose the invite.
+- `/start [code]`: issues the free plan, or shows the existing account. With a free plan gate (section 1), it says what to do first. A valid invite code is consumed and the inviter noted in the audit log. An invalid code is refused, so that a typing mistake does not lose the invite.
 - `/status`: status, remaining traffic, expiry. `/credit`: see section 1. `/invite`: a single-use code, valid 7 days, at most 5 open codes per account.
 - `/extend <user> <days>`: only for the IDs in `ORBITA_TG_ADMIN_IDS`.
 
@@ -46,6 +54,6 @@
 
 ## 6. API
 
-- `/plans` (GET, POST), `/plans/{id}` (DELETE), `/ledger` (GET, POST), `/ledger/servers` (GET, POST), `/ledger/servers/{id}` (PUT, DELETE), `/ledger/servers/{id}/pay` (POST), `/billing/payments` (POST): writing needs owner or operator.
+- `/plans` (GET, POST), `/plans/{id}` (DELETE), `/ledger` (GET, POST), `/ledger/servers` (GET, POST), `/ledger/servers/{id}` (PUT, DELETE), `/ledger/servers/{id}/pay` (POST), `/billing/payments` (POST), `/billing/settings` (GET, PUT), `/billing/free-requests` (GET), `/billing/free-requests/{id}/approve` and `/reject` (POST), `/billing/free-deposit` (POST): writing needs owner or operator.
 - `/webhooks` (GET, POST), `/webhooks/{id}` (DELETE): owner and operator, also for reading, as URLs often contain tokens.
 - `/import/dry-run`, `/import/apply` (POST): owner only, up to 32 MiB.

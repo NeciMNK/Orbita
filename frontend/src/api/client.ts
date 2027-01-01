@@ -38,6 +38,10 @@ export interface User {
   grace_days?: number;
   /** Absent if no Telegram account is linked. */
   telegram_id?: number;
+  /** Paid verification deposit, which the first paid purchase uses up. */
+  credit_cents: number;
+  /** Absent without a credit. */
+  credit_currency?: string;
   squad_ids: string[];
   effective_policy: EffectivePolicy;
   /** True if the user or any of their squads is trusted; is_trusted is the flag of the user alone. */
@@ -754,6 +758,10 @@ export interface LedgerEntry extends Required<CreateLedgerEntryRequest> {
   gross_amount_cents?: number;
   /** Days that came with the payment. */
   term_days?: number;
+  /** True for a verification deposit for the free plan. */
+  is_deposit?: boolean;
+  /** Deposit that counted towards the term of this payment. */
+  applied_credit_cents?: number;
 }
 
 export interface CreatePaymentRequest {
@@ -774,7 +782,42 @@ export interface PaymentResult {
   user: User;
   /** Whether the payment was booked before, so that nothing has changed now. */
   duplicate: boolean;
+  /** Verification deposit that counted towards the term; 0 if there was none. */
+  applied_credit_cents: number;
 }
+
+export type FreeRequestStatus = 'pending' | 'approved' | 'rejected';
+
+/** A Telegram user who asks for the free plan. */
+export interface FreePlanRequest {
+  id: string;
+  telegram_id: number;
+  /** Telegram name, which its owner can choose freely. */
+  note: string;
+  status: FreeRequestStatus;
+  created_at: string;
+  /** Null while the request is pending. */
+  decided_at: string | null;
+  decided_by: string;
+  /** Empty unless approved. */
+  user_id: string;
+  /** User whose invite code came with the request. */
+  invited_by?: string;
+}
+
+export interface FreeDepositRequest {
+  telegram_id: number;
+  /** What the user paid; deducted from the first paid purchase. */
+  amount_cents: number;
+  /** What was received after fees; left out, it is amount_cents. */
+  net_amount_cents?: number;
+  currency: string;
+  /** Repeating a request with the same one books nothing twice. */
+  external_ref?: string;
+  note?: string;
+}
+
+export type FreeDepositResult = Omit<PaymentResult, 'applied_credit_cents'>;
 
 export interface TermDiscount {
   min_months: number;
@@ -866,10 +909,18 @@ export interface CreatedWebhook extends Webhook {
   secret: string;
 }
 
+/** What a new Telegram user must do for the free plan. */
+export type FreePlanGate = 'none' | 'admin_approval' | 'deposit' | 'either';
+
 export interface BillingSettings {
   auto_downgrade_free: boolean;
   /** For users without a setting of their own; 0 means no reminders. */
   remind_days_before: number;
+  free_plan_gate: FreePlanGate;
+  /** Above 0 if the gate takes a deposit. */
+  free_plan_deposit_cents: number;
+  /** May be empty if the gate takes no deposit. */
+  free_plan_deposit_currency: string;
 }
 
 /** Limits of a node. A percentage of 0 turns the alert off. */
@@ -1641,9 +1692,28 @@ export function getBillingSettings(signal?: AbortSignal): Promise<BillingSetting
   return get<BillingSettings>('/billing/settings', signal);
 }
 
-/** Replaces both settings. */
+/** Replaces all billing settings. */
 export function updateBillingSettings(body: BillingSettings): Promise<BillingSettings> {
   return put<BillingSettings>('/billing/settings', body);
+}
+
+/** Lists the requests for the free plan, newest first. */
+export function listFreeRequests(signal?: AbortSignal): Promise<FreePlanRequest[]> {
+  return get<FreePlanRequest[]>('/billing/free-requests', signal);
+}
+
+/** Issues the free plan to the Telegram user of a request. */
+export function approveFreeRequest(id: string): Promise<{ user: User; request: FreePlanRequest }> {
+  return post(`/billing/free-requests/${encodeURIComponent(id)}/approve`, {});
+}
+
+export function rejectFreeRequest(id: string): Promise<FreePlanRequest> {
+  return post<FreePlanRequest>(`/billing/free-requests/${encodeURIComponent(id)}/reject`, {});
+}
+
+/** Books a verification deposit and issues the free plan. */
+export function confirmFreeDeposit(body: FreeDepositRequest): Promise<FreeDepositResult> {
+  return post<FreeDepositResult>('/billing/free-deposit', body);
 }
 
 export function getAlertConfig(signal?: AbortSignal): Promise<AlertConfig> {

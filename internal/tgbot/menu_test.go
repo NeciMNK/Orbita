@@ -47,18 +47,18 @@ func TestMenuKeys(t *testing.T) {
 		sender int64
 		want   []string
 	}{{userID, user}, {43, exempt}, {adminID, admin}} {
-		if got := buttons(b.reply(ctx, tt.sender, "/menu")); !slices.Equal(got, tt.want) {
+		if got := buttons(b.reply(ctx, tt.sender, "", "/menu")); !slices.Equal(got, tt.want) {
 			t.Errorf("/menu of %d: got %v, want %v", tt.sender, got, tt.want)
 		}
 	}
-	if got := buttons(b.reply(ctx, userID, "/start")); !slices.Equal(got, user) {
+	if got := buttons(b.reply(ctx, userID, "", "/start")); !slices.Equal(got, user) {
 		t.Errorf("/start: got %v", got)
 	}
-	if got := b.reply(ctx, 99, "/menu"); got.text != "no account" || len(got.keys) != 0 {
+	if got := b.reply(ctx, 99, "", "/menu"); got.text != "no account" || len(got.keys) != 0 {
 		t.Errorf("a stranger: %+v", got)
 	}
 	backend.accounts[adminID] = Account{Status: "active"}
-	if got := buttons(b.reply(ctx, adminID, "/menu")); !slices.Equal(got, slices.Concat(user, admin)) {
+	if got := buttons(b.reply(ctx, adminID, "", "/menu")); !slices.Equal(got, slices.Concat(user, admin)) {
 		t.Errorf("an admin with an account: %v", got)
 	}
 }
@@ -162,7 +162,7 @@ func TestMenuAdminScreens(t *testing.T) {
 		t.Error("the next text extends again")
 	}
 	for name, end := range map[string]func(){
-		"/cancel":  func() { b.reply(ctx, adminID, "/cancel") },
+		"/cancel":  func() { b.reply(ctx, adminID, "", "/cancel") },
 		"the menu": func() { _, _ = b.pressMenu(ctx, adminID, "menu") },
 		"the time": func() { now = now.Add(extendTTL + time.Second) },
 	} {

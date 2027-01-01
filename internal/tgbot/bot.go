@@ -59,9 +59,11 @@ type Account struct {
 // that of the authenticated sender.
 type Backend interface {
 	// Start returns the account of the sender. If there is none, it issues the free
-	// plan, at most once per Telegram ID, and created is true. A non-empty invite code
-	// must be valid and is used up by a new account.
-	Start(ctx context.Context, telegramID int64, inviteCode string) (account Account, created bool, err error)
+	// plan, at most once per Telegram ID, and created is true. If the panel protects the
+	// free plan, a UserError says what the sender has to do first; name then tells the
+	// admins who asks. A non-empty invite code must be valid and is used up by a new
+	// account or a new request for one.
+	Start(ctx context.Context, telegramID int64, name, inviteCode string) (account Account, created bool, err error)
 	// Status returns the account of the sender.
 	Status(ctx context.Context, telegramID int64) (Account, error)
 	// Credit extends the sender now for a later payment, at most once per 30 days.
@@ -170,14 +172,25 @@ func New(opts Options) (*Bot, error) {
 // message is the part of a Telegram message that the bot uses.
 type message struct {
 	From *struct {
-		ID    int64 `json:"id"`
-		IsBot bool  `json:"is_bot"`
+		ID        int64  `json:"id"`
+		IsBot     bool   `json:"is_bot"`
+		Username  string `json:"username"` // may be empty
+		FirstName string `json:"first_name"`
+		LastName  string `json:"last_name"`
 	} `json:"from"`
 	Chat struct {
 		ID   int64  `json:"id"`
 		Type string `json:"type"`
 	} `json:"chat"`
 	Text string `json:"text"`
+}
+
+// senderName returns the handle of the sender, or else the name. Both are chosen by the sender.
+func (m *message) senderName() string {
+	if m.From.Username != "" {
+		return "@" + m.From.Username
+	}
+	return strings.TrimSpace(m.From.FirstName + " " + m.From.LastName)
 }
 
 // callback is a pressed button.
@@ -298,7 +311,7 @@ func (b *Bot) handle(ctx context.Context, u update) {
 	}
 	var out answer
 	if strings.HasPrefix(m.Text, "/") {
-		out = b.reply(ctx, m.From.ID, m.Text)
+		out = b.reply(ctx, m.From.ID, m.senderName(), m.Text)
 	} else if composed, ok := b.compose(m.From.ID, m.Text); ok {
 		out = composed
 	} else if extended, ok := b.takeExtend(ctx, m.From.ID, m.Text); ok {
@@ -363,8 +376,8 @@ func helpText(hideBilling bool) string {
 	return strings.Join(lines, "\n")
 }
 
-// reply runs a command and returns the answer.
-func (b *Bot) reply(ctx context.Context, sender int64, text string) answer {
+// reply runs a command and returns the answer. name is how the sender calls themselves.
+func (b *Bot) reply(ctx context.Context, sender int64, name, text string) answer {
 	command, args, _ := strings.Cut(strings.TrimSpace(text), " ")
 	command, _, _ = strings.Cut(command, "@") // "/start@SomeBot" is the long form
 	args = strings.TrimSpace(args)
@@ -384,7 +397,7 @@ func (b *Bot) reply(ctx context.Context, sender int64, text string) answer {
 		out, err = b.remind(ctx, sender, args)
 	case "/start":
 		var welcome answer
-		if welcome, err = b.start(ctx, sender, args); err == nil {
+		if welcome, err = b.start(ctx, sender, name, args); err == nil {
 			return welcome
 		}
 	case "/menu":
@@ -437,8 +450,8 @@ func (b *Bot) invite(ctx context.Context, sender int64) (string, error) {
 		expiresAt.UTC().Format(timeFormat), code), nil
 }
 
-func (b *Bot) start(ctx context.Context, sender int64, code string) (answer, error) {
-	account, created, err := b.opts.Backend.Start(ctx, sender, code)
+func (b *Bot) start(ctx context.Context, sender int64, name, code string) (answer, error) {
+	account, created, err := b.opts.Backend.Start(ctx, sender, name, code)
 	if err != nil {
 		return answer{}, err
 	}

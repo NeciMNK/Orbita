@@ -193,6 +193,7 @@ type billingRecord struct {
 	// Credits and FreePlanClaims keep a restart from granting either a second time.
 	Credits        map[string]time.Time `json:"credits"` // by user ID
 	FreePlanClaims []int64              `json:"free_plan_claims"`
+	FreeRequests   []FreePlanRequest    `json:"free_requests"` // oldest first; missing in older files
 	Settings       BillingSettings      `json:"settings"`
 	// TrafficPeriod is the month of the current counters. Without it, a panel that was off at
 	// the end of a month would miss the reset.
@@ -382,7 +383,17 @@ func (s *MemoryStore) restore(doc *stateDocument) error {
 	if err := s.traffic.Restore(doc.TrafficHistory); err != nil {
 		return err
 	}
-	s.billingSettings, s.trafficPeriod = doc.Billing.Settings, doc.Billing.TrafficPeriod
+	settings, err := doc.Billing.Settings.normalize()
+	if err != nil { // guessing could open the free plan to everybody
+		return fmt.Errorf("billing settings: %w", err)
+	}
+	s.billingSettings, s.trafficPeriod = settings, doc.Billing.TrafficPeriod
+	for _, r := range doc.Billing.FreeRequests {
+		if r.ID == "" || r.TelegramID <= 0 || !slices.Contains([]string{RequestPending, RequestApproved, RequestRejected}, r.Status) {
+			return fmt.Errorf("free plan request %q is invalid", r.ID)
+		}
+	}
+	s.freeRequests = doc.Billing.FreeRequests
 	maps.Copy(s.downgraded, doc.Billing.Downgraded)
 	if doc.Alerts != nil { // missing in files of older versions
 		config, err := doc.Alerts.Normalize()
@@ -502,6 +513,7 @@ func (s *MemoryStore) collect(doc *stateDocument) {
 	doc.Billing.ServerCosts = s.ledger.Servers()
 	doc.Billing.Credits, doc.Billing.FreePlanClaims = s.credit.Export(), s.freePlans.Export()
 	doc.Billing.Settings, doc.Billing.TrafficPeriod = s.billingSettings, s.trafficPeriod
+	doc.Billing.FreeRequests = append([]FreePlanRequest{}, s.freeRequests...)
 	doc.Billing.Downgraded = maps.Clone(s.downgraded)
 	config, edge := s.alertConfig, s.edgeProxy
 	doc.EdgeProxy = &edge

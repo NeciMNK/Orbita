@@ -2,7 +2,8 @@
 //
 // Data flow: the free plan is the oldest plan with is_free_plan, as in internal/billing. The API
 // cannot change a plan, so saving deletes it and creates it again. The automatic downgrade belongs
-// to the billing settings and is saved at once by its switch.
+// to the billing settings and is saved at once by its switch. The protection against bots is in
+// FreePlanGate.tsx.
 import { Alert, App, Button, Card, Col, Form, Input, InputNumber, Row, Select, Switch, Typography } from 'antd';
 import { useState } from 'react';
 import {
@@ -18,6 +19,7 @@ import { useApi } from '../hooks/useApi';
 import { canWrite, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
 import { nameRules } from '../validation';
+import { FreePlanGate } from './FreePlanGate';
 import { LoadError } from './LoadError';
 
 const GIB = 2 ** 30;
@@ -132,8 +134,15 @@ function PlanForm({ plan, tiers, locked, onSaved }: FreePlanFormProps) {
   );
 }
 
-/** Edits the free plan and the automatic downgrade. The page owns the loaded plans. */
-export function FreePlanCard({ plans, tiers }: { plans: ApiState<Plan[]>; tiers: SpeedTier[] }) {
+interface FreePlanCardProps {
+  plans: ApiState<Plan[]>;
+  tiers: SpeedTier[];
+  /** Called after the protection has issued an account or booked a deposit. */
+  onChanged?: () => void;
+}
+
+/** Edits the free plan, its protection and the automatic downgrade. The page owns the loaded plans. */
+export function FreePlanCard({ plans, tiers, onChanged }: FreePlanCardProps) {
   const { t } = useI18n();
   const { message } = App.useApp();
   const writable = canWrite(useSession());
@@ -145,7 +154,7 @@ export function FreePlanCard({ plans, tiers }: { plans: ApiState<Plan[]>; tiers:
   const switchDowngrade = async (on: boolean) => {
     setSwitching(true);
     try {
-      // Read again, because the request also replaces the reminder setting.
+      // Read again, because the request also replaces the other settings.
       const current = await getBillingSettings();
       billing.setData(await updateBillingSettings({ ...current, auto_downgrade_free: on }));
       message.success(t('Settings saved'));
@@ -199,6 +208,7 @@ export function FreePlanCard({ plans, tiers }: { plans: ApiState<Plan[]>; tiers:
             />
           </Form.Item>
         </Form>
+        <FreePlanGate billing={billing} writable={writable} onChanged={onChanged} />
       </Card>
     </>
   );

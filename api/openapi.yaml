@@ -2178,6 +2178,8 @@ paths:
       description: |
         For admins and payment providers. Extends the term of the user by what `amount_cents` buys and
         books `net_amount_cents` as income, in one step. Sends the webhook `payment.succeeded`.
+        The first payment also uses up the verification deposit of the user (`credit_cents`), as if it had
+        been paid now. The deposit stays if `days` is given, the currency differs, or the user never expires.
         A repetition with the same `external_ref` changes nothing.
       operationId: createPayment
       parameters:
@@ -2205,6 +2207,151 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "409":
           description: Another payment has the same `external_ref`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /billing/settings:
+    get:
+      summary: Get the billing settings
+      operationId: getBillingSettings
+      responses:
+        "200":
+          description: Billing settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BillingSettings"
+    put:
+      summary: Replace the billing settings (owner and operator)
+      description: |
+        The fields of the free plan gate keep their value if they are left out, so that a client that
+        does not know them cannot turn the protection off.
+      operationId: updateBillingSettings
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateBillingSettingsRequest"
+      responses:
+        "200":
+          description: New billing settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BillingSettings"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /billing/free-requests:
+    get:
+      summary: List the requests for the free plan, newest first
+      operationId: listFreeRequests
+      responses:
+        "200":
+          description: Requests, at most one per Telegram ID
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/FreePlanRequest"
+  /billing/free-requests/{id}/approve:
+    post:
+      summary: Approve a request and issue the free plan (owner and operator)
+      description: |
+        Repeating it returns the same account. A rejected request can be approved as well.
+      operationId: approveFreeRequest
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          description: Account and decided request
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user, request]
+                properties:
+                  user:
+                    type: object
+                    description: As in `User` but without what follows from squads
+                    additionalProperties: true
+                  request:
+                    $ref: "#/components/schemas/FreePlanRequest"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The Telegram account already has an account or has used the free plan
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /billing/free-requests/{id}/reject:
+    post:
+      summary: Reject a request for the free plan (owner and operator)
+      description: The user cannot ask again. Repeating it changes nothing.
+      operationId: rejectFreeRequest
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          description: Decided request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FreePlanRequest"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The request was approved before
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /billing/free-deposit:
+    post:
+      summary: Confirm a verification deposit and issue the free plan (owner and operator)
+      description: |
+        For admins and payment providers. Books the deposit as income, keeps `amount_cents` as credit of
+        the user for the first paid purchase, and approves an open request, in one step. If the Telegram
+        user already has an account, only the credit is added. The amount is not compared with the
+        billing settings; the caller has to check it. A repetition with the same `external_ref`
+        changes nothing. Sends the webhook `payment.succeeded`.
+      operationId: createFreeDeposit
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FreeDepositRequest"
+      responses:
+        "200":
+          description: The deposit was booked before; nothing has changed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FreeDepositResult"
+        "201":
+          description: Booked deposit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FreeDepositResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          description: Another payment has the same `external_ref`, or the free plan was already used
           content:
             application/json:
               schema:
@@ -2949,6 +3096,13 @@ components:
           type: integer
           format: int64
           description: Absent if no Telegram account is linked
+        credit_cents:
+          type: integer
+          format: int64
+          description: Paid verification deposit, which the first paid purchase uses up
+        credit_currency:
+          type: string
+          description: Absent without a credit
         effective_is_trusted:
           type: boolean
           description: Whether the user has `is_trusted` or is in a squad with `grants_trusted`
@@ -3071,6 +3225,13 @@ components:
               description: |
                 What the user paid, if the entry is a payment. `amount_cents` is then what was received
                 after fees.
+            is_deposit:
+              type: boolean
+              description: Present and true for a verification deposit for the free plan
+            applied_credit_cents:
+              type: integer
+              format: int64
+              description: Verification deposit that counted towards the term of this payment
     CreatePaymentRequest:
       type: object
       required: [external_ref, user_id, amount_cents, currency]
@@ -3111,13 +3272,140 @@ components:
           maxLength: 500
     PaymentResult:
       type: object
-      required: [entry, user, duplicate]
+      required: [entry, user, duplicate, applied_credit_cents]
       properties:
         entry:
           $ref: "#/components/schemas/LedgerEntry"
         user:
           type: object
           description: The user after the payment, as in `User` but without what follows from squads
+          additionalProperties: true
+        duplicate:
+          type: boolean
+        applied_credit_cents:
+          type: integer
+          format: int64
+          description: Verification deposit that counted towards the term; 0 if there was none
+    FreePlanGate:
+      type: string
+      enum: [none, admin_approval, deposit, either]
+      description: |
+        What a new Telegram user must do for the free plan: nothing, wait for the approval of an admin,
+        pay a deposit, or either of both.
+    BillingSettings:
+      type: object
+      required: [auto_downgrade_free, remind_days_before, free_plan_gate, free_plan_deposit_cents, free_plan_deposit_currency]
+      properties:
+        auto_downgrade_free:
+          type: boolean
+          description: Move users to the free plan after their paid term and grace days
+        remind_days_before:
+          type: integer
+          minimum: 0
+          maximum: 30
+          description: For users without a setting of their own; 0 means never
+        free_plan_gate:
+          $ref: "#/components/schemas/FreePlanGate"
+        free_plan_deposit_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 100000000000
+          description: Must be above 0 if the gate is `deposit` or `either`
+        free_plan_deposit_currency:
+          type: string
+          pattern: "^([A-Z]{3})?$"
+          description: Required if the gate is `deposit` or `either`
+    UpdateBillingSettingsRequest:
+      type: object
+      required: [auto_downgrade_free, remind_days_before]
+      properties:
+        auto_downgrade_free:
+          type: boolean
+        remind_days_before:
+          type: integer
+          minimum: 0
+          maximum: 30
+        free_plan_gate:
+          $ref: "#/components/schemas/FreePlanGate"
+        free_plan_deposit_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 100000000000
+        free_plan_deposit_currency:
+          type: string
+          pattern: "^([A-Z]{3})?$"
+    FreePlanRequest:
+      type: object
+      required: [id, telegram_id, note, status, created_at, decided_at, decided_by, user_id]
+      properties:
+        id:
+          type: string
+          format: uuid
+        telegram_id:
+          type: integer
+          format: int64
+        note:
+          type: string
+          description: Telegram name, which its owner can choose freely
+        status:
+          type: string
+          enum: [pending, approved, rejected]
+        created_at:
+          type: string
+          format: date-time
+        decided_at:
+          type: string
+          format: date-time
+          nullable: true
+        decided_by:
+          type: string
+          description: Username as in the audit log; empty while pending
+        user_id:
+          type: string
+          description: Empty unless approved
+        invited_by:
+          type: string
+          description: ID of the user whose invite code came with the request; absent without one
+    FreeDepositRequest:
+      type: object
+      required: [telegram_id, amount_cents, currency]
+      properties:
+        telegram_id:
+          type: integer
+          format: int64
+          minimum: 1
+        amount_cents:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 100000000000
+          description: What the user paid. Deducted from the first paid purchase
+        net_amount_cents:
+          type: integer
+          format: int64
+          minimum: 1
+          description: What was received after fees, at most `amount_cents`, which is also the default
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        external_ref:
+          type: string
+          pattern: "^[!-~]{1,128}$"
+          description: Unique ID of the payment. Without it, a repeated request is booked again
+        note:
+          type: string
+          maxLength: 500
+    FreeDepositResult:
+      type: object
+      required: [entry, user, duplicate]
+      properties:
+        entry:
+          $ref: "#/components/schemas/LedgerEntry"
+        user:
+          type: object
+          description: As in `User` but without what follows from squads
           additionalProperties: true
         duplicate:
           type: boolean

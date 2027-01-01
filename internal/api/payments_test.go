@@ -71,7 +71,7 @@ func TestPerpetualFreePlanViaTelegram(t *testing.T) {
 	free, paid := a.addPlans(slow)
 	ctx, b := context.Background(), NewTelegramBackend(a.store, "")
 
-	account, created, err := b.Start(ctx, 42, "")
+	account, created, err := b.Start(ctx, 42, "", "")
 	if err != nil || !created || account.ExpireAt != nil || account.TrafficLimitBytes != 9 {
 		t.Fatalf("got %+v, %t, %v", account, created, err)
 	}

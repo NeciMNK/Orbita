@@ -301,7 +301,9 @@ func TestTelegramHidesBilling(t *testing.T) {
 		}
 		a.assign(id, squads...)
 	}
-	a.store.UpdateBillingSettings(BillingSettings{RemindDaysBefore: 3}, Actor{})
+	if _, err := a.store.UpdateBillingSettings(func(b *BillingSettings) { b.RemindDaysBefore = 3 }, Actor{}); err != nil {
+		t.Fatal(err)
+	}
 
 	due, err := b.DueReminders(ctx)
 	if err != nil || len(due) != 1 || due[0].TelegramID != 1 {

@@ -176,7 +176,7 @@ func TestStateSurvivesRestart(t *testing.T) {
 	post("/ledger/servers/"+server["id"].(string)+"/pay", `{"months":3}`)
 	hook := post("/webhooks", `{"url":"https://hooks.example.com/x","events":["user.created"]}`)
 	bot := NewTelegramBackend(p.store, "")
-	if _, _, err := bot.Start(context.Background(), 42, ""); err != nil {
+	if _, _, err := bot.Start(context.Background(), 42, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := bot.Invite(context.Background(), 42); err != nil {
@@ -229,7 +229,7 @@ func TestStateSurvivesRestart(t *testing.T) {
 	if _, totals := next.store.LedgerSummary(1); len(totals) != 1 || totals[0].NetCents != 500-2565 { // three months of the server with 5% off
 		t.Errorf("unexpected totals: %+v", totals)
 	}
-	if _, created, err := NewTelegramBackend(next.store, "").Start(context.Background(), 42, ""); err != nil || created {
+	if _, created, err := NewTelegramBackend(next.store, "").Start(context.Background(), 42, "", ""); err != nil || created {
 		t.Errorf("the linked account is unknown: %t, %v", created, err)
 	}
 	if nodes := next.hub.Nodes(); len(nodes) != 2 || !nodes[0].Enrolled || nodes[0].Address != "entry.example.net" {

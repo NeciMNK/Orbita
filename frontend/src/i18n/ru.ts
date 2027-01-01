@@ -1276,6 +1276,43 @@ export const ru = {
   'There is no free plan yet': 'Бесплатного тарифа пока нет',
   'billing settings': 'настройки оплаты',
 
+  // ----- Free plan: protection against bots -----
+  'Admin approval': 'Одобрение администратором',
+  'Anti-bot protection': 'Защита от ботов',
+  'Approval or deposit': 'Одобрение или депозит',
+  Approve: 'Одобрить',
+  Approved: 'Одобрена',
+  'Confirm deposit': 'Подтвердить депозит',
+  'Deducted from the first paid purchase': 'Вычитается из первой платной покупки',
+  'Deposit amount': 'Сумма депозита',
+  'Deposit booked: {name} has a credit of {amount}': 'Депозит учтён: у клиента {name} на балансе {amount}',
+  'Deposit deducted: {amount}': 'Зачтён депозит: {amount}',
+  'Empty if there was no fee': 'Оставьте пустым, если комиссии не было',
+  'Enter the Telegram ID': 'Укажите Telegram ID',
+  'Every Telegram account gets the free plan at once.': 'Любой аккаунт Telegram сразу получает бесплатный тариф.',
+  'Free plan requests': 'Заявки на бесплатный тариф',
+  'How new users get the free plan': 'Как новые клиенты получают бесплатный тариф',
+  'Issues the free plan at once. The amount is booked as income and deducted from the first paid purchase.':
+    'Бесплатный тариф выдаётся сразу. Сумма учитывается в доходах и вычитается из первой платной покупки.',
+  'It is automatically deducted from this first paid purchase. Collect only the rest of the price.':
+    'Он автоматически вычитается из этой первой платной покупки. Возьмите с клиента только остаток цены.',
+  'Must be the currency of the paid plans': 'Должна совпадать с валютой платных тарифов',
+  'No protection': 'Без защиты',
+  Pending: 'Ожидает',
+  Reject: 'Отклонить',
+  'Reject this request?': 'Отклонить эту заявку?',
+  Rejected: 'Отклонена',
+  'Request approved': 'Заявка одобрена',
+  'Request rejected': 'Заявка отклонена',
+  'Save protection': 'Сохранить защиту',
+  'Telegram name': 'Имя в Telegram',
+  'The client has a verification deposit of {amount}': 'У клиента есть проверочный депозит {amount}',
+  'The plan has another currency, so the deposit is not deducted from this payment.':
+    'Валюта тарифа другая, поэтому депозит не вычитается из этого платежа.',
+  'The user cannot ask again.': 'Клиент не сможет подать заявку повторно.',
+  'Verification deposit': 'Проверочный депозит',
+  'free plan requests': 'заявки на бесплатный тариф',
+
   // ----- Egress bridge -----
   'Active through {node}': 'Активен через {node}',
   'Automatic tunnel of the panel (`panel-tech`)': 'Авто-туннель панели (`panel-tech`)',
