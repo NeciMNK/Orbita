@@ -1161,7 +1161,6 @@ export const ru = {
   'Extra days after expiry before lockout or downgrade to the free plan':
     'Дополнительные дни после окончания срока до блокировки или перевода на бесплатный тариф',
   'Grace period (days)': 'Отсрочка платежа (дн.)',
-  'Grace {days}d': 'Отсрочка {days} дн.',
   'Monthly traffic limit (GiB)': 'Трафик в месяц (ГиБ)',
   'Payment grace period': 'Отсрочка платежа',
   Perpetual: 'Бессрочно',

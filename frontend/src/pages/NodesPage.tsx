@@ -200,14 +200,7 @@ function RestoreModal({ bundle, onClose }: { bundle: NodeRestoreBundle; onClose:
           bordered
           items={[
             { key: 'id', label: t('Node ID'), children: node.id },
-            {
-              key: 'address',
-              label: t('Address'),
-              children:
-                node.address && node.remote_ip && node.address !== node.remote_ip
-                  ? `${node.address} (${node.remote_ip})`
-                  : node.address || node.remote_ip || '—',
-            },
+            { key: 'address', label: t('Address'), children: node.address || '—' },
             { key: 'masters', label: t('Masters'), children: bundle.master_endpoints.join(', ') },
             { key: 'config', label: t('Config version'), children: config.version },
             {
