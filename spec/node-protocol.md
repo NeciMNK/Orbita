@@ -26,11 +26,12 @@ Phase 2 carries the protocol as JSON over HTTPS (TLS 1.3, mTLS) instead of gRPC,
 
 | Request | Body | 200 response |
 | --- | --- | --- |
-| `POST /node/v1/sync` | `HeartbeatReport{agent_version, applied_config_version, cpu_percent, ram_percent, load_score, online_users, xray_running, config_error}` | `DesiredState{config_version, xray_config?}` |
+| `POST /node/v1/sync` | `HeartbeatReport{agent_version, applied_config_version, cpu_percent, ram_percent, load_score, online_users, xray_running, config_error}` | `DesiredState{config_version, xray_config?, user_limits?[{user_id, upload_bps, download_bps}]}` |
 | `POST /node/v1/traffic` | `TrafficReport{node_id, boot_id, report_seq, users[{user, uplink_bytes, downlink_bytes}]}` | `TrafficAck{duplicate}` |
 
 - The client certificate identifies the node. A `node_id` that differs from it is answered with 403.
 - `xray_config` is absent if the node already applied `config_version` or if the master has no config for it. The agent then keeps its current config.
+- `user_limits` holds the speed limits of the users on the node in bits per second, `0` meaning none; users who are not listed have no limit. It belongs to `config_version` and is sent together with `xray_config`. If only the limits differ, `xray_config` has the same bytes and the agent does not restart Xray. How limits are enforced is described in `spec/features/routing-and-shaping.md`, section 6.
 - An agent sends report `n + 1` only after report `n` was acknowledged, and repeats an unacknowledged report unchanged. A master may therefore treat every `report_seq` up to the highest one seen for `(node_id, boot_id)` as a duplicate.
 - 400 and 413 mean that the request is at fault: the agent does not try another master. After any other error it does.
 - `HotSyncUsers` is not part of phase 2: every config change restarts Xray.

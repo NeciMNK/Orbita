@@ -45,7 +45,12 @@ If this node is itself the active AI exit, rule 5 comes before rule 4. Domain ru
 
 - **SpeedTier**: `id`, `name` (unique), `min_mbps` (guaranteed), `max_mbps` (ceiling, `0` = unlimited), with `min_mbps <= max_mbps` unless unlimited.
 - **GroupSpeedLimit** caps all members of a group together.
-- The agent enforces limits with an HTB tree (`root -> group -> client`) and an `fq_codel` leaf per client. Clients are matched by destination address, so only traffic towards the client (download) is shaped.
+- The effective limit of a user is the `max_mbps` of the tier of the user, else of the tier that the plan includes (for a user on the free plan: the current free plan), and never more than the lowest floating cap of the user's squads. It applies to upload and download separately.
+- The limit is an **aggregate**: all devices and connections of a user on a node share it. Every node enforces it on its own, so a user who is connected to two nodes at once has the limit on each of them.
+- The agent enforces limits with an HTB tree (`root -> group -> client`) and an `fq_codel` leaf per client. Clients are matched by destination address, so the tree shapes traffic towards the client (download). Upload is limited by one ingress policer per client, which all addresses of the client share.
+- The addresses of a user come from the online statistics of Xray (`policy.levels.*.statsUserOnline`, `xray api statsonlineiplist -all`), which the agent reads every 5 seconds while there are limits. They stay on the node. A new device is therefore unlimited for up to 5 seconds.
+- Users behind one address (NAT, a relay) cannot be told apart and share the sum of their limits. An address that is also used by a user without a limit is not limited. Loopback addresses, which Xray sees behind a local proxy without the PROXY protocol, are ignored.
+- Enforcement needs Linux, `tc` and `CAP_NET_ADMIN` (`install-node.sh --speed-limits`). Without them the agent logs a warning and serves users without limits. `ORBITA_SHAPING_INTERFACE` (default: interface of the default route) and `ORBITA_LINK_MBPS` adjust it. Without a limited user online, the interface is not touched.
 - `speed_drop`: a speed test is compared with the median of up to 10 previous results of the same node. At least 3 are required.
 
 ## 7. Topology

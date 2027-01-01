@@ -33,6 +33,8 @@ export interface User {
   is_trusted?: boolean;
   is_friend?: boolean;
   is_non_paying?: boolean;
+  /** Empty if the user has no plan. */
+  plan_id: string;
   grace_days?: number;
   /** Absent if no Telegram account is linked. */
   telegram_id?: number;
@@ -731,6 +733,75 @@ export interface CreateLedgerEntryRequest {
 export interface LedgerEntry extends Required<CreateLedgerEntryRequest> {
   id: string;
   created_at: string;
+  /** What the client paid, if the entry is a payment; amount_cents is what was received. */
+  gross_amount_cents?: number;
+  /** Days that came with the payment. */
+  term_days?: number;
+}
+
+export interface CreatePaymentRequest {
+  /** Unique per payment. Repeating a request with the same one books nothing twice. */
+  external_ref: string;
+  user_id: string;
+  plan_id?: string;
+  /** What the client paid; decides about the term. */
+  amount_cents: number;
+  /** What was received after fees; left out, it is amount_cents. */
+  net_amount_cents?: number;
+  currency: string;
+  note?: string;
+}
+
+export interface PaymentResult {
+  entry: LedgerEntry;
+  user: User;
+  /** Whether the payment was booked before, so that nothing has changed now. */
+  duplicate: boolean;
+}
+
+export interface TermDiscount {
+  min_months: number;
+  discount_pct: number;
+}
+
+/** A server that is paid regularly. Dates are YYYY-MM-DD. */
+export interface ServerCost {
+  id: string;
+  name: string;
+  /** Empty if no node is linked. */
+  node_id: string;
+  /** Without any discount. */
+  monthly_cost_cents: number;
+  currency: string;
+  billing_day: number;
+  next_payment_date: string;
+  /** Last paid day; empty before the first payment. */
+  paid_through: string;
+  /** 0 before the first payment. */
+  last_term_months: number;
+  /** Sorted by min_months. */
+  term_discounts: TermDiscount[];
+}
+
+export type ServerCostRequest = Omit<ServerCost, 'id' | 'last_term_months'>;
+
+export interface ServerTotal {
+  currency: string;
+  monthly_cents: number;
+}
+
+export interface ServerCostList {
+  servers: ServerCost[];
+  /** One per currency. */
+  monthly_totals: ServerTotal[];
+}
+
+export interface PayServerRequest {
+  months: number;
+  payment_date?: string;
+  /** Replaces the calculated price. */
+  paid_amount_cents?: number;
+  note?: string;
 }
 
 export interface LedgerTotal {
@@ -745,6 +816,8 @@ export interface LedgerSummary {
   entries: LedgerEntry[];
   /** Of all entries, one per currency. */
   totals: LedgerTotal[];
+  /** Fixed costs of each month, one per currency. */
+  monthly_server_costs: ServerTotal[];
 }
 
 export const WEBHOOK_EVENTS = [
@@ -1465,6 +1538,33 @@ export function getLedger(signal?: AbortSignal): Promise<LedgerSummary> {
 /** Books an entry. It does not extend the user. */
 export function createLedgerEntry(body: CreateLedgerEntryRequest): Promise<LedgerEntry> {
   return post<LedgerEntry>('/ledger', body);
+}
+
+/** Books a payment of a client and extends the subscription. */
+export function createPayment(body: CreatePaymentRequest): Promise<PaymentResult> {
+  return post<PaymentResult>('/billing/payments', body);
+}
+
+export function listServerCosts(signal?: AbortSignal): Promise<ServerCostList> {
+  return get<ServerCostList>('/ledger/servers', signal);
+}
+
+export function createServerCost(body: ServerCostRequest): Promise<ServerCost> {
+  return post<ServerCost>('/ledger/servers', body);
+}
+
+export function updateServerCost(id: string, body: ServerCostRequest): Promise<ServerCost> {
+  return put<ServerCost>(`/ledger/servers/${encodeURIComponent(id)}`, body);
+}
+
+/** Deletes a server cost. Its payments stay in the ledger. */
+export function deleteServerCost(id: string): Promise<StatusResponse> {
+  return remove(`/ledger/servers/${encodeURIComponent(id)}`);
+}
+
+/** Books a payment for a server as an expense and moves its next payment. */
+export function payServerCost(id: string, body: PayServerRequest): Promise<{ server: ServerCost; entry: LedgerEntry }> {
+  return post(`/ledger/servers/${encodeURIComponent(id)}/pay`, body);
 }
 
 export function getBillingSettings(signal?: AbortSignal): Promise<BillingSettings> {

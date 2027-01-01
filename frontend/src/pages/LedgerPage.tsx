@@ -1,10 +1,10 @@
-// Billing page: the free plan, all plans, the income and expense ledger, and webhooks for external billing
-// systems.
+// Billing page: the income and expense ledger with payments of clients, the recurring costs of
+// servers, the free plan, all plans, and webhooks for external billing systems.
 //
 // Data flow: each card loads its own resource and reloads it after a change. Money is
 // entered in units with two decimals and sent as integer cents. Webhooks are shown only
 // to those who may change them, because the API hides them from viewers.
-import { PlusOutlined } from '@ant-design/icons';
+import { CheckOutlined, PlusOutlined } from '@ant-design/icons';
 import {
   App,
   Button,
@@ -40,9 +40,11 @@ import type {
   Plan,
   SpeedTier,
 } from '../api/client';
+import { ClientPaymentModal } from '../components/ClientPaymentModal';
 import { DeleteButton } from '../components/DeleteButton';
 import { FreePlanCard } from '../components/FreePlanCard';
 import { LoadError } from '../components/LoadError';
+import { ServerCostsCard } from '../components/ServerCostsCard';
 import { WebhooksCard } from '../components/WebhooksCard';
 import { formatBytes, formatMoney, toCents } from '../format';
 import { useApi } from '../hooks/useApi';
@@ -269,6 +271,10 @@ export function LedgerPage() {
   const tiers = useApi(listSpeedTiers);
   const [addingPlan, setAddingPlan] = useState(false);
   const [addingEntry, setAddingEntry] = useState(false);
+  const [confirmingPayment, setConfirmingPayment] = useState(false);
+
+  const monthlyServers = (currency: string) =>
+    ledger.data?.monthly_server_costs.find((item) => item.currency === currency)?.monthly_cents ?? 0;
 
   const removePlan = async (plan: Plan) => {
     try {
@@ -324,7 +330,23 @@ export function LedgerPage() {
       dataIndex: 'kind',
       render: (kind: LedgerKind) => <Tag color={kind === 'income' ? 'success' : 'error'}>{t(kind)}</Tag>,
     },
-    { title: t('Amount'), key: 'amount', render: (_, entry) => formatMoney(entry.amount_cents, entry.currency) },
+    {
+      title: t('Amount'),
+      key: 'amount',
+      render: (_, entry) => (
+        <>
+          {formatMoney(entry.amount_cents, entry.currency)}
+          {entry.gross_amount_cents !== undefined && entry.gross_amount_cents > entry.amount_cents && (
+            <>
+              <br />
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {t('client paid {amount}', { amount: formatMoney(entry.gross_amount_cents, entry.currency) })}
+              </Typography.Text>
+            </>
+          )}
+        </>
+      ),
+    },
     {
       title: t('User'),
       dataIndex: 'user_id',
@@ -348,9 +370,14 @@ export function LedgerPage() {
       <Card
         title={t('Income and expenses')}
         extra={
-          <Button type="primary" icon={<PlusOutlined />} disabled={!writable} onClick={() => setAddingEntry(true)}>
-            {t('Add entry')}
-          </Button>
+          <Flex wrap gap="small">
+            <Button icon={<PlusOutlined />} disabled={!writable} onClick={() => setAddingEntry(true)}>
+              {t('Add entry')}
+            </Button>
+            <Button type="primary" icon={<CheckOutlined />} disabled={!writable} onClick={() => setConfirmingPayment(true)}>
+              {t('Confirm client payment')}
+            </Button>
+          </Flex>
         }
       >
         <Flex vertical gap="middle">
@@ -359,6 +386,13 @@ export function LedgerPage() {
               <Statistic title={t('Income ({currency})', { currency: total.currency })} value={total.income_cents / 100} precision={2} />
               <Statistic title={t('Expenses ({currency})', { currency: total.currency })} value={total.expense_cents / 100} precision={2} />
               <Statistic title={t('Net ({currency})', { currency: total.currency })} value={total.net_cents / 100} precision={2} />
+              {monthlyServers(total.currency) > 0 && (
+                <Statistic
+                  title={t('Servers per month ({currency})', { currency: total.currency })}
+                  value={monthlyServers(total.currency) / 100}
+                  precision={2}
+                />
+              )}
             </Flex>
           ))}
           <Table<LedgerEntry>
@@ -370,6 +404,7 @@ export function LedgerPage() {
           />
         </Flex>
       </Card>
+      <ServerCostsCard writable={writable} onChanged={ledger.reload} />
       <FreePlanCard plans={plans} tiers={tiers.data ?? []} />
       <Card
         id="plans"
@@ -397,6 +432,18 @@ export function LedgerPage() {
           onCreated={() => {
             setAddingPlan(false);
             plans.reload();
+          }}
+        />
+      )}
+      {confirmingPayment && (
+        <ClientPaymentModal
+          plans={plans.data ?? []}
+          users={users.data ?? []}
+          onClose={() => setConfirmingPayment(false)}
+          onConfirmed={() => {
+            setConfirmingPayment(false);
+            ledger.reload();
+            users.reload();
           }}
         />
       )}

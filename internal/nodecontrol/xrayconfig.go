@@ -161,7 +161,9 @@ func renderXrayConfig(drivers *protocol.Registry, inbounds []NodeInbound, overla
 		"api":   map[string]any{"tag": "api", "listen": StatsAPIAddr, "services": []string{"StatsService"}},
 		"stats": map[string]any{},
 		"policy": map[string]any{"levels": map[string]any{
-			"0": map[string]any{"statsUserUplink": true, "statsUserDownlink": true},
+			// The online statistics tell the agent to which addresses a speed limit applies. They
+			// stay in the memory of Xray and are never reported to a master.
+			"0": map[string]any{"statsUserUplink": true, "statsUserDownlink": true, "statsUserOnline": true},
 		}},
 		"inbounds":  rendered,
 		"outbounds": outbounds,

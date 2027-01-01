@@ -172,6 +172,8 @@ func TestStateSurvivesRestart(t *testing.T) {
 	free := post("/plans", `{"name":"Free","currency":"EUR","duration_days":0,"is_free_plan":true}`)
 	post("/plans", fmt.Sprintf(`{"name":"Paid","price_cents":500,"currency":"EUR","duration_days":30,"speed_tier_id":%q}`, tier["id"]))
 	post("/ledger", fmt.Sprintf(`{"kind":"income","amount_cents":500,"currency":"EUR","user_id":%q,"plan_id":%q,"note":"n"}`, alice["id"], free["id"]))
+	server := post("/ledger/servers", `{"name":"Node","monthly_cost_cents":900,"currency":"EUR","billing_day":31,"term_discounts":[{"min_months":3,"discount_pct":5}]}`)
+	post("/ledger/servers/"+server["id"].(string)+"/pay", `{"months":3}`)
 	hook := post("/webhooks", `{"url":"https://hooks.example.com/x","events":["user.created"]}`)
 	bot := NewTelegramBackend(p.store, "")
 	if _, _, err := bot.Start(context.Background(), 42, ""); err != nil {
@@ -224,7 +226,7 @@ func TestStateSurvivesRestart(t *testing.T) {
 	if h := next.store.Hosts(); len(h) != 2 || h[0].Inbound.RealityPrivateKey == "" || private == "" {
 		t.Errorf("unexpected hosts: %+v", h)
 	}
-	if _, totals := next.store.LedgerSummary(1); len(totals) != 1 || totals[0].NetCents != 500 {
+	if _, totals := next.store.LedgerSummary(1); len(totals) != 1 || totals[0].NetCents != 500-2565 { // three months of the server with 5% off
 		t.Errorf("unexpected totals: %+v", totals)
 	}
 	if _, created, err := NewTelegramBackend(next.store, "").Start(context.Background(), 42, ""); err != nil || created {

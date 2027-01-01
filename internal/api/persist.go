@@ -184,6 +184,7 @@ type shaperRecord struct {
 type billingRecord struct {
 	Plans         []billing.Plan        `json:"plans"`
 	LedgerEntries []billing.LedgerEntry `json:"ledger_entries"` // oldest first
+	ServerCosts   []billing.ServerCost  `json:"server_costs"`   // missing in files of older versions
 	// Credits and FreePlanClaims keep a restart from granting either a second time.
 	Credits        map[string]time.Time `json:"credits"` // by user ID
 	FreePlanClaims []int64              `json:"free_plan_claims"`
@@ -362,6 +363,9 @@ func (s *MemoryStore) restore(doc *stateDocument) error {
 	if err := s.ledger.Restore(doc.Billing.Plans, doc.Billing.LedgerEntries); err != nil {
 		return err
 	}
+	if err := s.ledger.RestoreServers(doc.Billing.ServerCosts); err != nil {
+		return err
+	}
 	s.credit.Restore(doc.Billing.Credits)
 	s.freePlans.Restore(doc.Billing.FreePlanClaims)
 	if err := s.traffic.Restore(doc.TrafficHistory); err != nil {
@@ -479,6 +483,7 @@ func (s *MemoryStore) collect(doc *stateDocument) {
 	doc.HomeAccessRules = append([]homenet.AccessRule{}, s.accessRules...)
 
 	doc.Billing.Plans, doc.Billing.LedgerEntries = s.ledger.Export()
+	doc.Billing.ServerCosts = s.ledger.Servers()
 	doc.Billing.Credits, doc.Billing.FreePlanClaims = s.credit.Export(), s.freePlans.Export()
 	doc.Billing.Settings, doc.Billing.TrafficPeriod = s.billingSettings, s.trafficPeriod
 	doc.Billing.Downgraded = maps.Clone(s.downgraded)

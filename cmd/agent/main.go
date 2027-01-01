@@ -4,7 +4,8 @@
 // an mTLS certificate and stores it in ORBITA_DATA_DIR. Without arguments the
 // agent connects outbound to the masters, runs Xray with the config they send,
 // and reports health and traffic (spec/node-protocol.md). With ORBITA_NGINX_ENABLED it also
-// manages Nginx as the public front end of the node (see internal/edgeproxy).
+// manages Nginx as the public front end of the node (see internal/edgeproxy). Where it is
+// allowed to, it enforces the speed limits of users (limits.go).
 package main
 
 import (
@@ -23,6 +24,7 @@ import (
 	"github.com/NeciMNK/orbita/internal/edgeproxy"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 	"github.com/NeciMNK/orbita/internal/protocol"
+	"github.com/NeciMNK/orbita/internal/shaper"
 	"github.com/NeciMNK/orbita/internal/xrayproc"
 )
 
@@ -100,12 +102,15 @@ func run(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
+	stats := nodecontrol.XrayStats{Binary: cfg.XrayBin}
+	limits := &shaper.UserLimits{}
 	options := nodecontrol.AgentOptions{
 		Identity:  identity,
 		Endpoints: cfg.MasterEndpoints,
 		DataDir:   cfg.DataDir,
 		Applier:   manager,
-		Traffic:   nodecontrol.XrayStats{Binary: cfg.XrayBin},
+		Traffic:   stats,
+		Limits:    limits,
 		Version:   version,
 		Logger:    logger,
 	}
@@ -125,6 +130,8 @@ func run(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 		return err
 	}
 	logger.Info("agent started", "version", version, "node_id", identity.NodeID, "name", identity.NodeName)
+	stopLimits := startLimits(ctx, logger, cfg, limits, stats.Online)
+	defer stopLimits() // after Xray has stopped, so that nobody is served without a limit
 	agent.Run(ctx)
 
 	// Xray is a child process. Left behind, it would keep the ports and block the

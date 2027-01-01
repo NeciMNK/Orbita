@@ -8,6 +8,7 @@ Each item prevents a production cutover. Remove it here when it is fixed.
 
 - [ ] **Database:** the panel ignores `DATABASE_URL` and keeps its state in `ORBITA_DATA_DIR/state.json`, which several masters cannot share.
 - [ ] **Relay health:** `cmd/panel` does not start the `HostHealth` monitor, so failing relays stay in subscriptions until someone swaps them.
+- [ ] **Speed limits:** the `tc` commands and the output of `xray api statsonlineiplist -all` are only covered by unit tests. On a Linux node installed with `--speed-limits`, connect two devices of one user and check that upload and download stay below the limit together.
 - [ ] **Relay checksums:** `deploy/wl-relay/install-relay.sh` has no pinned SHA-256 for `realm` and needs `--sha256`.
 
 ## 2. Automated checks

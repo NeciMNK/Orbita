@@ -39,6 +39,8 @@ const (
 	defaultNginxStreamConf = "/etc/nginx/streams-enabled/orbita-stream.conf"
 	defaultNginxHTTPConf   = "/etc/nginx/conf.d/orbita-http.conf"
 	defaultNginxHTTPSPort  = "4443"
+
+	maxLinkMbps = 100_000 // shaper.MaxMbps
 )
 
 // Config is the configuration shared by the panel and agent binaries.
@@ -71,6 +73,13 @@ type Config struct {
 	NginxHTTPConf   string
 	// NginxHTTPSPort (ORBITA_NGINX_HTTPS_INTERNAL_PORT) is the loopback port on which Nginx ends TLS.
 	NginxHTTPSPort int
+
+	// ShapingInterface (ORBITA_SHAPING_INTERFACE) is the network interface on which an agent
+	// enforces the speed limits of users. If empty, it is that of the default route.
+	ShapingInterface string
+	// LinkMbps (ORBITA_LINK_MBPS) is the capacity of that interface. 0 means unknown; the limits
+	// of users then still apply, but nothing is shared fairly when the link itself is full.
+	LinkMbps int
 
 	// The fields below are used by the panel only. AdminPass and AdminTOTPSecret
 	// are credentials, never log them.
@@ -296,6 +305,14 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 	if err != nil || cfg.NginxHTTPSPort < 1024 || cfg.NginxHTTPSPort > 65535 {
 		return Config{}, errors.New("ORBITA_NGINX_HTTPS_INTERNAL_PORT: must be a port from 1024 to 65535")
 	}
+	cfg.ShapingInterface = get("ORBITA_SHAPING_INTERFACE", "")
+	if cfg.ShapingInterface != "" && !interfacePattern.MatchString(cfg.ShapingInterface) {
+		return Config{}, errors.New("ORBITA_SHAPING_INTERFACE: must be the name of a network interface")
+	}
+	cfg.LinkMbps, err = strconv.Atoi(get("ORBITA_LINK_MBPS", "0"))
+	if err != nil || cfg.LinkMbps < 0 || cfg.LinkMbps > maxLinkMbps {
+		return Config{}, fmt.Errorf("ORBITA_LINK_MBPS: must be a number from 0 to %d", maxLinkMbps)
+	}
 	if cfg.NodeName == "" {
 		name, err := hostname()
 		if err != nil {
@@ -305,6 +322,9 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 	}
 	return cfg, nil
 }
+
+// interfacePattern follows the limits of Linux, like the check in internal/shaper.
+var interfacePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,14}$`)
 
 // publicURLPattern allows HTTPS only, because nodes send their join token to this
 // URL. A path is refused, as the API is always served from the root. The host

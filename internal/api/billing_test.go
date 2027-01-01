@@ -49,7 +49,7 @@ func TestPlansAndLedger(t *testing.T) {
 	user := a.addUser("alice", StatusActive, inDays(1))
 	wantEvents(t, events, "user.created")
 
-	if body := a.do("GET", "/ledger", "").Body.String(); body != `{"entries":[],"totals":[]}` {
+	if body := a.do("GET", "/ledger", "").Body.String(); body != `{"entries":[],"totals":[],"monthly_server_costs":[]}` {
 		t.Errorf("empty ledger rendered as %s", body)
 	}
 	tier := call[map[string]any](a, "POST", "/speed-tiers", `{"name":"fast","max_mbps":100}`, http.StatusCreated)["id"].(string)

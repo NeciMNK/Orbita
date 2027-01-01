@@ -25,6 +25,7 @@ import (
 	"github.com/NeciMNK/orbita/internal/edgeproxy"
 	"github.com/NeciMNK/orbita/internal/pki"
 	"github.com/NeciMNK/orbita/internal/protocol"
+	"github.com/NeciMNK/orbita/internal/shaper"
 )
 
 // Errors returned by Hub, to be tested with errors.Is.
@@ -111,6 +112,7 @@ type nodeState struct {
 	// set on its own, while the config is always rendered from both.
 	inbounds []NodeInbound
 	overlay  Overlay
+	limits   []shaper.UserLimit // part of the desired state; replaced as a whole
 	// restored is set until the first SetOverlay after Restore. The config may still contain
 	// an overlay that is not in the field above.
 	restored bool
@@ -439,6 +441,27 @@ func (h *Hub) SetInbounds(nodeID string, inbounds []NodeInbound) error {
 	return nil
 }
 
+// SetUserLimits replaces the speed limits of the users on a node, which must be sorted by user ID.
+// It is cheap if nothing changed, so it may be called periodically. A node without a config here
+// gets the limits together with its first one.
+func (h *Hub) SetUserLimits(nodeID string, limits []shaper.UserLimit) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := h.nodes[nodeID]
+	if n == nil {
+		return ErrNotFound
+	}
+	if slices.Equal(n.limits, limits) {
+		return nil
+	}
+	n.limits = slices.Clone(limits)
+	if n.config != nil {
+		n.version++
+	}
+	h.changed()
+	return nil
+}
+
 // SetOverlay replaces the server-side routing of a node. It is cheap if nothing
 // changed, so it may be called periodically.
 //
@@ -552,7 +575,7 @@ func (h *Hub) Sync(cert *x509.Certificate, report HeartbeatReport) (DesiredState
 	state := DesiredState{ConfigVersion: n.version, Probes: h.probesFor(n), SpeedTest: n.speedWanted}
 	n.speedWanted = false
 	if report.AppliedConfigVersion != n.version {
-		state.XrayConfig, state.EdgeProxy = n.config, n.edge
+		state.XrayConfig, state.EdgeProxy, state.UserLimits = n.config, n.edge, n.limits
 	}
 	return state, nil
 }

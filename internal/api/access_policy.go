@@ -18,6 +18,7 @@ import (
 	"github.com/NeciMNK/orbita/internal/access"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 	"github.com/NeciMNK/orbita/internal/protocol"
+	"github.com/NeciMNK/orbita/internal/shaper"
 )
 
 // maxBoundHosts bounds the list of a group or user.
@@ -89,6 +90,7 @@ type inboundAccess struct {
 	internal []protocol.UserCredential
 	open     []protocol.UserCredential // users and internal
 	nodes    map[string]access.Policy
+	limits   map[string]shaper.UserLimit // by user ID; see speedLimit
 }
 
 // inboundAccess returns the credentials of all users who may connect now. They must match those in
@@ -96,12 +98,17 @@ type inboundAccess struct {
 func (s *MemoryStore) inboundAccess(nodes map[string]access.Policy) inboundAccess {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := inboundAccess{nodes: nodes, users: make([]protocol.UserCredential, 0, len(s.users))}
+	out := inboundAccess{
+		nodes: nodes, users: make([]protocol.UserCredential, 0, len(s.users)), limits: make(map[string]shaper.UserLimit),
+	}
 	for _, u := range s.users {
 		// The effective status, so that a lapsed expiry or quota closes the access by itself.
 		if s.effective(u).Status == StatusActive {
 			out.users = append(out.users, protocol.UserCredential{Email: u.ID, UUID: u.VLESSUUID})
 			out.squads = append(out.squads, s.squadIDs(u.ID))
+			if mbps := s.speedLimit(u); mbps > 0 {
+				out.limits[u.ID] = shaper.LimitFromMbps(u.ID, mbps)
+			}
 		}
 	}
 	if t := s.techAccount; t != nil {

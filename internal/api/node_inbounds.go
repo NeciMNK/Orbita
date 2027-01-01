@@ -57,6 +57,10 @@ func (r *RoutingService) assignInbounds(nodeID string, hosts []Host, users inbou
 		r.logSkipped(nodeID, skipped)
 		return nil
 	}
+	// Before the inbounds: a new user must not be able to connect without the limit.
+	if err := r.hub.SetUserLimits(nodeID, users.limitsOf(inbounds)); err != nil {
+		return err
+	}
 	err := r.hub.SetInbounds(nodeID, inbounds)
 	if errors.Is(err, nodecontrol.ErrInvalid) {
 		inbounds = slices.DeleteFunc(inbounds, func(in nodecontrol.NodeInbound) bool {

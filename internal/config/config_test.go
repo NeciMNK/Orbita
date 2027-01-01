@@ -44,6 +44,8 @@ func TestLoadValues(t *testing.T) {
 		"ORBITA_PUBLIC_URL": "https://panel.example.com:444/",
 		"XRAY_BIN":          "/opt/xray",
 
+		"ORBITA_SHAPING_INTERFACE": "eth1", "ORBITA_LINK_MBPS": "2500",
+
 		"ORBITA_SUB_PUBLIC_URL":    "https://sub.example.com/",
 		"ORBITA_REGIONAL_PROFILES": "/etc/orbita/regions.json",
 		"ORBITA_PLUGINS_DIR":       "/etc/orbita/plugins.d",
@@ -112,6 +114,7 @@ func TestLoadValues(t *testing.T) {
 		TrustedProxies:  []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32"), netip.MustParsePrefix("10.0.0.0/8")},
 		InsecureCookies: true,
 
+		ShapingInterface: "eth1", LinkMbps: 2500,
 		NginxEnabled: true, NginxBin: "/opt/nginx", NginxStreamConf: "/opt/s.conf", NginxHTTPConf: "/opt/h.conf", NginxHTTPSPort: 5443,
 
 		StaticDir: "/srv/ui", TGBotToken: "1:token", TGAdminIDs: []int64{42, 43},

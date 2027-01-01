@@ -30,6 +30,18 @@ export function formatPercent(percent: number): string {
   return `${Math.round(percent)}%`;
 }
 
+/** Formats a YYYY-MM-DD date. Read as UTC and shown as UTC, so that no time zone moves the day. */
+export function formatDate(date: string, locale: string): string {
+  return date ? new Date(`${date}T00:00:00Z`).toLocaleDateString(locale, { timeZone: 'UTC' }) : '—';
+}
+
+/** Returns the current day of the user as YYYY-MM-DD. */
+export function localToday(): string {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
 /** Turns an amount into hundredths. Rounds, because 19.99 * 100 is not an integer in floating point. */
 export function toCents(amount: number): number {
   return Math.round(amount * 100);

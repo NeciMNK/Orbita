@@ -25,6 +25,7 @@ type Pusher struct {
 	Logger   *slog.Logger  // defaults to slog.Default()
 
 	applied [][]string // commands of the shaping in effect; nil if unknown
+	current Plan       // the plan behind applied
 }
 
 // Run pushes at once and then in every interval until ctx ends. The last shaping stays in
@@ -40,8 +41,13 @@ func (p *Pusher) Run(ctx context.Context) {
 	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	problem := ""
 	for {
-		if _, err := p.Push(ctx); err != nil && ctx.Err() == nil {
+		if _, err := p.Push(ctx); err == nil {
+			problem = ""
+		} else if ctx.Err() == nil && err.Error() != problem {
+			// Once per problem: with an interval of seconds it would flood the log.
+			problem = err.Error()
 			logger.Error("push speed caps, will retry", "error", err)
 		}
 		select {
@@ -53,7 +59,8 @@ func (p *Pusher) Run(ctx context.Context) {
 }
 
 // Push applies the current plan if it differs from the shaping in effect, and reports whether
-// it did. Applying the same plan again would only interrupt the queues of all users.
+// it did. Applying the same plan again would only interrupt the queues of all users. A plan that
+// limits nobody removes the shaping, and leaves an interface alone that this pusher never shaped.
 func (p *Pusher) Push(ctx context.Context) (bool, error) {
 	if p.Source == nil || p.Runner == nil {
 		return false, errors.New("shaper: a pusher needs a source and a runner")
@@ -62,6 +69,12 @@ func (p *Pusher) Push(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err // keep the limits rather than lift them
 	}
+	if len(plan.Clients)+len(plan.Groups) == 0 {
+		if p.applied == nil {
+			return false, nil
+		}
+		return true, p.Clear(ctx)
+	}
 	commands, err := Commands(plan)
 	if err != nil {
 		return false, err
@@ -69,10 +82,28 @@ func (p *Pusher) Push(ctx context.Context) (bool, error) {
 	if reflect.DeepEqual(commands, p.applied) {
 		return false, nil
 	}
-	p.applied = nil // after a failure the interface is unshaped, see Apply
+	if p.current.limitsUpload() && !plan.limitsUpload() {
+		clearUpload(ctx, p.Runner, p.current.Interface) // Apply does not know the previous plan
+	}
+	p.applied, p.current = nil, Plan{} // after a failure the interface is unshaped, see Apply
 	if err := Apply(ctx, p.Runner, plan); err != nil {
 		return false, err
 	}
-	p.applied = commands
+	p.applied, p.current = commands, plan
 	return true, nil
+}
+
+// Clear removes the shaping that this pusher has applied, if any. It is meant for the time after
+// Run, when nobody is served anymore.
+func (p *Pusher) Clear(ctx context.Context) error {
+	if p.applied == nil {
+		return nil
+	}
+	plan := p.current
+	// Forgotten even after an error: tc refuses to delete only what is gone already.
+	p.applied, p.current = nil, Plan{}
+	if plan.limitsUpload() {
+		clearUpload(ctx, p.Runner, plan.Interface)
+	}
+	return Clear(ctx, p.Runner, plan.Interface)
 }

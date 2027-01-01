@@ -19,6 +19,7 @@ import (
 
 	"github.com/NeciMNK/orbita/internal/edgeproxy"
 	"github.com/NeciMNK/orbita/internal/pki"
+	"github.com/NeciMNK/orbita/internal/shaper"
 	"github.com/NeciMNK/orbita/internal/xrayproc"
 )
 
@@ -57,6 +58,9 @@ type AgentOptions struct {
 	DataDir string
 	Applier ConfigApplier
 	Traffic TrafficSource // optional
+	// Limits receives the speed limits of the applied state. Who enforces them is up to the
+	// caller. Optional.
+	Limits *shaper.UserLimits
 	// EdgeProxy manages Nginx on this server. If it is nil, the node reports that it cannot run
 	// behind Nginx. EdgeProxyPort is the loopback port for the HTTPS server of Nginx.
 	EdgeProxy     EdgeApplier
@@ -196,6 +200,14 @@ func (a *Agent) restore() {
 			a.opts.Logger.Error("saved state is unusable, waiting for a master", "error", err)
 		}
 	}
+	a.setLimits() // before Xray starts, so that nobody is unlimited until a master answers
+}
+
+// setLimits hands the speed limits of the applied state to the enforcement.
+func (a *Agent) setLimits() {
+	if a.opts.Limits != nil {
+		a.opts.Limits.Set(a.applied.UserLimits)
+	}
 }
 
 // syncOnce performs one cycle: revive Xray if needed, report, apply, account.
@@ -279,6 +291,7 @@ func (a *Agent) apply(ctx context.Context, desired DesiredState) bool {
 		return true
 	}
 	a.applied, a.rejected, a.configError = desired, 0, ""
+	a.setLimits()
 	if err := writeJSONFile(filepath.Join(a.opts.DataDir, stateFile), desired); err != nil {
 		// Xray already runs, so this matters only after a reboot without a master.
 		a.opts.Logger.Error("could not save the applied state", "error", err)

@@ -223,6 +223,11 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("DELETE /api/v1/plans/{id}", require(auth.PermWrite, s.deletePlan))
 	mux.Handle("GET /api/v1/ledger", require(auth.PermRead, s.getLedger))
 	mux.Handle("POST /api/v1/ledger", require(auth.PermWrite, s.createLedgerEntry))
+	mux.Handle("GET /api/v1/ledger/servers", require(auth.PermRead, s.listServerCosts))
+	mux.Handle("POST /api/v1/ledger/servers", require(auth.PermWrite, s.createServerCost))
+	mux.Handle("PUT /api/v1/ledger/servers/{id}", require(auth.PermWrite, s.updateServerCost))
+	mux.Handle("DELETE /api/v1/ledger/servers/{id}", require(auth.PermWrite, s.deleteServerCost))
+	mux.Handle("POST /api/v1/ledger/servers/{id}/pay", require(auth.PermWrite, s.payServerCost))
 	mux.Handle("POST /api/v1/import/dry-run", require(auth.PermImport, s.importUsers(importer.ModeDryRun)))
 	mux.Handle("POST /api/v1/import/apply", require(auth.PermImport, s.importUsers(importer.ModeApply)))
 	mux.Handle("GET /api/v1/settings/edge-proxy", require(auth.PermRead, s.getEdgeProxy))
@@ -520,7 +525,7 @@ func (s *server) requireJSON(w http.ResponseWriter, r *http.Request) bool {
 
 func (s *server) writeStoreError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, errNotFound), errors.Is(err, billing.ErrPlanNotFound), errors.Is(err, webhooks.ErrNotFound),
+	case errors.Is(err, errNotFound), errors.Is(err, billing.ErrPlanNotFound), errors.Is(err, billing.ErrServerNotFound), errors.Is(err, webhooks.ErrNotFound),
 		errors.Is(err, acme.ErrNotFound), errors.Is(err, backup.ErrNotFound):
 		s.writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, errConflict), errors.Is(err, errOwnAdmin), errors.Is(err, errEnvAdmin), errors.Is(err, billing.ErrNameTaken), errors.Is(err, billing.ErrDuplicateRef), errors.Is(err, webhooks.ErrTooMany),

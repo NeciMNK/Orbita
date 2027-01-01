@@ -25,6 +25,7 @@ MASTER=""
 AGENT_BIN=""
 AGENT_VERSION=latest
 XRAY_VERSION=latest
+SPEED_LIMITS=0
 WORK_DIR=""
 
 log() { printf '==> %s\n' "$*"; }
@@ -39,6 +40,9 @@ Usage: install-node.sh --join <token> --master <url> [options]
   --agent-version <tag>   orbita release to install (default: latest)
   --agent-bin <file>      install this local orbita-agent instead of a release
   --xray-version <tag>    xray-core release to install (default: latest)
+  --speed-limits          let the agent enforce the speed limits of users. This
+                          needs tc and grants the service CAP_NET_ADMIN, which
+                          Xray inherits
   -h, --help              show this help
 EOF
 }
@@ -47,6 +51,7 @@ parse_args() {
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help) usage; exit 0 ;;
+      --speed-limits) SPEED_LIMITS=1; shift ;;
       --join|--master|--agent-version|--agent-bin|--xray-version)
         [ $# -ge 2 ] || die "$1 needs a value"
         case "$1" in
@@ -89,6 +94,7 @@ check_system() {
   for tool in curl unzip sha256sum awk install runuser useradd systemctl; do
     command -v "$tool" >/dev/null || die "missing command: $tool"
   done
+  [ "$SPEED_LIMITS" = 0 ] || command -v tc >/dev/null || die "--speed-limits needs the command tc (package iproute2)"
 }
 
 fetch() { # url, file
@@ -159,6 +165,10 @@ join_cluster() {
 
 install_service() {
   log "Starting $SERVICE"
+  # Xray must bind ports below 1024. Changing the traffic control of the kernel is optional,
+  # because it also allows changing addresses, routes and the firewall.
+  local capabilities=CAP_NET_BIND_SERVICE
+  [ "$SPEED_LIMITS" = 0 ] || capabilities="$capabilities CAP_NET_ADMIN"
   cat >"$UNIT_FILE" <<EOF
 [Unit]
 Description=Orbita node agent
@@ -182,9 +192,8 @@ KillMode=mixed
 TimeoutStopSec=30
 LimitNOFILE=1048576
 
-# Xray must bind ports below 1024. It needs no other privilege.
-AmbientCapabilities=CAP_NET_BIND_SERVICE
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=$capabilities
+CapabilityBoundingSet=$capabilities
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=$DATA_DIR

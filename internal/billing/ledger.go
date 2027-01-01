@@ -99,6 +99,17 @@ type LedgerEntry struct {
 	ExternalRef string `json:"external_ref,omitempty"`
 	// TermDays is the extension that came with the payment.
 	TermDays int `json:"term_days,omitempty"`
+	// GrossAmountCents is what the user paid if the entry is a payment of a user. AmountCents is
+	// then what arrived after the fees of the payment provider. 0 means that it is not known.
+	GrossAmountCents int64 `json:"gross_amount_cents,omitempty"`
+}
+
+// PaidCents returns what the payer paid, including fees.
+func (e LedgerEntry) PaidCents() int64 {
+	if e.GrossAmountCents > 0 {
+		return e.GrossAmountCents
+	}
+	return e.AmountCents
 }
 
 // refPattern allows the IDs of all common providers, but no spaces or control characters.
@@ -114,6 +125,8 @@ func (e LedgerEntry) Validate() error {
 		return fmt.Errorf("%w: kind must be income or expense", ErrInvalid)
 	case e.AmountCents < 1 || e.AmountCents > MaxAmountCents:
 		return fmt.Errorf("%w: amount_cents must be between 1 and %d", ErrInvalid, int64(MaxAmountCents))
+	case e.GrossAmountCents != 0 && (e.GrossAmountCents < e.AmountCents || e.GrossAmountCents > MaxAmountCents):
+		return fmt.Errorf("%w: gross_amount_cents must be between amount_cents and %d", ErrInvalid, int64(MaxAmountCents))
 	case !currencyPattern.MatchString(e.Currency):
 		return fmt.Errorf("%w: currency must be a three-letter upper-case code", ErrInvalid)
 	case !printable(e.Note) || utf8.RuneCountInString(e.Note) > maxNoteLength:
@@ -139,8 +152,8 @@ type Total struct {
 	NetCents     int64  `json:"net_cents"` // income minus expense
 }
 
-// Ledger holds plans and entries in memory. The zero value is ready to use. It is safe
-// for concurrent use.
+// Ledger holds plans, entries and server costs in memory. The zero value is ready to use. It
+// is safe for concurrent use.
 //
 // Entries can only be added: accounts that can be rewritten prove nothing.
 type Ledger struct {
@@ -148,9 +161,10 @@ type Ledger struct {
 	// holding it, so callers may hold their own lock.
 	mu      sync.RWMutex
 	plans   []Plan           // in creation order
-	entries []LedgerEntry    // oldest first
+	entries []LedgerEntry    // in the order of booking
 	totals  map[string]Total // by currency
 	refs    map[string]int   // index in entries by ExternalRef
+	servers []ServerCost     // in creation order; see servers.go
 }
 
 // AddPlan stores a valid plan with a unique name. The caller assigns the ID.
@@ -231,11 +245,16 @@ func (l *Ledger) EntryByRef(ref string) (LedgerEntry, bool) {
 // AddEntry books a valid entry, or returns ErrDuplicateRef. The caller assigns the ID and the
 // time.
 func (l *Ledger) AddEntry(e LedgerEntry) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.addEntry(e)
+}
+
+// addEntry requires l.mu to be held. After an error nothing has changed.
+func (l *Ledger) addEntry(e LedgerEntry) error {
 	if err := e.Validate(); err != nil {
 		return err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	if e.ExternalRef != "" {
 		if _, exists := l.refs[e.ExternalRef]; exists {
 			return ErrDuplicateRef
@@ -261,7 +280,7 @@ func (l *Ledger) AddEntry(e LedgerEntry) error {
 	return nil
 }
 
-// Summary returns up to limit entries, newest first, and the totals of all entries
+// Summary returns up to limit entries, latest booking first, and the totals of all entries
 // sorted by currency. Both come from the same moment and are never nil.
 func (l *Ledger) Summary(limit int) ([]LedgerEntry, []Total) {
 	l.mu.RLock()

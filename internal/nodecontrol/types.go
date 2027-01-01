@@ -19,6 +19,7 @@ import (
 	"github.com/NeciMNK/orbita/internal/access"
 	"github.com/NeciMNK/orbita/internal/cluster"
 	"github.com/NeciMNK/orbita/internal/edgeproxy"
+	"github.com/NeciMNK/orbita/internal/shaper"
 )
 
 const (
@@ -181,6 +182,10 @@ type DesiredState struct {
 	// the public ports itself. Both share one version, because neither works without the other:
 	// Xray must be on loopback exactly when Nginx has the public ports.
 	EdgeProxy *edgeproxy.Files `json:"edge_proxy,omitempty"`
+	// UserLimits are the speed limits of the users on this node, sorted by user ID. Each is an
+	// aggregate over all devices of the user. Users who are not listed have no limit. They share
+	// the version as well; a version that only changes limits does not restart Xray.
+	UserLimits []shaper.UserLimit `json:"user_limits,omitempty"`
 	// Probes and SpeedTest are one-time requests and not part of the state.
 	Probes    []ProbeRequest `json:"probes,omitempty"`
 	SpeedTest bool           `json:"speed_test,omitempty"`

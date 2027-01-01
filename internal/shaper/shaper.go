@@ -2,10 +2,11 @@
 // (spec/features/routing-and-shaping.md, section 6).
 //
 // Data flow: a Plan with the clients of a node and their tiers is turned into tc
-// commands by Commands, and Apply runs them through a Runner on the node. Speed test
-// results are compared with their history by DetectSpeedDrop.
+// commands by Commands, and Apply runs them through a Runner on the node. The clients come
+// from UserPlanner, which joins the limits of users (UserLimits) with their current addresses.
+// Speed test results are compared with their history by DetectSpeedDrop.
 //
-// Boundaries: the package does not know users or the node protocol. Shaping needs Linux
+// Boundaries: users are only IDs here, and the node protocol is unknown. Shaping needs Linux
 // with tc (iproute2) and root privileges; everything except ExecRunner is portable.
 package shaper
 
@@ -38,6 +39,9 @@ const (
 	rootMinor    = 1
 	firstMinor   = 2
 	defaultMinor = 0xffff
+	// firstPolicer keeps the policers, which are numbered per network namespace, away from the
+	// low numbers that the kernel gives to others.
+	firstPolicer = 0x10000
 )
 
 // SpeedTier is a speed limit that can be assigned to users.
@@ -97,6 +101,8 @@ type Client struct {
 	Addresses []netip.Addr
 	Tier      SpeedTier
 	GroupID   string // of a GroupSpeedLimit in the plan; empty means no group
+	// UploadMbps limits what the addresses send, together. 0 means unlimited.
+	UploadMbps int
 }
 
 // Plan is the complete shaping of one network interface.
@@ -137,6 +143,9 @@ func (p Plan) validate() error {
 		if err := c.Tier.Validate(); err != nil {
 			return fmt.Errorf("shaper: tier %q: %w", c.Tier.Name, err)
 		}
+		if c.UploadMbps < 0 || c.UploadMbps > MaxMbps {
+			return fmt.Errorf("shaper: upload rate must be between 0 and %d Mbit/s", MaxMbps)
+		}
 		if c.GroupID != "" && !groups[c.GroupID] {
 			return fmt.Errorf("shaper: unknown group %q", c.GroupID)
 		}
@@ -161,7 +170,8 @@ func (p Plan) validate() error {
 // download from delaying the client's other connections.
 //
 // Clients are matched by destination address: tc can only shape what an interface
-// sends, so the limits apply to downloads.
+// sends, so the tree applies to downloads. Uploads arrive, which leaves only dropping what is
+// too much: each client with an upload limit gets one policer that all its addresses share.
 func Commands(p Plan) ([][]string, error) {
 	if err := p.validate(); err != nil {
 		return nil, err
@@ -214,12 +224,49 @@ func Commands(p Plan) ([][]string, error) {
 		}
 		minor++
 	}
+	if p.limitsUpload() {
+		add("qdisc add dev %s handle ffff: ingress", p.Interface)
+	}
+	for i, c := range p.Clients {
+		if c.UploadMbps == 0 {
+			continue
+		}
+		// The index names the policer. The first filter creates it and the others refer to it:
+		// without an index, every address would get the full rate.
+		index := firstPolicer + i
+		police := fmt.Sprintf("index %d rate %dmbit burst %d conform-exceed drop/ok", index, c.UploadMbps, policeBurst(c.UploadMbps))
+		for _, a := range c.Addresses {
+			a = a.Unmap()
+			if a.Is4() {
+				add("filter add dev %s parent ffff: protocol ip prio 1 u32 match ip src %s/32 flowid :1 action police %s", p.Interface, a, police)
+			} else {
+				add("filter add dev %s parent ffff: protocol ipv6 prio 2 u32 match ip6 src %s/128 flowid :1 action police %s", p.Interface, a, police)
+			}
+			police = fmt.Sprintf("index %d", index)
+		}
+	}
 	return out, nil
 }
+
+func (p Plan) limitsUpload() bool {
+	return slices.ContainsFunc(p.Clients, func(c Client) bool { return c.UploadMbps > 0 })
+}
+
+// policeBurst returns the bytes that may arrive at once: 50 ms at the full rate, but at least two
+// of the 64 KiB packets into which the kernel merges received segments. A smaller burst would
+// drop every such packet.
+func policeBurst(mbps int) int { return max(mbps*bitsPerMbit/8/20, 128<<10) }
 
 // Runner runs a program. Tests replace it with a fake.
 type Runner interface {
 	Run(ctx context.Context, name string, args ...string) error
+}
+
+// BatchRunner is a Runner that can also run many tc commands in one process. Apply prefers it:
+// with hundreds of users, one process per command would take seconds in which nobody is limited.
+type BatchRunner interface {
+	Runner
+	RunBatch(ctx context.Context, commands [][]string) error
 }
 
 // ExecRunner runs programs directly, without a shell, so arguments are never
@@ -235,7 +282,26 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) error {
 	return nil
 }
 
-// Clear removes all shaping from an interface. It returns an error if there was none.
+// RunBatch implements BatchRunner. tc stops at the first command that fails.
+func (ExecRunner) RunBatch(ctx context.Context, commands [][]string) error {
+	var input strings.Builder
+	for _, args := range commands {
+		input.WriteString(strings.Join(args, " ") + "\n")
+	}
+	cmd := exec.CommandContext(ctx, "tc", "-batch", "-")
+	cmd.Stdin = strings.NewReader(input.String())
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("tc -batch: %w: %s", err, strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+
+// clearUpload removes the policers. An error only means that there were none.
+func clearUpload(ctx context.Context, runner Runner, iface string) {
+	_ = runner.Run(ctx, "tc", "qdisc", "del", "dev", iface, "ingress")
+}
+
+// Clear removes the download shaping from an interface. It returns an error if there was none.
 func Clear(ctx context.Context, runner Runner, iface string) error {
 	if !interfacePattern.MatchString(iface) {
 		return errors.New("shaper: invalid interface name")
@@ -253,18 +319,34 @@ func Apply(ctx context.Context, runner Runner, p Plan) error {
 	if err != nil {
 		return err
 	}
+	clearAll := func(ctx context.Context) error {
+		if p.limitsUpload() { // otherwise an ingress qdisc is not ours
+			clearUpload(ctx, runner, p.Interface)
+		}
+		return Clear(ctx, runner, p.Interface)
+	}
 	// Fails on an interface without shaping, which is the desired state anyway. A real
 	// problem shows up in the next command.
-	_ = Clear(ctx, runner, p.Interface)
+	_ = clearAll(ctx)
+	if err := runAll(ctx, runner, commands); err != nil {
+		// The cleanup must also happen if ctx was canceled in the middle.
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if clearErr := clearAll(cleanupCtx); clearErr != nil {
+			err = errors.Join(err, fmt.Errorf("remove partial shaping: %w", clearErr))
+		}
+		return fmt.Errorf("shaper: apply: %w", err)
+	}
+	return nil
+}
+
+func runAll(ctx context.Context, runner Runner, commands [][]string) error {
+	if batch, ok := runner.(BatchRunner); ok {
+		return batch.RunBatch(ctx, commands)
+	}
 	for _, args := range commands {
 		if err := runner.Run(ctx, "tc", args...); err != nil {
-			// The cleanup must also happen if ctx was canceled in the middle.
-			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			if clearErr := Clear(cleanupCtx, runner, p.Interface); clearErr != nil {
-				err = errors.Join(err, fmt.Errorf("remove partial shaping: %w", clearErr))
-			}
-			return fmt.Errorf("shaper: apply: %w", err)
+			return err
 		}
 	}
 	return nil

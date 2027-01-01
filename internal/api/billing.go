@@ -55,6 +55,9 @@ func (s *server) deletePlan(w http.ResponseWriter, r *http.Request) {
 type ledgerSummary struct {
 	Entries []billing.LedgerEntry `json:"entries"`
 	Totals  []billing.Total       `json:"totals"` // of all entries, not only the listed ones
+	// MonthlyServerCosts are the fixed costs of each month. They are not part of Totals, which
+	// contain a server only once it was paid.
+	MonthlyServerCosts []billing.ServerTotal `json:"monthly_server_costs"`
 }
 
 func (s *server) getLedger(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +71,7 @@ func (s *server) getLedger(w http.ResponseWriter, r *http.Request) {
 		limit = n
 	}
 	entries, totals := s.Store.LedgerSummary(limit)
-	s.writeJSON(w, http.StatusOK, ledgerSummary{entries, totals})
+	s.writeJSON(w, http.StatusOK, ledgerSummary{entries, totals, s.Store.ServerCosts().MonthlyTotals})
 }
 
 func (s *server) createLedgerEntry(w http.ResponseWriter, r *http.Request) {

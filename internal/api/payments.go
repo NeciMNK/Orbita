@@ -406,10 +406,13 @@ type Payment struct {
 	ExternalRef string // unique ID at the provider
 	UserID      string
 	PlanID      string // empty means the plan of the user
-	AmountCents int64
-	Currency    string
-	Days        int // 0 means as many as the amount buys
-	Note        string
+	AmountCents int64  // what the client paid; decides about the term
+	// NetAmountCents is what arrived after the fees of the provider and is booked as income; nil
+	// means all of AmountCents.
+	NetAmountCents *int64
+	Currency       string
+	Days           int // 0 means as many as the amount buys
+	Note           string
 }
 
 // PaymentResult is the PaymentResult schema of api/openapi.yaml.
@@ -426,6 +429,15 @@ func (s *MemoryStore) CreatePayment(p Payment, actor Actor) (PaymentResult, erro
 	if !billing.ValidRef(p.ExternalRef) {
 		return PaymentResult{}, fmt.Errorf("%w: external_ref must be 1-128 printable ASCII characters without spaces", billing.ErrInvalid)
 	}
+	if p.AmountCents < 1 || p.AmountCents > billing.MaxAmountCents {
+		return PaymentResult{}, fmt.Errorf("%w: amount_cents must be between 1 and %d", billing.ErrInvalid, int64(billing.MaxAmountCents))
+	}
+	net := p.AmountCents
+	if p.NetAmountCents != nil {
+		if net = *p.NetAmountCents; net < 1 || net > p.AmountCents {
+			return PaymentResult{}, fmt.Errorf("%w: net_amount_cents must be between 1 and amount_cents", billing.ErrInvalid)
+		}
+	}
 	s.mu.Lock()
 	defer s.unlock()
 	u := s.find(p.UserID)
@@ -433,7 +445,10 @@ func (s *MemoryStore) CreatePayment(p Payment, actor Actor) (PaymentResult, erro
 		return PaymentResult{}, fmt.Errorf("%w: user_id does not exist", errInvalidReference)
 	}
 	if entry, ok := s.ledger.EntryByRef(p.ExternalRef); ok {
-		if entry.UserID != p.UserID || entry.AmountCents != p.AmountCents || entry.Currency != p.Currency {
+		// A repetition may leave out the net amount, for example if an admin has added it. One that
+		// names another is no repetition.
+		if entry.UserID != p.UserID || entry.PaidCents() != p.AmountCents || entry.Currency != p.Currency ||
+			p.NetAmountCents != nil && entry.AmountCents != net {
 			// Two different payments under one reference: confirming the second would lose it.
 			return PaymentResult{}, fmt.Errorf("%w with another user, amount or currency", billing.ErrDuplicateRef)
 		}
@@ -471,7 +486,7 @@ func (s *MemoryStore) CreatePayment(p Payment, actor Actor) (PaymentResult, erro
 		days = 0 // already unlimited, so there is nothing to extend
 	}
 	entry := billing.LedgerEntry{
-		ID: newUUID(), Kind: billing.KindIncome, AmountCents: p.AmountCents, Currency: p.Currency, UserID: u.ID,
+		ID: newUUID(), Kind: billing.KindIncome, AmountCents: net, GrossAmountCents: p.AmountCents, Currency: p.Currency, UserID: u.ID,
 		PlanID: plan.ID, Note: p.Note, CreatedAt: s.now().UTC(), ExternalRef: p.ExternalRef, TermDays: days,
 	}
 	// The first change, and the last step that can fail.
@@ -479,12 +494,12 @@ func (s *MemoryStore) CreatePayment(p Payment, actor Actor) (PaymentResult, erro
 		return PaymentResult{}, err
 	}
 	s.record("payment.create", "ledger_entry", entry.ID, actor, map[string]any{
-		"amount_cents": p.AmountCents, "currency": p.Currency, "user_id": u.ID, "days": days, "external_ref": p.ExternalRef})
+		"amount_cents": p.AmountCents, "net_amount_cents": net, "currency": p.Currency, "user_id": u.ID, "days": days, "external_ref": p.ExternalRef})
 	if days > 0 {
 		s.startPaidTerm(u, plan, days, actor)
 	}
 	s.publishUser(webhooks.EventPaymentSucceeded, u, map[string]any{
-		"entry_id": entry.ID, "amount_cents": p.AmountCents, "currency": p.Currency, "plan_id": plan.ID})
+		"entry_id": entry.ID, "amount_cents": p.AmountCents, "net_amount_cents": net, "currency": p.Currency, "plan_id": plan.ID})
 	return PaymentResult{Entry: entry, User: s.snapshot(u)}, nil
 }
 
@@ -514,13 +529,14 @@ func (s *MemoryStore) startPaidTerm(u *User, plan billing.Plan, days int, actor 
 
 func (s *server) createPayment(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ExternalRef string `json:"external_ref"`
-		UserID      string `json:"user_id"`
-		PlanID      string `json:"plan_id"`
-		AmountCents int64  `json:"amount_cents"`
-		Currency    string `json:"currency"`
-		Days        int    `json:"days"`
-		Note        string `json:"note"`
+		ExternalRef    string `json:"external_ref"`
+		UserID         string `json:"user_id"`
+		PlanID         string `json:"plan_id"`
+		AmountCents    int64  `json:"amount_cents"`
+		NetAmountCents *int64 `json:"net_amount_cents"`
+		Currency       string `json:"currency"`
+		Days           int    `json:"days"`
+		Note           string `json:"note"`
 	}
 	if !s.readJSON(w, r, &req) {
 		return

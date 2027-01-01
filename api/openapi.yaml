@@ -1912,6 +1912,146 @@ paths:
                 $ref: "#/components/schemas/LedgerEntry"
         "400":
           $ref: "#/components/responses/BadRequest"
+  /ledger/servers:
+    get:
+      summary: List the recurring costs of servers and their monthly sums
+      operationId: listServerCosts
+      responses:
+        "200":
+          description: Servers in creation order
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServerCostList"
+    post:
+      summary: Add a server (owner and operator)
+      description: Requires `name`, `monthly_cost_cents`, `currency` and `billing_day`.
+      operationId: createServerCost
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ServerCostRequest"
+      responses:
+        "201":
+          description: Created server
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServerCost"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /ledger/servers/{id}:
+    put:
+      summary: Change a server (owner and operator)
+      description: Fields that are left out keep their value.
+      operationId: updateServerCost
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ServerCostRequest"
+      responses:
+        "200":
+          description: Changed server
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServerCost"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      summary: Delete a server (owner and operator)
+      description: Payments that were booked stay in the ledger.
+      operationId: deleteServerCost
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          $ref: "#/components/responses/Status"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /ledger/servers/{id}/pay:
+    post:
+      summary: Record a payment for a server (owner and operator)
+      description: |
+        Books an expense and moves `next_payment_date` and `paid_through` in one step. The new term
+        follows the paid one without a gap. Whole months without a payment are skipped.
+        Repeating the request books another payment.
+      operationId: payServerCost
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PayServerRequest"
+      responses:
+        "201":
+          description: Booked payment
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [server, entry]
+                properties:
+                  server:
+                    $ref: "#/components/schemas/ServerCost"
+                  entry:
+                    $ref: "#/components/schemas/LedgerEntry"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /billing/payments:
+    post:
+      summary: Confirm a payment of a client (owner and operator)
+      description: |
+        For admins and payment providers. Extends the term of the user by what `amount_cents` buys and
+        books `net_amount_cents` as income, in one step. Sends the webhook `payment.succeeded`.
+        A repetition with the same `external_ref` changes nothing.
+      operationId: createPayment
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePaymentRequest"
+      responses:
+        "200":
+          description: The payment was booked before; nothing has changed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentResult"
+        "201":
+          description: Booked payment
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          description: Another payment has the same `external_ref`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /webhooks:
     get:
       summary: List webhooks without their secrets (owner and operator)
@@ -2628,13 +2768,184 @@ components:
             created_at:
               type: string
               format: date-time
+              description: For a payment of a server, the day on which it was paid
+            external_ref:
+              type: string
+              description: ID of a payment at its provider
+            term_days:
+              type: integer
+              description: Days by which a payment has extended the user
+            gross_amount_cents:
+              type: integer
+              format: int64
+              description: |
+                What the user paid, if the entry is a payment. `amount_cents` is then what was received
+                after fees.
+    CreatePaymentRequest:
+      type: object
+      required: [external_ref, user_id, amount_cents, currency]
+      properties:
+        external_ref:
+          type: string
+          pattern: "^[!-~]{1,128}$"
+          description: Unique ID of the payment
+        user_id:
+          type: string
+          format: uuid
+        plan_id:
+          type: string
+          description: Left out, it is the plan of the user
+        amount_cents:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 100000000000
+          description: What the client paid. Decides about the term
+        net_amount_cents:
+          type: integer
+          format: int64
+          minimum: 1
+          description: |
+            What was received after the fees of the provider, at most `amount_cents`, which is also the
+            default. Booked as income
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        days:
+          type: integer
+          minimum: 0
+          maximum: 3650
+          description: Replaces the calculated term; 0 or left out means as many as the amount buys
+        note:
+          type: string
+          maxLength: 500
+    PaymentResult:
+      type: object
+      required: [entry, user, duplicate]
+      properties:
+        entry:
+          $ref: "#/components/schemas/LedgerEntry"
+        user:
+          type: object
+          description: The user after the payment, as in `User` but without what follows from squads
+          additionalProperties: true
+        duplicate:
+          type: boolean
+    TermDiscount:
+      type: object
+      required: [min_months, discount_pct]
+      properties:
+        min_months:
+          type: integer
+          minimum: 1
+          maximum: 120
+        discount_pct:
+          type: integer
+          minimum: 1
+          maximum: 99
+    ServerCostRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 64
+        node_id:
+          type: string
+          description: ID of the node on the server, or empty
+        monthly_cost_cents:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 100000000000
+          description: Without any discount
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        billing_day:
+          type: integer
+          minimum: 1
+          maximum: 31
+          description: Shorter months use their last day
+        next_payment_date:
+          type: string
+          description: First day that is not paid, as YYYY-MM-DD. Empty selects the next billing day
+        paid_through:
+          type: string
+          description: Last paid day, as YYYY-MM-DD; empty before the first payment
+        term_discounts:
+          type: array
+          maxItems: 12
+          description: A longer term needs a higher discount
+          items:
+            $ref: "#/components/schemas/TermDiscount"
+    ServerCost:
+      allOf:
+        - $ref: "#/components/schemas/ServerCostRequest"
+        - type: object
+          required: [id, name, node_id, monthly_cost_cents, currency, billing_day, next_payment_date, paid_through, last_term_months, term_discounts]
+          properties:
+            id:
+              type: string
+              format: uuid
+            last_term_months:
+              type: integer
+              description: Months of the latest payment; 0 before the first one
+    ServerTotal:
+      type: object
+      required: [currency, monthly_cents]
+      properties:
+        currency:
+          type: string
+        monthly_cents:
+          type: integer
+          format: int64
+          description: Costs of all servers in this currency per month, without discounts
+    ServerCostList:
+      type: object
+      required: [servers, monthly_totals]
+      properties:
+        servers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ServerCost"
+        monthly_totals:
+          type: array
+          description: One item per currency
+          items:
+            $ref: "#/components/schemas/ServerTotal"
+    PayServerRequest:
+      type: object
+      required: [months]
+      properties:
+        months:
+          type: integer
+          minimum: 1
+          maximum: 120
+        payment_date:
+          type: string
+          format: date
+          description: Today if left out; not in the future
+        paid_amount_cents:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Replaces the price calculated from `term_discounts`
+        note:
+          type: string
+          maxLength: 500
+          description: Left out, the entry describes the payment
     LedgerSummary:
       type: object
-      required: [entries, totals]
+      required: [entries, totals, monthly_server_costs]
       properties:
+        monthly_server_costs:
+          type: array
+          description: Fixed costs of each month, one item per currency. Not part of `totals` until they are paid
+          items:
+            $ref: "#/components/schemas/ServerTotal"
         entries:
           type: array
-          description: Newest first
+          description: Latest booking first
           items:
             $ref: "#/components/schemas/LedgerEntry"
         totals:

@@ -20,6 +20,7 @@ import (
 
 	"github.com/NeciMNK/orbita/internal/edgeproxy"
 	"github.com/NeciMNK/orbita/internal/protocol"
+	"github.com/NeciMNK/orbita/internal/shaper"
 )
 
 // NodeRecord is the stored form of a node. It contains credentials (see Config and
@@ -34,12 +35,14 @@ type NodeRecord struct {
 	Config        json.RawMessage  `json:"config,omitempty"`     // desired Xray config
 	EdgeProxy     *edgeproxy.Files `json:"edge_proxy,omitempty"` // belongs to Config
 	Inbounds      []InboundRecord  `json:"inbounds,omitempty"`
-	LastSeenAt    time.Time        `json:"last_seen_at,omitzero"`
-	Heartbeat     HeartbeatReport  `json:"heartbeat"`
-	Boots         []BootRecord     `json:"boots,omitempty"` // oldest first
-	UplinkBytes   int64            `json:"uplink_bytes"`
-	DownlinkBytes int64            `json:"downlink_bytes"`
-	RemoteIP      string           `json:"remote_ip,omitempty"`
+	// UserLimits belong to ConfigVersion, like Config.
+	UserLimits    []shaper.UserLimit `json:"user_limits,omitempty"`
+	LastSeenAt    time.Time          `json:"last_seen_at,omitzero"`
+	Heartbeat     HeartbeatReport    `json:"heartbeat"`
+	Boots         []BootRecord       `json:"boots,omitempty"` // oldest first
+	UplinkBytes   int64              `json:"uplink_bytes"`
+	DownlinkBytes int64              `json:"downlink_bytes"`
+	RemoteIP      string             `json:"remote_ip,omitempty"`
 	// Down tells that the outage of the node was announced. Without it, a restart of the
 	// panel during the outage would announce it again.
 	Down bool `json:"down,omitempty"`
@@ -78,7 +81,7 @@ func (h *Hub) Export(visit func(nodes []NodeRecord)) {
 			ID: n.id, Spec: n.spec, CreatedAt: n.createdAt, CertIssuedAt: n.certIssued,
 			ConfigVersion: n.version, Config: n.config, EdgeProxy: n.edge, // replaced on changes, never modified
 			LastSeenAt: n.lastSeen, Heartbeat: n.heartbeat, UplinkBytes: n.uplink, DownlinkBytes: n.downlink,
-			RemoteIP: n.remoteIP, Down: n.declared == declaredDown,
+			RemoteIP: n.remoteIP, Down: n.declared == declaredDown, UserLimits: n.limits,
 		}
 		for _, in := range n.inbounds {
 			users := make([]UserRecord, 0, len(in.Users))
@@ -120,7 +123,7 @@ func (h *Hub) Restore(nodes []NodeRecord) error {
 		n := &nodeState{
 			id: r.ID, spec: spec, createdAt: r.CreatedAt, certIssued: r.CertIssuedAt, version: r.ConfigVersion,
 			lastSeen: r.LastSeenAt, heartbeat: r.Heartbeat, uplink: r.UplinkBytes, downlink: r.DownlinkBytes,
-			restored: true, remoteIP: r.RemoteIP,
+			restored: true, remoteIP: r.RemoteIP, limits: r.UserLimits,
 		}
 		if r.Down {
 			n.declared = declaredDown
