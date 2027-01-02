@@ -3808,7 +3808,7 @@ components:
           maxLength: 64
         address:
           type: string
-          description: Host name or IP address
+          description: Host name or IP address. IPv6 may be written with or without brackets and is stored without them
         country_code:
           type: string
           description: ISO 3166-1 alpha-2
@@ -4252,6 +4252,12 @@ components:
           items:
             type: string
             pattern: "^/[A-Za-z0-9._~/-]{1,255}$"
+        enable_ipv6:
+          type: boolean
+          default: false
+          description: >-
+            Also listens on `[::]:443` and `[::]:80`. Every server with Nginx must support IPv6, or Nginx
+            rejects the configuration and the previous one stays active
     EdgeProxyProblem:
       type: object
       required: [host_id, name, message]
@@ -5215,7 +5221,9 @@ components:
           maxLength: 64
         domain:
           type: string
-          description: Host name or IP address; an allowlist relay needs a host name
+          description: >-
+            Host name or IP address; an allowlist relay needs a host name. IPv6 may be written with or
+            without brackets and is stored without them, in canonical form
         port:
           type: integer
           minimum: 1

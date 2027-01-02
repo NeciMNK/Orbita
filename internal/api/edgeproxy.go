@@ -65,6 +65,7 @@ func (s *MemoryStore) UpdateEdgeProxy(settings edgeproxy.Settings, actor Actor) 
 	s.changed("settings.edge_proxy.update", "settings", "edge_proxy", actor, map[string]any{
 		"enabled": settings.Enabled, "node_overrides": settings.NodeOverrides, "panel_domain": settings.PanelDomain,
 		"sub_domain": settings.SubDomain, "panel_node_id": settings.PanelNodeID, "port80_paths": len(settings.Port80Paths),
+		"enable_ipv6": settings.EnableIPv6,
 	})
 }
 

@@ -165,6 +165,28 @@ func deriveKey(serverKey []byte, purpose, credential string) []byte {
 	return mac.Sum(nil)
 }
 
+// NormalizeAddress returns the form in which the address of a node or host is stored, and whether
+// it is valid: a host name as it is, or an IP address in canonical form. An IPv6 address may come
+// in brackets but is stored bare, since "address" fields of client configs need it that way;
+// net.JoinHostPort adds the brackets wherever a port follows.
+func NormalizeAddress(s string) (string, bool) {
+	text, bracketed := strings.CutPrefix(s, "[")
+	if bracketed {
+		var closed bool
+		if text, closed = strings.CutSuffix(text, "]"); !closed {
+			return "", false
+		}
+	}
+	addr, err := netip.ParseAddr(text)
+	switch {
+	case err != nil:
+		return s, !bracketed && IsFQDN(s)
+	case addr.Zone() != "" || bracketed && !addr.Is6():
+		return "", false // a zone names an interface of one machine and means nothing to others
+	}
+	return addr.Unmap().String(), true
+}
+
 // checkClientHost validates the address that clients connect to and reports whether
 // it is a host name.
 func checkClientHost(host Host) (isFQDN bool, err error) {

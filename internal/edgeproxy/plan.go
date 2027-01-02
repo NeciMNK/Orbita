@@ -159,7 +159,7 @@ func Build(in Input) Plan {
 	s := in.Settings
 	plan := Plan{Config: Config{
 		HTTPSPort: in.HTTPSPort, CertFile: s.CertFile, KeyFile: s.KeyFile, DecoyDomain: s.DecoyDomain, DecoyHTML: s.DecoyHTML,
-		ReservedPorts: slices.Clone(in.ReservedPorts),
+		ReservedPorts: slices.Clone(in.ReservedPorts), IPv6: s.EnableIPv6,
 	}}
 	x := newIndex(in.HTTPSPort)
 

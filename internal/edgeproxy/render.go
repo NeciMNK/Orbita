@@ -83,6 +83,8 @@ type Config struct {
 	HTTP              []HTTPRoute
 	// ReservedPorts are loopback ports of other programs that Render must not listen on.
 	ReservedPorts []int
+	// IPv6 adds listeners on [::] for the public ports. The loopback listeners need none.
+	IPv6 bool
 }
 
 // Files are the rendered files. Stream belongs into the stream context of nginx.conf, HTTP into
@@ -384,11 +386,9 @@ server {
 	b.WriteString(entries.String())
 	// Probes with an unknown or no name see an ordinary web site.
 	fmt.Fprintf(&b, "    default %s;\n}\n", internal)
-	b.WriteString(`
-server {
-    listen 0.0.0.0:443;
-    listen [::]:443;
-    ssl_preread on;
+	b.WriteString("\nserver {\n")
+	writePublicListen(&b, c, PublicHTTPSPort, "")
+	b.WriteString(`    ssl_preread on;
     proxy_protocol on;
     proxy_connect_timeout 5s;
     proxy_timeout 1h;
@@ -397,6 +397,15 @@ server {
 `)
 	b.WriteString(bridges.String())
 	return b.String(), nil
+}
+
+// writePublicListen opens a public port. Nginx does not accept IPv4 on [::], so dual stack takes
+// two listeners.
+func writePublicListen(b *strings.Builder, c Config, port int, suffix string) {
+	fmt.Fprintf(b, "    listen 0.0.0.0:%d%s;\n", port, suffix)
+	if c.IPv6 {
+		fmt.Fprintf(b, "    listen [::]:%d%s;\n", port, suffix)
+	}
 }
 
 // renderHTTP renders port 80 and the internal HTTPS server. routes must be sorted by domain.
@@ -413,7 +422,7 @@ func renderHTTP(c Config, routes []HTTPRoute, page string) string {
 	}
 
 	// Default servers come first. They answer every name without a route of its own.
-	writePort80(&b, "", nil)
+	writePort80(&b, c, "", nil)
 	name := c.DecoyDomain
 	if slices.ContainsFunc(routes, func(r HTTPRoute) bool { return r.Domain == name }) {
 		name = "" // has a server below, which shows the same page
@@ -433,7 +442,7 @@ func renderHTTP(c Config, routes []HTTPRoute, page string) string {
 			}
 		}
 		if len(open) > 0 {
-			writePort80(&b, group[0].Domain, open)
+			writePort80(&b, c, group[0].Domain, open)
 		}
 		writeHTTPS(&b, c, group[0].Domain, false, group, page)
 		start = end
@@ -452,13 +461,14 @@ func writeCommon(b *strings.Builder) {
 }
 
 // writePort80 writes a server for unencrypted requests: the default one if domain is empty.
-func writePort80(b *strings.Builder, domain string, routes []HTTPRoute) {
+func writePort80(b *strings.Builder, c Config, domain string, routes []HTTPRoute) {
 	b.WriteString("\nserver {\n")
+	suffix := ""
 	if domain == "" {
-		b.WriteString("    listen 0.0.0.0:80 default_server;\n    listen [::]:80 default_server;\n    server_name _;\n")
-	} else {
-		fmt.Fprintf(b, "    listen 0.0.0.0:80;\n    listen [::]:80;\n    server_name %s;\n", domain)
+		domain, suffix = "_", " default_server"
 	}
+	writePublicListen(b, c, PublicHTTPPort, suffix)
+	fmt.Fprintf(b, "    server_name %s;\n", domain)
 	writeCommon(b)
 	root := false
 	for _, r := range routes {

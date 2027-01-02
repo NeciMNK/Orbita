@@ -13,13 +13,13 @@ Automatically configure and manage Nginx as a unified front-end multiplexer on e
 ## 3. Architecture
 
 ### 3.1 Port `443/tcp` — Nginx `stream` SNI Router (`ssl_preread on`)
-- Nginx listens on `0.0.0.0:443` and `[::]:443` inside a `stream {}` block with `ssl_preread on;` and inspects `$ssl_preread_server_name` without decrypting Reality/passthrough TLS handshakes:
+- Nginx listens on `0.0.0.0:443`, and with `enable_ipv6` (default `false`, since Nginx refuses the configuration on a kernel without IPv6) also on `[::]:443`, inside a `stream {}` block with `ssl_preread on;` and inspects `$ssl_preread_server_name` without decrypting Reality/passthrough TLS handshakes:
   - **Reality / Passthrough routes:** Every SNI from each active Reality host's `sni_pool` maps to that inbound's loopback target (`127.0.0.1:<internal_port>`). When `proxy_protocol` is enabled for the route (`xver: 1` or `2`), Nginx emits `proxy_protocol on;` so Xray sees the real client IP.
   - **TLS-terminated HTTP/WS/XHTTP/Panel/Sub domains:** Any domain served by Nginx's own HTTPS server (WS+TLS, XHTTP+TLS, subscription domain, panel domain) maps to `127.0.0.1:<internal_https_port>` (default `127.0.0.1:4443`, `proxy_protocol on`).
   - **Default / unknown SNI (active-probe resistance):** Maps to `127.0.0.1:4443`, which serves a clean decoy HTTPS website (or configured decoy response) instead of exposing proxy errors.
 
 ### 3.2 Internal HTTPS (`127.0.0.1:4443`) & Port `80/tcp` — Nginx `http` Block
-- **Port `80/tcp`:** Listens on `0.0.0.0:80` and `[::]:80`. Redirects standard web requests to `https://$host$request_uri` (HTTP `301`), while optionally proxying explicitly configured HTTP-80 WebSocket/XHTTP stealth paths (`port80_paths`) to their loopback Xray listeners.
+- **Port `80/tcp`:** Listens on `0.0.0.0:80`, and with `enable_ipv6` also on `[::]:80`. Redirects standard web requests to `https://$host$request_uri` (HTTP `301`), while optionally proxying explicitly configured HTTP-80 WebSocket/XHTTP stealth paths (`port80_paths`) to their loopback Xray listeners.
 - **Internal HTTPS (`127.0.0.1:4443 ssl proxy_protocol`):**
   - Uses the node/panel's Let's Encrypt ACME certificate (`fullchain.pem` / `privkey.pem`), TLS 1.2 + TLS 1.3, HTTP/2 enabled, `set_real_ip_from 127.0.0.1; real_ip_header proxy_protocol;`.
   - Multiplexes by `server_name` and `location` path:

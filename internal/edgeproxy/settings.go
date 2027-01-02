@@ -40,6 +40,10 @@ type Settings struct {
 
 	// Port80Paths lists WebSocket and XHTTP paths that clients reach on port 80 without TLS.
 	Port80Paths []string `json:"port80_paths"`
+
+	// EnableIPv6 also opens the public ports on IPv6. It is off by default, because Nginx refuses
+	// the whole configuration if the kernel of a server has no IPv6.
+	EnableIPv6 bool `json:"enable_ipv6"`
 }
 
 // DefaultSettings returns the settings of a new cluster.

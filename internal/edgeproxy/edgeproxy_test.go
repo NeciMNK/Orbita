@@ -89,7 +89,7 @@ func TestRenderMixed(t *testing.T) {
 	}
 
 	wantParts(t, "stream", files.Stream,
-		"listen 0.0.0.0:443;", "listen [::]:443;", "ssl_preread on;", "proxy_protocol on;", "default 127.0.0.1:4443;",
+		"listen 0.0.0.0:443;", "ssl_preread on;", "proxy_protocol on;", "default 127.0.0.1:4443;",
 		"a.example.org 127.0.0.1:30000;", "b.example.org 127.0.0.1:30000;", // one bridge per upstream
 		"listen 127.0.0.1:30000 proxy_protocol;", "proxy_pass "+r1.Address()+";",
 		"c.example.org "+r2.Address()+";", "ws.example.net 127.0.0.1:4443;", "panel.example.com 127.0.0.1:4443;")
@@ -97,7 +97,7 @@ func TestRenderMixed(t *testing.T) {
 		t.Errorf("an inbound that expects the PROXY header got a bridge:\n%s", files.Stream)
 	}
 	wantParts(t, "http", files.HTTP,
-		"listen 0.0.0.0:80 default_server;", "listen [::]:80 default_server;", "return 301 https://$host$request_uri;",
+		"listen 0.0.0.0:80 default_server;", "return 301 https://$host$request_uri;",
 		"listen 127.0.0.1:4443 ssl http2 proxy_protocol default_server;", "real_ip_header proxy_protocol;", "set_real_ip_from 127.0.0.1;",
 		"ssl_protocols TLSv1.2 TLSv1.3;", "ssl_certificate /etc/ssl/a.pem;", "ssl_certificate "+DefaultCertFile+";",
 		"location = /secret {", `if ($http_upgrade !~* "^websocket$") {`, "proxy_pass http://127.0.0.1:21000;",
@@ -130,6 +130,30 @@ func TestRenderMixed(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+	}
+}
+
+// TestIPv6Listeners checks that dual stack is opt-in and adds nothing but the public listeners.
+func TestIPv6Listeners(t *testing.T) {
+	in := mixedInput()
+	plain, err := Render(Build(in).Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(plain.Stream+plain.HTTP, "[::]") {
+		t.Error("IPv6 is on by default")
+	}
+	in.Settings.EnableIPv6 = true
+	dual, err := Render(Build(in).Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantParts(t, "stream", dual.Stream, "    listen 0.0.0.0:443;\n    listen [::]:443;\n")
+	wantParts(t, "http", dual.HTTP, "    listen 0.0.0.0:80 default_server;\n    listen [::]:80 default_server;\n",
+		"    listen 0.0.0.0:80;\n    listen [::]:80;\n    server_name ws.example.net;\n")
+	without := strings.NewReplacer("    listen [::]:443;\n", "", "    listen [::]:80 default_server;\n", "", "    listen [::]:80;\n", "")
+	if without.Replace(dual.Stream) != plain.Stream || without.Replace(dual.HTTP) != plain.HTTP {
+		t.Error("IPv6 changes more than the public listeners")
 	}
 }
 

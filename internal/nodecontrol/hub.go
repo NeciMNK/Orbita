@@ -10,7 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/netip"
+
 	"reflect"
 	"regexp"
 	"slices"
@@ -200,6 +200,7 @@ func (s NodeSpec) normalize() (NodeSpec, error) {
 	if s.Role == "" {
 		s.Role = RoleDirect
 	}
+	address, addressOK := protocol.NormalizeAddress(s.Address)
 	switch {
 	case s.Name == "" || !utf8.ValidString(s.Name) || utf8.RuneCountInString(s.Name) > maxNameLength ||
 		strings.TrimSpace(s.Name) != s.Name ||
@@ -209,7 +210,7 @@ func (s NodeSpec) normalize() (NodeSpec, error) {
 		return s, fmt.Errorf("%w: country_code must be a two-letter code", ErrInvalid)
 	case s.Role != RoleDirect && s.Role != RoleWLRelay && s.Role != RoleGaming:
 		return s, fmt.Errorf("%w: role must be direct, wl_relay or gaming", ErrInvalid)
-	case s.Address != "" && !validAddress(s.Address):
+	case s.Address != "" && !addressOK:
 		return s, fmt.Errorf("%w: address must be a host name or an IP address", ErrInvalid)
 	case s.DailyEgressAlertGB < 0 || s.DailyEgressAlertGB > maxEgressAlertGB:
 		return s, fmt.Errorf("%w: daily_egress_alert_gb must be between 0 and %d", ErrInvalid, maxEgressAlertGB)
@@ -218,13 +219,8 @@ func (s NodeSpec) normalize() (NodeSpec, error) {
 	if err != nil {
 		return s, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	s.AccessPolicy = policy
+	s.AccessPolicy, s.Address = policy, address
 	return s, nil
-}
-
-func validAddress(address string) bool {
-	_, err := netip.ParseAddr(address)
-	return err == nil || protocol.IsFQDN(address)
 }
 
 // nameTaken requires h.mu to be held.

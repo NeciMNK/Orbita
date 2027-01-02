@@ -232,6 +232,14 @@ function EdgeProxyForm({ status, onSaved }: EdgeProxyFormProps) {
         ))}
       </Row>
       <Form.Item
+        name="enable_ipv6"
+        label={t('Listen on IPv6')}
+        valuePropName="checked"
+        extra={t('Opens ports 443 and 80 on IPv6 as well. Every server with Nginx must support IPv6, or Nginx rejects the configuration.')}
+      >
+        <Switch />
+      </Form.Item>
+      <Form.Item
         name="port80_paths"
         label={t('Paths on port 80')}
         extra={t('WebSocket and XHTTP paths that clients reach without TLS')}

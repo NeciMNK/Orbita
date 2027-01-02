@@ -229,12 +229,12 @@ func TestCommands(t *testing.T) {
 	say(userID, "/status")
 	telegram.wantAnswer("42: no account")
 	say(userID, "/start CODE")
-	telegram.wantAnswer("free plan is active", "https://sub.example.com/sub/token", "4 GiB of 5 GiB left", "Expires: never")
+	telegram.wantAnswer("бесплатный тариф активен", "1 GiB из 5 GiB", "бессрочно")
 	if backend.code != "CODE" || backend.name != "@name" {
 		t.Errorf("got invite code %q of %q", backend.code, backend.name)
 	}
 	say(userID, "/start@OrbitaBot")
-	telegram.wantAnswer("Welcome back")
+	telegram.wantAnswer("42: 👤 tg")
 	say(userID, "/status")
 	telegram.wantAnswer("Status: active")
 	say(userID, "/credit")
@@ -274,7 +274,8 @@ func TestCommands(t *testing.T) {
 	}
 }
 
-// TestHiddenBilling checks that users who do not pay see no command about payments.
+// TestHiddenBilling checks that users who do not pay see no command about payments. TestMenuKeys
+// does the same for the buttons.
 func TestHiddenBilling(t *testing.T) {
 	telegram := newFakeTelegram(t)
 	server := httptest.NewServer(telegram)
@@ -282,7 +283,7 @@ func TestHiddenBilling(t *testing.T) {
 	startBot(t, Options{Backend: &fakeBackend{accounts: map[int64]Account{
 		userID: {Username: "staff", Status: "active", HideBilling: true}, adminID: {Username: "payer", Status: "active"},
 	}}, baseURL: server.URL})
-	for i, text := range []string{"/start", "/help"} {
+	for i, text := range []string{"/help", "/unknown"} {
 		telegram.pending <- messageUpdate(2*i+1, "private", userID, text)
 		if got := <-telegram.sent; !strings.Contains(got, "/invite") || strings.Contains(got, "/credit") || strings.Contains(got, "/remind") || strings.Contains(got, "pay") {
 			t.Errorf("%s of a user who does not pay: %q", text, got)

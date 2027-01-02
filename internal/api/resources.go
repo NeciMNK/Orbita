@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/netip"
+
 	"net/url"
 	"regexp"
 	"slices"
@@ -433,8 +433,9 @@ var dnsRefPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{0,128}$`)
 // host validates the request. Errors are safe to show; the drivers guarantee that
 // theirs contain no key material.
 func (req createHostRequest) host(registry *protocol.Registry) (Host, error) {
+	domain, domainOK := protocol.NormalizeAddress(strings.ToLower(req.Domain))
 	h := Host{
-		Name: req.Name, Domain: strings.ToLower(req.Domain), Port: req.Port, Weight: defaultHostWeight,
+		Name: req.Name, Domain: domain, Port: req.Port, Weight: defaultHostWeight,
 		IsWhitelistRelay: req.IsWhitelistRelay, Enabled: req.Enabled == nil || *req.Enabled,
 		DNSProvider: req.DNSProvider, DNSZoneID: req.DNSZoneID, DNSRecordID: req.DNSRecordID,
 	}
@@ -444,13 +445,12 @@ func (req createHostRequest) host(registry *protocol.Registry) (Host, error) {
 	var relayOK, decoyOK bool
 	h.RelayNodeID, relayOK = optionalID(req.RelayNodeID)
 	h.DecoyHostID, decoyOK = optionalID(req.DecoyHostID)
-	_, ipErr := netip.ParseAddr(h.Domain)
 	switch {
 	case !validName(h.Name, maxUsernameLength):
 		return Host{}, fmt.Errorf("name must be 1-%d printable characters without surrounding spaces", maxUsernameLength)
 	case h.IsWhitelistRelay && !protocol.IsFQDN(h.Domain):
 		return Host{}, errors.New("domain of an allowlist relay must be a fully qualified domain name, not an IP address")
-	case ipErr != nil && !protocol.IsFQDN(h.Domain):
+	case !domainOK:
 		return Host{}, errors.New("domain must be a fully qualified domain name or an IP address")
 	case h.Port < 1 || h.Port > 65535:
 		return Host{}, errors.New("port must be between 1 and 65535")

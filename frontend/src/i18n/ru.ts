@@ -645,6 +645,9 @@ export const ru = {
   'Certificate file': 'Файл сертификата',
   'Key file': 'Файл ключа',
   'On each server, for names without a certificate of their own': 'На каждом сервере, для имён без собственного сертификата',
+  'Listen on IPv6': 'Принимать соединения по IPv6',
+  'Opens ports 443 and 80 on IPv6 as well. Every server with Nginx must support IPv6, or Nginx rejects the configuration.':
+    'Открывает порты 443 и 80 и для IPv6. Каждый сервер с Nginx должен поддерживать IPv6, иначе Nginx отклонит конфигурацию.',
   'Paths on port 80': 'Пути на порту 80',
   'WebSocket and XHTTP paths that clients reach without TLS': 'Пути WebSocket и XHTTP, доступные клиентам без TLS',
   'Use paths such as /abc with letters, digits and . _ ~ / -': 'Укажите пути вида /abc: буквы, цифры и . _ ~ / -',

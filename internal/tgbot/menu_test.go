@@ -1,9 +1,12 @@
 package tgbot
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -40,8 +43,8 @@ func TestMenuKeys(t *testing.T) {
 		userID: {Status: "active"}, 43: {Status: "active", HideBilling: true}, 44: {Status: "active"},
 	}}
 	b, ctx := newMenuBot(t, backend, ""), context.Background()
-	user := []string{"m:sub", "m:ai", "m:credit", "m:remind", "m:invite", "m:help"}
-	exempt := []string{"m:sub", "m:ai", "m:invite", "m:help"}
+	user := []string{"m:sub", "m:qr", "m:ai", "m:invite", "m:credit", "m:remind", "m:menu", "m:help"}
+	exempt := []string{"m:sub", "m:qr", "m:ai", "m:invite", "m:menu", "m:help"}
 	admin := []string{"m:broadcast", "m:extend", "m:nodes"}
 	for _, tt := range []struct {
 		sender int64
@@ -60,6 +63,44 @@ func TestMenuKeys(t *testing.T) {
 	backend.accounts[adminID] = Account{Status: "active"}
 	if got := buttons(b.reply(ctx, adminID, "", "/menu")); !slices.Equal(got, slices.Concat(user, admin)) {
 		t.Errorf("an admin with an account: %v", got)
+	}
+}
+
+func TestHomeCard(t *testing.T) {
+	now := time.Date(2030, 1, 2, 3, 4, 0, 0, time.UTC)
+	later, earlier := now.Add(time.Hour), now.Add(-time.Hour)
+	for _, tt := range []struct {
+		name    string
+		account Account
+		want    string
+	}{
+		{"paid", Account{Status: "active", ExpireAt: &later, TrafficUsedBytes: 1 << 30, TrafficLimitBytes: 5 << 30},
+			"Статус: 🟢 активна\nТрафик: 1 GiB из 5 GiB\nСрок: до 2030-01-02 04:04 UTC"},
+		{"perpetual", Account{Status: "active"}, "Статус: 🟢 активна\nТрафик: 0 B, без ограничений\nСрок: бессрочно"},
+		{"grace period", Account{Status: "active", ExpireAt: &earlier}, "Статус: 🟡 льготный период"},
+		{"grace period without payments", Account{Status: "active", ExpireAt: &earlier, HideBilling: true}, "Статус: 🟢 активна"},
+		{"free plan", Account{Status: "active", FreePlan: true}, "Статус: 🆓 бесплатный тариф"},
+		{"expired free plan", Account{Status: "expired", FreePlan: true, ExpireAt: &earlier}, "Статус: 🔴 истекла"},
+	} {
+		tt.account.Username = "tg"
+		if got := homeCard(tt.account, now); !strings.HasPrefix(got, "👤 tg\n"+tt.want) {
+			t.Errorf("%s: got %s", tt.name, got)
+		}
+	}
+}
+
+// TestHomeScreen checks that the home screen is a summary: no link and no list of servers.
+func TestHomeScreen(t *testing.T) {
+	backend := &fakeBackend{
+		accounts: map[int64]Account{userID: {Username: "tg", Status: "active", SubscriptionURL: "https://sub.example.com/sub/token"}},
+		exits:    []AIExit{{Ref: "aa", Name: "server-one", Online: true}},
+	}
+	b, ctx := newMenuBot(t, backend, ""), context.Background()
+	for _, command := range []string{"/start", "/menu"} {
+		got := b.reply(ctx, userID, "", command).text
+		if strings.Count(got, "\n") != 3 || strings.Contains(got, "server-one") || strings.Contains(got, "https://") {
+			t.Errorf("%s is no compact summary: %s", command, got)
+		}
 	}
 }
 
@@ -85,9 +126,17 @@ func TestMenuScreens(t *testing.T) {
 		return out
 	}
 	sub := press(userID, "sub")
-	for _, part := range []string{"активна", "1 GiB из 5 GiB", "2030-01-02", "https://sub.example.com/sub/token"} {
-		if !strings.Contains(sub.text, part) {
-			t.Errorf("the subscription lacks %q: %s", part, sub.text)
+	if link := "https://sub.example.com/sub/token"; sub.code != link || !strings.Contains(sub.text, link) {
+		t.Errorf("the link cannot be copied: %+v", sub)
+	}
+	// Telegram counts UTF-16 units: the emoji has two and the letter one.
+	entities, _ := json.Marshal(answer{text: "🔗я link", code: "link"}.params(1)["entities"])
+	if string(entities) != `[{"length":4,"offset":4,"type":"code"}]` {
+		t.Errorf("unexpected entities: %s", entities)
+	}
+	for _, screen := range []string{"sub", "qr"} {
+		if _, err := b.pressMenu(ctx, 43, screen); err == nil {
+			t.Errorf("%s without a link was accepted", screen)
 		}
 	}
 
@@ -184,7 +233,8 @@ func TestMenuButtonsOverTelegram(t *testing.T) {
 		} `json:"reply_markup"`
 	}
 	var edits []edit
-	confirmed := 0
+	var photo []byte
+	confirmed, photoFails := 0, false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/answerCallbackQuery"):
@@ -195,13 +245,27 @@ func TestMenuButtonsOverTelegram(t *testing.T) {
 				t.Error(err)
 			}
 			edits = append(edits, e)
+		case strings.HasSuffix(r.URL.Path, "/sendPhoto"):
+			file, _, err := r.FormFile("photo")
+			if err != nil || r.FormValue("chat_id") != fmt.Sprint(userID) || r.FormValue("caption") == "" {
+				t.Errorf("unexpected photo: %v, %v", r.Form, err)
+				return
+			}
+			if photo, err = io.ReadAll(file); err != nil {
+				t.Error(err)
+			}
+			if photoFails {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
 		}
 		fmt.Fprint(w, `{"ok":true,"result":true}`)
 	}))
 	defer server.Close()
-	b := newMenuBot(t, &fakeBackend{accounts: map[int64]Account{userID: {Status: "active"}}}, server.URL)
+	backend := &fakeBackend{accounts: map[int64]Account{userID: {Status: "active", SubscriptionURL: "https://sub.example.com/sub/token"}}}
+	b := newMenuBot(t, backend, server.URL)
 	press := func(data string) {
 		var u update
 		if err := json.Unmarshal([]byte(fmt.Sprintf(
@@ -219,6 +283,26 @@ func TestMenuButtonsOverTelegram(t *testing.T) {
 	// A refusal keeps the way back.
 	if edits[1].Text != "not available" || len(edits[1].Markup.Keys) != 1 {
 		t.Errorf("unexpected refusal: %+v", edits[1])
+	}
+
+	// Refreshing edits the same message with the current numbers.
+	account := backend.accounts[userID]
+	account.TrafficUsedBytes = 3 << 30
+	backend.accounts[userID] = account
+	press("m:menu")
+	if last := edits[len(edits)-1]; len(edits) != 3 || last.MessageID != 9 || !strings.Contains(last.Text, "3 GiB") {
+		t.Errorf("the home screen was not refreshed: %+v", last)
+	}
+
+	// The QR code is a new message; the home screen stays.
+	press("m:qr")
+	if image, err := png.Decode(bytes.NewReader(photo)); err != nil || image.Bounds().Dx() != image.Bounds().Dy() || len(edits) != 3 || confirmed != 4 {
+		t.Errorf("unexpected QR code: %v, %d edits, %d confirmed", err, len(edits), confirmed)
+	}
+	photoFails = true
+	press("m:qr")
+	if len(edits) != 4 || !strings.Contains(edits[3].Text, "went wrong") || len(edits[3].Markup.Keys) != 1 {
+		t.Errorf("a failed upload is not reported: %+v", edits)
 	}
 	if !unchanged(&apiError{status: 400, description: "Bad Request: message is not modified: ..."}) || unchanged(&apiError{status: 400}) {
 		t.Error("unchanged messages are not recognized")

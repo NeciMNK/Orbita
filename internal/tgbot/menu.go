@@ -1,7 +1,9 @@
 package tgbot
 
-// This file draws the menu of /start and /menu. Every screen is the same message, edited in place,
-// so that a chat does not fill up with old keyboards.
+// This file draws the menu of /start and /menu: a home screen with a summary of the account, and
+// the screens behind its buttons. Every screen is the same message, edited in place, so that a chat
+// does not fill up with old keyboards. Only the QR code is a message of its own, as a text message
+// cannot become a photo.
 //
 // Buttons are only a convenience: what a user may do is decided by the Backend, and admin actions
 // check the sender again, because a keyboard outlives the rights with which it was sent.
@@ -53,21 +55,29 @@ func backKeys() [][]button { return [][]button{{{"⬅️ Меню", "m:menu"}}} 
 
 func (b *Bot) isAdmin(sender int64) bool { return slices.Contains(b.opts.AdminIDs, sender) }
 
-// menuKeys returns the keyboard of the menu. account is nil for an admin without a subscription.
+// menuKeys returns the keyboard of the home screen. account is nil for an admin without a
+// subscription. "m:sub" keeps its name from older versions, whose keyboards are still in chats.
 func menuKeys(account *Account, admin bool) [][]button {
 	var keys [][]button
 	if account != nil {
-		keys = append(keys, []button{{"📱 Моя подписка", "m:sub"}}, []button{{"🤖 Выбор сервера ИИ", "m:ai"}})
+		keys = append(keys, []button{{"🔗 Ссылка подписки", "m:sub"}, {"📷 QR-код", "m:qr"}},
+			[]button{{"🤖 Выбор сервера ИИ", "m:ai"}, {"🎁 Пригласить друга", "m:invite"}})
 		if !account.HideBilling {
-			keys = append(keys, []button{{"💳 В кредит", "m:credit"}}, []button{{"🔔 Напоминания об оплате", "m:remind"}})
+			keys = append(keys, []button{{"💳 В кредит", "m:credit"}, {"🔔 Напоминания", "m:remind"}})
 		}
-		keys = append(keys, []button{{"🎁 Пригласить друга", "m:invite"}, {"❓ Помощь", "m:help"}})
+		// Drawing the home screen again reads the account again, so refreshing needs no screen of its own.
+		keys = append(keys, []button{{"🔄 Обновить", "m:menu"}, {"❓ Помощь", "m:help"}})
 	}
 	if admin {
-		keys = append(keys, []button{{"📢 Рассылка по группам", "m:broadcast"}},
+		keys = append(keys, []button{{"📢 Рассылка", "m:broadcast"}},
 			[]button{{"⏳ Продлить клиента", "m:extend"}, {"🖥 Статус нод", "m:nodes"}})
 	}
 	return keys
+}
+
+// home returns the home screen of an account.
+func (b *Bot) home(account Account, sender int64) answer {
+	return answer{text: homeCard(account, b.now()), keys: menuKeys(&account, b.isAdmin(sender))}
 }
 
 // menu implements "/menu".
@@ -76,7 +86,7 @@ func (b *Bot) menu(ctx context.Context, sender int64) (answer, error) {
 	var refusal UserError
 	switch {
 	case err == nil:
-		return answer{text: "Меню. Выберите действие:", keys: menuKeys(&account, b.isAdmin(sender))}, nil
+		return b.home(account, sender), nil
 	case errors.As(err, &refusal) && b.isAdmin(sender):
 		return answer{text: "Меню администратора:", keys: menuKeys(nil, true)}, nil
 	}
@@ -107,8 +117,8 @@ func (b *Bot) pressMenu(ctx context.Context, sender int64, data string) (answer,
 		return answer{}, err
 	}
 	switch screen {
-	case "sub":
-		return answer{text: describeSubscription(account), keys: backKeys()}, nil
+	case "sub", "qr":
+		return linkScreen(account, screen == "qr")
 	case "help":
 		return answer{text: helpText(account.HideBilling), keys: backKeys()}, nil
 	case "credit":
@@ -117,6 +127,23 @@ func (b *Bot) pressMenu(ctx context.Context, sender int64, data string) (answer,
 		return b.remindScreen(ctx, sender, account, arg)
 	}
 	return answer{}, errors.New("unexpected menu button")
+}
+
+// linkScreen shows the subscription link, as text to copy or as a QR code. The link is a
+// credential, so account must be that of the person who asks.
+func linkScreen(account Account, asQR bool) (answer, error) {
+	link := account.SubscriptionURL
+	if link == "" {
+		return answer{}, UserError("Ссылку на подписку можно получить у администратора.")
+	}
+	if !asQR {
+		return answer{text: "Ваша личная ссылка, не передавайте её никому. Нажмите, чтобы скопировать:\n\n" + link, code: link, keys: backKeys()}, nil
+	}
+	image, err := qrPNG(link)
+	if err != nil {
+		return answer{}, err
+	}
+	return answer{text: "QR-код вашей личной ссылки, не передавайте его никому. Отсканируйте его в приложении.", photo: image}, nil
 }
 
 // creditScreen asks before it takes the credit, as there is only one per 30 days.
@@ -134,7 +161,7 @@ func (b *Bot) creditScreen(ctx context.Context, sender int64, account Account, c
 	if err != nil {
 		return answer{}, err
 	}
-	return answer{text: "Подписка продлена. Пожалуйста, оплатите её позже.\n\n" + describeSubscription(account), keys: backKeys()}, nil
+	return answer{text: "Подписка продлена. Пожалуйста, оплатите её позже.\n\n" + homeCard(account, b.now()), keys: backKeys()}, nil
 }
 
 func (b *Bot) remindScreen(ctx context.Context, sender int64, account Account, arg string) (answer, error) {
@@ -270,14 +297,21 @@ func (b *Bot) nodeScreen(ctx context.Context, sender int64) (answer, error) {
 	}, nil
 }
 
-// describeSubscription is the private view of an account including its link. It must only be shown
-// to the owner of the account; see describe for everybody else.
-func describeSubscription(a Account) string {
+// homeCard is the summary on the home screen. It contains neither the link, which would stay
+// visible in the chat, nor the connections, which would bury the summary.
+func homeCard(a Account, now time.Time) string {
 	status := map[string]string{
-		"active": "активна", "disabled": "отключена", "expired": "истекла", "limited": "трафик исчерпан",
+		"active": "🟢 активна", "disabled": "⛔ отключена", "expired": "🔴 истекла", "limited": "🟠 трафик исчерпан",
 	}[a.Status]
-	if status == "" {
+	switch {
+	case status == "":
 		status = a.Status
+	case a.Status != "active" || a.HideBilling: // a grace period or plan is about payments
+	case a.FreePlan:
+		status = "🆓 бесплатный тариф"
+	case a.ExpireAt != nil && !a.ExpireAt.After(now):
+		// The panel keeps an account active after its expiry only during the grace days.
+		status = "🟡 льготный период, пора оплатить"
 	}
 	traffic := formatBytes(a.TrafficUsedBytes) + ", без ограничений"
 	if a.TrafficLimitBytes > 0 {
@@ -287,11 +321,7 @@ func describeSubscription(a Account) string {
 	if a.ExpireAt != nil {
 		expiry = "до " + a.ExpireAt.UTC().Format(timeFormat)
 	}
-	link := "Ссылку на подписку можно получить у администратора."
-	if a.SubscriptionURL != "" {
-		link = "Ваша личная ссылка, не передавайте её никому:\n" + a.SubscriptionURL
-	}
-	return fmt.Sprintf("Подписка: %s\nСтатус: %s\nТрафик: %s\nСрок: %s\n\n%s", a.Username, status, traffic, expiry, link)
+	return fmt.Sprintf("👤 %s\nСтатус: %s\nТрафик: %s\nСрок: %s", a.Username, status, traffic, expiry)
 }
 
 // flag returns the emoji of a country, which consists of two regional indicator symbols, or an

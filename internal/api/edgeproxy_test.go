@@ -86,6 +86,9 @@ func TestEdgeProxyIsForOwnersAndAudited(t *testing.T) {
 	if e := log[len(log)-1]; e.Action != "settings.edge_proxy.update" || e.AdminUsername != "owner" || e.Payload["enabled"] != false {
 		t.Errorf("unexpected audit entry: %+v", e)
 	}
+	if got.EnableIPv6 {
+		t.Error("IPv6 is on without being asked for")
+	}
 	// The preview works while multiplexing is off.
 	preview := decode[edgePreview](t, viewer.want("GET", path+"/preview", "", http.StatusOK))
 	if !strings.Contains(preview.Stream, "panel.example.com 127.0.0.1:4443;") || !strings.Contains(preview.HTTP, "proxy_pass http://127.0.0.1:8080;") {
@@ -97,9 +100,9 @@ func TestEdgeProxySurvivesRestart(t *testing.T) {
 	p := newPanel(t)
 	node := p.addNode("n1", "NL")
 	call[edgeProxyInfo](p.testAPI, "PUT", "/settings/edge-proxy",
-		fmt.Sprintf(`{"enabled":true,"node_overrides":{%q:false},"sub_domain":"sub.example.com","port80_paths":["/x"]}`, strings.ToUpper(node)), http.StatusOK)
+		fmt.Sprintf(`{"enabled":true,"node_overrides":{%q:false},"sub_domain":"sub.example.com","port80_paths":["/x"],"enable_ipv6":true}`, strings.ToUpper(node)), http.StatusOK)
 	got := p.restart().store.EdgeProxy()
-	if !got.Enabled || got.EnabledFor(node) || got.SubDomain != "sub.example.com" || len(got.Port80Paths) != 1 {
+	if !got.Enabled || got.EnabledFor(node) || got.SubDomain != "sub.example.com" || len(got.Port80Paths) != 1 || !got.EnableIPv6 {
 		t.Errorf("unexpected settings after a restart: %+v", got)
 	}
 

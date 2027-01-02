@@ -56,7 +56,7 @@ func (b *TelegramBackend) account(u *User) tgbot.Account {
 	account := tgbot.Account{
 		Username: v.Username, Status: string(v.Status), ExpireAt: v.ExpireAt,
 		TrafficLimitBytes: v.TrafficLimitBytes, TrafficUsedBytes: v.TrafficUsedBytes,
-		HideBilling: b.store.policyFor(u.ID).HideBilling,
+		HideBilling: b.store.policyFor(u.ID).HideBilling, FreePlan: v.IsFreePlan,
 	}
 	if b.publicURL != "" {
 		account.SubscriptionURL = b.publicURL + "/sub/" + v.SubToken

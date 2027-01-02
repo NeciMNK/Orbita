@@ -383,7 +383,8 @@ func (x *xrayInbound) alpn() []string {
 	return []string{"h2", "http/1.1"}
 }
 
-// renderServer renders the complete Xray inbound object.
+// renderServer renders the complete Xray inbound object. It leaves out "listen": the default of
+// Xray accepts IPv4 and IPv6 on one socket, and unlike "::" it also works if the kernel has no IPv6.
 func (x *xrayInbound) renderServer(protocolID string, settings map[string]any) ([]byte, error) {
 	inbound := map[string]any{
 		"tag":            x.Tag,

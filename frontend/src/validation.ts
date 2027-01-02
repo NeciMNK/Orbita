@@ -20,11 +20,13 @@ export function isIPv4(text: string): boolean {
   return IPV4_PATTERN.test(text);
 }
 
+/** Whether the text is an IP address. IPv6 may be in brackets, which the API removes. */
 export function isIPAddress(text: string): boolean {
   if (isIPv4(text)) return true;
+  const address = text.replace(/^\[(.*)\]$/, '$1');
   // The URL parser of the browser knows the IPv6 grammar. The character check keeps
-  // anything else, such as a closing bracket, away from it.
-  return /^[0-9a-f:.]+$/i.test(text) && URL.canParse(`http://[${text}]/`);
+  // anything else, such as another bracket, away from it.
+  return /^[0-9a-f:.]+$/i.test(address) && URL.canParse(`http://[${address}]/`);
 }
 
 /** Whether the text is a domain or a single-label suffix, with or without leading dot. */

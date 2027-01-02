@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 )
 
 const (
@@ -50,6 +52,7 @@ type Account struct {
 	TrafficLimitBytes int64      // 0 means unlimited
 	TrafficUsedBytes  int64
 	SubscriptionURL   string // a credential; empty if the panel does not know its public URL
+	FreePlan          bool
 	// HideBilling means that the user must see nothing about payments.
 	HideBilling bool
 }
@@ -224,8 +227,10 @@ type button struct {
 
 // answer is a message of the bot with optional rows of buttons.
 type answer struct {
-	text string
-	keys [][]button
+	text  string
+	keys  [][]button
+	code  string // part of text that a tap copies; may be empty
+	photo []byte // PNG that is sent as a new message with text as its caption; only for buttons
 }
 
 // params returns the fields that sendMessage and editMessageText have in common.
@@ -233,6 +238,11 @@ func (a answer) params(chatID int64) map[string]any {
 	out := map[string]any{
 		// No parse_mode: names are chosen by people and must not be read as markup.
 		"chat_id": chatID, "text": a.text, "link_preview_options": map[string]bool{"is_disabled": true},
+	}
+	if before, _, ok := strings.Cut(a.text, a.code); ok && a.code != "" {
+		// An entity marks the text without a parse_mode. Telegram counts in UTF-16 units.
+		units := func(s string) int { return len(utf16.Encode([]rune(s))) }
+		out["entities"] = []map[string]any{{"type": "code", "offset": units(before), "length": units(a.code)}}
 	}
 	if len(a.keys) > 0 {
 		out["reply_markup"] = map[string]any{"inline_keyboard": a.keys}
@@ -245,6 +255,19 @@ func (b *Bot) send(ctx context.Context, chatID int64, a answer) error {
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
 	return b.call(ctx, "sendMessage", a.params(chatID), nil)
+}
+
+// sendPhoto uploads a PNG with a caption.
+func (b *Bot) sendPhoto(ctx context.Context, chatID int64, image []byte, caption string) error {
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	// Writing to a buffer cannot fail.
+	_ = form.WriteField("chat_id", strconv.FormatInt(chatID, 10))
+	_ = form.WriteField("caption", caption)
+	file, _ := form.CreateFormFile("photo", "qr.png")
+	_, _ = file.Write(image)
+	_ = form.Close()
+	return b.post(ctx, "sendPhoto", form.FormDataContentType(), &body, nil)
 }
 
 // SendText sends a plain text to a user who has started the bot before. It is safe for
@@ -326,7 +349,8 @@ func (b *Bot) handle(ctx context.Context, u update) {
 }
 
 // press handles a button: it replaces the message, so that no button can be used twice, and
-// tells Telegram that the query was handled, or the app would show a waiting symbol.
+// tells Telegram that the query was handled, or the app would show a waiting symbol. A photo is
+// sent below the message instead, which stays as it is.
 func (b *Bot) press(ctx context.Context, c *callback) {
 	if c.Message == nil || c.Message.Chat.Type != "private" {
 		return
@@ -355,6 +379,13 @@ func (b *Bot) press(ctx context.Context, c *callback) {
 	defer cancel()
 	if err := b.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": c.ID}, nil); err != nil {
 		b.opts.Logger.Warn("confirm Telegram button", "telegram_id", c.From.ID, "error", err)
+	}
+	if out.photo != nil {
+		err := b.sendPhoto(ctx, c.Message.Chat.ID, out.photo, out.text)
+		if err == nil {
+			return
+		}
+		out = answer{text: b.explain("photo", c.From.ID, err), keys: back}
 	}
 	params := out.params(c.Message.Chat.ID)
 	params["message_id"] = c.Message.ID
@@ -456,18 +487,11 @@ func (b *Bot) start(ctx context.Context, sender int64, name, code string) (answe
 	if err != nil {
 		return answer{}, err
 	}
-	greeting := "Welcome back!"
+	out := b.home(account, sender)
 	if created {
-		greeting = "Welcome! Your free plan is active."
+		out.text = "Добро пожаловать! Ваш бесплатный тариф активен.\n\n" + out.text
 	}
-	link := "Ask your administrator for the subscription link."
-	if account.SubscriptionURL != "" {
-		link = "Your personal subscription link, do not share it:\n" + account.SubscriptionURL
-	}
-	return answer{
-		text: greeting + "\n\n" + describe(account) + "\n\n" + link + "\n\n" + helpText(account.HideBilling),
-		keys: menuKeys(&account, b.isAdmin(sender)),
-	}, nil
+	return out, nil
 }
 
 // extend implements the admin command "/extend <user> <days>".
@@ -545,18 +569,22 @@ func unchanged(err error) bool {
 	return errors.As(err, &refusal) && strings.Contains(refusal.description, "message is not modified")
 }
 
-// call performs one Bot API method and decodes its result, unless result is nil.
+// call performs one Bot API method with JSON parameters; see post.
 func (b *Bot) call(ctx context.Context, method string, params, result any) error {
 	body, err := json.Marshal(params)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		b.opts.baseURL+"/bot"+b.opts.Token+"/"+method, bytes.NewReader(body))
+	return b.post(ctx, method, "application/json", bytes.NewReader(body), result)
+}
+
+// post performs one Bot API method and decodes its result, unless result is nil.
+func (b *Bot) post(ctx context.Context, method, contentType string, body io.Reader, result any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, b.opts.baseURL+"/bot"+b.opts.Token+"/"+method, body)
 	if err != nil {
 		return errors.New("build request") // the original error quotes the URL with the token
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	resp, err := b.client.Do(req)
 	if err != nil {
 		// url.Error contains the URL and thus the token, so keep only its cause.

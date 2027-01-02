@@ -201,6 +201,20 @@ func TestHostCRUD(t *testing.T) {
 	}
 }
 
+// TestCreateIPv6Host checks that both notations of an address are stored in the same bare form.
+func TestCreateIPv6Host(t *testing.T) {
+	a := newTestAPI(t)
+	for _, domain := range []string{"2001:db8::1", "[2001:DB8:0::1]"} {
+		host := call[hostInfo](a, "POST", "/hosts", hostBody(t, map[string]any{"domain": domain}), http.StatusCreated)
+		if host.Domain != "2001:db8::1" {
+			t.Errorf("%s was stored as %s", domain, host.Domain)
+		}
+	}
+	for _, domain := range []string{"[2001:db8::1", "2001:db8::1]", "[2001:db8::1]:443", "[192.0.2.1]", "[nl.example.net]", "fe80::1%eth0"} {
+		a.wantError("POST", "/hosts", hostBody(t, map[string]any{"domain": domain}), http.StatusBadRequest)
+	}
+}
+
 func TestCreateHostRejects(t *testing.T) {
 	a := newTestAPI(t)
 	relayFields := func(domain string) map[string]any {

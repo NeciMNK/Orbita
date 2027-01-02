@@ -1,5 +1,7 @@
 # Orbita
 
+[English](README.md) | [Русский](README.ru.md)
+
 **Orbita** is an open-source, clean-room multi-node VPN control plane licensed under **Apache-2.0**.
 
 It combines an out-of-the-box single-binary master (`panel`) and thin stateless node agent (`agent`) architecture with a pluggable protocol driver SDK (`ProtocolDriver`), PostgreSQL 17 storage, OpenAPI-first REST API, and a modern React 19 + Ant Design 6 web UI.

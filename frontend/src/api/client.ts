@@ -1161,6 +1161,8 @@ export interface EdgeProxySettings {
   decoy_domain: string;
   decoy_html: string;
   port80_paths: string[];
+  /** Also listen on IPv6. Every server with Nginx must then support IPv6. */
+  enable_ipv6: boolean;
 }
 
 export interface EdgeProxyProblem {

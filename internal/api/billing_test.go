@@ -257,6 +257,9 @@ func TestTelegramBackend(t *testing.T) {
 		!strings.HasPrefix(alice.SubscriptionURL, "https://sub.example.com/sub/") {
 		t.Fatalf("got %+v, %t, %v", alice, created, err)
 	}
+	if !alice.FreePlan {
+		t.Error("the bot does not learn about the free plan")
+	}
 	if n := a.store.Squads()[0].MemberCount(); n != 1 {
 		t.Errorf("the free squad has %d members", n)
 	}

@@ -38,8 +38,10 @@
   - Add inline `Трафик` selector (`Весь трафик` / `Только сайты ИИ` -> `traffic_mode: "all" | "ai_only"`) both when creating a pin and inline in the Fixed Exits table, with clear helper text explaining that `Только сайты ИИ` syncs directly with the AI server button in the Telegram bot.
 - **Interactive Telegram Bot Menu (`internal/tgbot`):**
   - Clean-room inline-keyboard menu on `/start` and `/menu`:
-    - **User buttons:** «Моя подписка» (URL + status + expiry + traffic), «Выбор сервера ИИ» (lists available countries/nodes, lets user pin/unpin their AI-only exit directly from Telegram!), «В кредит» (hidden when `hide_billing == true`), «Напоминания об оплате» (hidden when `hide_billing == true`), «Пригласить друга», «Помощь».
-    - **Admin buttons (for `AdminIDs`):** «Рассылка по группам», «Продлить клиента», «Статус нод».
+    - **Home card:** username, status (active / grace period / free plan / expired / …), traffic used and limit, expiry. It lists neither connections nor the subscription link.
+    - **User buttons:** «Ссылка подписки» (URL to copy), «QR-код» (PNG of the URL, sent as a separate photo), «Выбор сервера ИИ» (lists available countries/nodes, lets user pin/unpin their AI-only exit directly from Telegram!), «Пригласить друга», «В кредит» and «Напоминания» (both hidden when `hide_billing == true`), «Обновить» (reads the account again and edits the card in place), «Помощь».
+    - **Admin buttons (for `AdminIDs`):** «Рассылка», «Продлить клиента», «Статус нод».
+    - The QR code uses byte mode, versions 1–6, level L (ISO/IEC 18004), so the URL may have at most 134 bytes.
   - Preserve full outage prompt (`PromptPinOutage`: "Ждать" / "Переключиться на время") when a user's AI-pinned node goes down.
 
 ## 6. Full User Editing & Free Plan Settings UX (`internal/api`, `UsersPage.tsx`, `LedgerPage.tsx`)
