@@ -621,6 +621,30 @@ export const ru = {
   'Look for domains in': 'Искать домены в',
   'What will be sent to the panel. Secrets are masked.': 'Что будет отправлено в панель. Секреты скрыты.',
 
+  // ----- Secret paths -----
+  'Secret paths': 'Секретные пути',
+  'the secret paths': 'секретные пути',
+  'Random paths hide the panel and the subscriptions from scanners. Changes apply at once. Adjust your own reverse proxy if it forwards only /sub/.':
+    'Случайные пути скрывают панель и подписки от сканеров. Изменения действуют сразу. Если ваш reverse proxy пропускает только /sub/, измените и его настройки.',
+  'Panel base path': 'Путь панели',
+  'Empty = root (/). With a path, all other addresses of the panel answer 404.':
+    'Пусто = корень (/). Если путь задан, все остальные адреса панели отвечают 404.',
+  'Subscription base path': 'Путь подписок',
+  'Default: /sub. Links that were already handed out stop working after a change.':
+    'По умолчанию: /sub. После изменения ранее выданные ссылки перестанут работать.',
+  'Generate random': 'Случайный',
+  'Panel URL': 'URL панели',
+  'Subscription URL': 'URL подписки',
+  'Use 1-64 letters, digits, dashes or underscores; api, assets and health are reserved':
+    'От 1 до 64 латинских букв, цифр, дефисов или подчёркиваний; api, assets и health зарезервированы',
+  'The two paths must differ': 'Пути должны различаться',
+  'Secret paths saved': 'Секретные пути сохранены',
+  'The panel has a new address': 'У панели новый адрес',
+  'Open the panel at the new address': 'Открыть панель по новому адресу',
+  'Save this address now. The old one answers 404 from now on.': 'Сохраните этот адрес сейчас. Старый теперь отвечает 404.',
+  'Create install commands for nodes and masters again. On masters that have joined this panel, change leader_url in cluster.json and restart them.':
+    'Создайте команды установки узлов и мастеров заново. На мастерах, подключённых к этой панели, измените leader_url в cluster.json и перезапустите их.',
+
   // ----- Edge Proxy -----
   'Edge Proxy (Ports 443 / 80)': 'Edge Proxy (порты 443 / 80)',
   'Nginx takes all connections on ports 443 and 80 and passes them to the inbounds, the panel and the subscription server.':

@@ -1,9 +1,11 @@
 package main
 
 // This file serves the built web UI, so that a single container is enough. Everything
-// below /api/ stays with the API handler.
+// below /api/ stays with the API handler. The base path of the panel has been removed from the
+// URLs before; see api.MemoryStore.BasePathHandler.
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -11,8 +13,12 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/NeciMNK/orbita/internal/api"
 )
 
 const indexFile = "index.html"
@@ -71,6 +77,26 @@ func (h *staticHandler) open(name string) (io.ReadSeekCloser, time.Time, error) 
 	return content, info.ModTime(), nil
 }
 
+// assetLink matches the links of index.html to files of the build, which Vite writes relative to
+// the page ("./assets/x.js") and older builds relative to the root ("/assets/x.js").
+var assetLink = regexp.MustCompile(`\b(src|href)="\.?/([^/"])`)
+
+// withBasePath adapts index.html to the base path, so that one build works below any. Links become
+// absolute, since the page is also the answer for deeper paths such as /users/42. The script tells
+// the UI where the API is; see frontend/src/api/client.ts. base is free of special characters.
+func withBasePath(page []byte, base string) []byte {
+	page = assetLink.ReplaceAll(page, []byte(`${1}="`+base+`/${2}`))
+	if base == "" {
+		return page
+	}
+	script := []byte(`<script>window.__ORBITA_BASE_PATH__="` + base + `";</script>`)
+	// Before all other scripts, which read the variable when they start.
+	if i := bytes.Index(page, []byte("<head>")); i >= 0 {
+		return slices.Insert(page, i+len("<head>"), script...)
+	}
+	return append(script, page...)
+}
+
 // ServeHTTP implements http.Handler.
 func (h *staticHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -88,6 +114,17 @@ func (h *staticHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	defer func() { _ = content.Close() }()
+	var body io.ReadSeeker = content
+	if name == indexFile {
+		page, err := io.ReadAll(content)
+		if err != nil {
+			http.Error(w, "the web UI is not available", http.StatusInternalServerError)
+			return
+		}
+		// No modification time: the page also changes with the base path, and a 304 would make
+		// the browser keep the old one.
+		body, modified = bytes.NewReader(withBasePath(page, api.RequestBasePath(r.Context()))), time.Time{}
+	}
 
 	header := w.Header()
 	if contentType, ok := contentTypes[strings.ToLower(path.Ext(name))]; ok {
@@ -110,20 +147,20 @@ func (h *staticHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	header.Set("Referrer-Policy", "same-origin")
 	// Other sites must not embed the panel and trick a logged-in admin into clicking.
 	header.Set("Content-Security-Policy", "frame-ancestors 'none'")
-	http.ServeContent(w, r, name, modified, content)
+	http.ServeContent(w, r, name, modified, body)
 }
 
 // withUI sends requests below /api/ to the API and all others to the UI. Without a UI,
 // the API handler gets everything. Unknown API paths never return index.html, which
 // clients would try to parse as JSON.
-func withUI(ui, api http.Handler) http.Handler {
+func withUI(ui, apiHandler http.Handler) http.Handler {
 	if ui == nil {
-		return api
+		return apiHandler
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Cleaned like in the UI handler, so that "//api/v1" is not a third case.
 		if p := path.Clean("/" + r.URL.Path); p == "/api" || strings.HasPrefix(p, "/api/") {
-			api.ServeHTTP(w, r)
+			apiHandler.ServeHTTP(w, r)
 			return
 		}
 		ui.ServeHTTP(w, r)

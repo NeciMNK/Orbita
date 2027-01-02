@@ -36,7 +36,7 @@ export const SETTINGS_SECTIONS = [
     key: 'panel',
     label: 'Panel',
     icon: <ControlOutlined />,
-    keywords: ['GitHub updates', 'Panel outbound proxy', 'Edge Proxy (Ports 443 / 80)', 'Automatic subdomains'],
+    keywords: ['GitHub updates', 'Secret paths', 'Panel outbound proxy', 'Edge Proxy (Ports 443 / 80)', 'Automatic subdomains'],
   },
   { key: 'account', label: 'Account', icon: <IdcardOutlined />, keywords: ['Two-factor authentication', 'Admin accounts'] },
   { key: 'certificates', label: 'SSL certificates', icon: <SafetyCertificateOutlined />, keywords: ['TLS certificates'] },

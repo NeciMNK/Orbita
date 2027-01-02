@@ -59,7 +59,7 @@ func (b *TelegramBackend) account(u *User) tgbot.Account {
 		HideBilling: b.store.policyFor(u.ID).HideBilling, FreePlan: v.IsFreePlan,
 	}
 	if b.publicURL != "" {
-		account.SubscriptionURL = b.publicURL + "/sub/" + v.SubToken
+		account.SubscriptionURL = b.publicURL + b.store.paths.Sub + "/" + v.SubToken
 	}
 	return account
 }

@@ -384,8 +384,8 @@ export function UsersPage() {
   const [customUser, setCustomUser] = useState<User | null>(null);
   const [extendingId, setExtendingId] = useState<string | null>(null);
 
-  const publicURL = subSettings.data?.public_url ?? '';
-  const linkOf = (user: User) => (publicURL ? `${publicURL}/sub/${user.sub_token}` : '');
+  const { public_url: publicURL = '', sub_base_path: subPath = '' } = subSettings.data ?? {};
+  const linkOf = (user: User) => (publicURL ? `${publicURL}${subPath}/${user.sub_token}` : '');
 
   const replaceUser = (updated: User) =>
     users.setData((current) => current?.map((item) => (item.id === updated.id ? updated : item)));

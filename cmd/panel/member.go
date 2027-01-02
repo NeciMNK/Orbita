@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -151,11 +152,13 @@ func writeSnapshot(dir string, key *ecdh.PrivateKey, resp api.MasterJoinResponse
 	)
 }
 
+var leaderPathPattern = regexp.MustCompile(`^(/[A-Za-z0-9_-]{1,64})?$`)
+
 // checkLeaderURL requires HTTPS, because the answer contains credentials. Plain HTTP is allowed
-// only within the machine.
+// only within the machine. The path is the base path of that panel, if it has one.
 func checkLeaderURL(text string) error {
 	u, err := url.Parse(text)
-	if err == nil && u.Host != "" && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == "" {
+	if err == nil && u.Host != "" && u.User == nil && leaderPathPattern.MatchString(u.EscapedPath()) && u.RawQuery == "" && u.Fragment == "" {
 		if ip := net.ParseIP(u.Hostname()); u.Scheme == "https" || u.Scheme == "http" && ip != nil && ip.IsLoopback() {
 			return nil
 		}

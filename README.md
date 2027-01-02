@@ -97,6 +97,16 @@ The panel creates one `owner` account at startup, configured by environment vari
 | `ORBITA_TRUSTED_PROXIES` | IPs or CIDRs of reverse proxies whose `X-Forwarded-For` is believed. Set it behind a proxy; otherwise all clients share one login rate limit |
 | `ORBITA_INSECURE_COOKIES` | `true` allows login over plain HTTP if the browser rejects `Secure` cookies on localhost. Development only |
 
+## Secret Paths
+
+The panel can run below a secret path such as `/k9m2x7p4q1w8/`. Every other address then answers a plain 404, except for the health check of programs on the server itself. Subscription links can get a path of their own instead of `/sub`. The installer suggests random paths for a new panel; an owner changes them under Panel settings, "Secret paths", without a restart.
+
+- The variables `ORBITA_PANEL_PATH` and `ORBITA_SUB_PATH` only apply until the panel has stored its paths at the first start.
+- `orbita status` shows the path if you have lost it.
+- After a change, old subscription links and install commands stop working. On masters that joined this panel, change `leader_url` in `$ORBITA_DATA_DIR/cluster.json` and restart them.
+- A reverse proxy of your own must forward the new subscription path. The Nginx that Orbita manages follows within about ten seconds.
+- The panel must serve the web UI itself (`ORBITA_STATIC_DIR`).
+
 ## Adding Nodes
 
 1. Set `MASTER_ENDPOINTS` on the panel to the public `host:port` of its node listener, for example `panel.example.com:8443`. With several masters, list all of them and copy `$ORBITA_DATA_DIR/pki` to each one.
@@ -107,6 +117,7 @@ The panel creates one `owner` account at startup, configured by environment vari
 | `MASTER_ENDPOINTS` | both | Node listeners of all masters in failover order. Without it the panel accepts no nodes; on an agent it overrides the list received when joining |
 | `NODE_LISTEN_ADDR` | panel | mTLS listener for agents, default `:8443`. A proxy in front must pass TCP through and not terminate TLS |
 | `ORBITA_PUBLIC_URL` | panel | `https://` URL in install commands. Default: the address in the admin's browser |
+| `ORBITA_PANEL_PATH`, `ORBITA_SUB_PATH` | panel | Initial secret base paths of the panel (default `/`) and of subscription links (default `/sub`). See [Secret Paths](#secret-paths) |
 | `ORBITA_DATA_DIR` | both | State and private keys, default `data`. On the panel it also contains the cluster CA: back it up, all nodes must join again if it is lost |
 | `XRAY_BIN` | agent, panel | Path of the `xray` executable, default `xray`. The panel needs it only for the auto egress bridge |
 

@@ -134,6 +134,9 @@ type Source interface {
 	Catalog(userID string) Catalog
 }
 
+// DefaultBasePath is the prefix of subscription links unless an owner changes it.
+const DefaultBasePath = "/sub"
+
 // Options configures the subscription handler.
 type Options struct {
 	Source   Source             // required
@@ -141,6 +144,9 @@ type Options struct {
 	Logger   *slog.Logger       // defaults to slog.Default()
 	// TrustedProxies are the peers whose X-Forwarded-For header is believed.
 	TrustedProxies []netip.Prefix
+	// BasePath returns the current prefix of the links, such as "/sub". It is called for each
+	// request, so that a change applies at once. If nil, it is DefaultBasePath.
+	BasePath func() string
 	// PublicURL is the external base URL, such as "https://sub.example.com". If
 	// empty, the Host header of the request is used.
 	PublicURL string
@@ -156,7 +162,7 @@ type handler struct {
 }
 
 // NewHandler returns the handler for the isolated subscription listener. It serves
-// GET /sub/{token} and nothing else: there is no index page and no admin API, so
+// GET <base path>/{token} and nothing else: there is no index page and no admin API, so
 // exposing the listener through a CDN exposes no other part of the panel.
 func NewHandler(opts Options) http.Handler {
 	return newHandler(opts).routes()
@@ -166,6 +172,7 @@ func newHandler(opts Options) *handler {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
+	opts.BasePath = basePathOr(opts.BasePath)
 	return &handler{
 		Options: opts, now: time.Now, rnd: rand.Float64,
 		ips:    auth.NewRateLimiter(defaultIPBurst, defaultIPRefill),
@@ -175,8 +182,29 @@ func newHandler(opts Options) *handler {
 }
 
 func (h *handler) routes() http.Handler {
+	return subscriptionRoutes(h.BasePath, h.serveSubscription)
+}
+
+// basePathOr returns base, or a function for the default if it is nil.
+func basePathOr(base func() string) func() string {
+	if base == nil {
+		return func() string { return DefaultBasePath }
+	}
+	return base
+}
+
+// subscriptionRoutes serves GET <base path>/{token}. The mux accepts any first segment, as its
+// patterns cannot change later. All wrong ones thus get the same answer, whatever the method, and
+// reveal nothing about the right one.
+func subscriptionRoutes(base func() string, serve http.HandlerFunc) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /sub/{token}", h.serveSubscription)
+	mux.HandleFunc("GET /{base}/{token}", func(w http.ResponseWriter, r *http.Request) {
+		if "/"+r.PathValue("base") != base() {
+			http.NotFound(w, r)
+			return
+		}
+		serve(w, r)
+	})
 	return privateHeaders(mux)
 }
 
@@ -309,13 +337,13 @@ func (h *handler) allow(w http.ResponseWriter, limiter *auth.RateLimiter, key st
 // client input that ends up in links, hence the check.
 func (h *handler) subscriptionURL(r *http.Request, token string) (string, bool) {
 	if h.PublicURL != "" {
-		return h.PublicURL + "/sub/" + token, true
+		return h.PublicURL + h.BasePath() + "/" + token, true
 	}
 	if !hostPattern.MatchString(r.Host) {
 		return "", false
 	}
 	// Always HTTPS: the listener sits behind a TLS proxy.
-	return "https://" + r.Host + "/sub/" + token, true
+	return "https://" + r.Host + h.BasePath() + "/" + token, true
 }
 
 // setProfileHeaders sets the headers that clients show next to the profile. Free text

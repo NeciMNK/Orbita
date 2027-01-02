@@ -1,6 +1,6 @@
 // Package subserver serves client subscriptions on their own HTTP listener.
 //
-// Data flow: http.go authenticates GET /sub/{token}, applies the rate limits and
+// Data flow: http.go authenticates GET <base path>/{token}, applies the rate limits and
 // picks a format with DetectFormat. On a cache miss, plan.go renders every host
 // through its protocol driver, shuffles them (shuffle.go), and one of xray.go,
 // singbox.go, clash.go and uri.go serializes the result. Browsers get the page

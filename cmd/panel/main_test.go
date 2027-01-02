@@ -47,9 +47,12 @@ func TestLocalPanelURL(t *testing.T) {
 		":8080": "http://127.0.0.1:8080/api/v1", "0.0.0.0:80": "http://127.0.0.1:80/api/v1", "[::]:80": "http://127.0.0.1:80/api/v1",
 		"[::1]:80": "http://[::1]:80/api/v1", "192.0.2.1:80": "http://192.0.2.1:80/api/v1",
 	} {
-		if got, err := localPanelURL(addr); err != nil || got != want {
+		if got, err := localPanelURL(addr, ""); err != nil || got != want {
 			t.Errorf("%s: got %s (%v), want %s", addr, got, err, want)
 		}
+	}
+	if got, err := localPanelURL(":8080", "/secret"); err != nil || got != "http://127.0.0.1:8080/secret/api/v1" {
+		t.Errorf("with a base path: got %s (%v)", got, err)
 	}
 }
 
@@ -114,6 +117,7 @@ func TestNodeJoinsRunningPanel(t *testing.T) {
 	for key, value := range map[string]string{
 		"PANEL_LISTEN_ADDR": panelAddr, "NODE_LISTEN_ADDR": nodeAddr, "MASTER_ENDPOINTS": nodeAddr,
 		"SUB_LISTEN_ADDR": subAddr, "ORBITA_SUB_PUBLIC_URL": "", "ORBITA_REGIONAL_PROFILES": "", "DATABASE_URL": "", "NODE_NAME": "m1", "ORBITA_PUBLIC_URL": "",
+		"ORBITA_PANEL_PATH": "", "ORBITA_SUB_PATH": "",
 		"ORBITA_DATA_DIR": filepath.Join(t.TempDir(), "panel"), "ORBITA_ADMIN_USER": "", "ORBITA_ADMIN_PASS": password,
 		"ORBITA_ADMIN_TOTP_SECRET": "", "ORBITA_TRUSTED_PROXIES": "", "ORBITA_INSECURE_COOKIES": "true",
 		"ORBITA_MASTER_PRIORITY": "10", "ORBITA_CF_API_TOKEN": "",

@@ -104,7 +104,7 @@ type Options struct {
 	Logger   *slog.Logger // defaults to slog.Default()
 	Version  string
 	// PublicURL is the panel URL for install commands. If empty, the Host header of
-	// the admin's request is used.
+	// the admin's request is used. The base path of the panel is added to it.
 	PublicURL string
 	// SubPublicURL is the external base URL of the subscription server. It may be empty; see
 	// subPublicURL.
@@ -255,6 +255,8 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("GET /api/v1/settings/edge-proxy", require(auth.PermRead, s.getEdgeProxy))
 	mux.Handle("PUT /api/v1/settings/edge-proxy", require(auth.PermSettings, s.updateEdgeProxy))
 	mux.Handle("GET /api/v1/settings/edge-proxy/preview", require(auth.PermRead, s.previewEdgeProxy))
+	mux.Handle("GET /api/v1/settings/paths", require(auth.PermSettings, s.getPaths))
+	mux.Handle("PUT /api/v1/settings/paths", require(auth.PermSettings, s.updatePaths))
 	mux.Handle("GET /api/v1/settings/dns-provisioning", require(auth.PermRead, s.getDNSProvisioning))
 	// Reserved for owners, as it stores a credential for the DNS account.
 	mux.Handle("PUT /api/v1/settings/dns-provisioning", require(auth.PermSettings, s.updateDNSProvisioning))

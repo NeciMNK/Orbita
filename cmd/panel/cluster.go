@@ -57,7 +57,7 @@ func clusterStatus(ctx context.Context, out io.Writer) error {
 
 // localPanelURL returns the URL of the panel on this machine. A wildcard listen address
 // cannot be dialed, so it becomes loopback.
-func localPanelURL(listenAddr string) (string, error) {
+func localPanelURL(listenAddr, basePath string) (string, error) {
 	host, port, err := net.SplitHostPort(listenAddr)
 	if err != nil {
 		return "", err
@@ -65,7 +65,7 @@ func localPanelURL(listenAddr string) (string, error) {
 	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
 		host = "127.0.0.1"
 	}
-	return "http://" + net.JoinHostPort(host, port) + "/api/v1", nil
+	return "http://" + net.JoinHostPort(host, port) + basePath + "/api/v1", nil
 }
 
 // queryMasters logs in as the initial owner, reads the masters and logs out again. The
@@ -74,7 +74,7 @@ func queryMasters(ctx context.Context, cfg config.Config) ([]cluster.MasterNode,
 	if cfg.AdminPass == "" {
 		return nil, errors.New("ORBITA_ADMIN_PASS is not set")
 	}
-	base, err := localPanelURL(cfg.PanelListenAddr)
+	base, err := localPanelURL(cfg.PanelListenAddr, api.StoredPanelPath(cfg.DataDir))
 	if err != nil {
 		return nil, err
 	}

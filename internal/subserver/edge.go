@@ -54,6 +54,8 @@ type EdgeOptions struct {
 	Cache   *EdgeCache   // nil selects one with the defaults
 	Client  *http.Client // supplies the transport; nil means the default one
 	Logger  *slog.Logger // defaults to slog.Default()
+	// BasePath is that of the masters; see Options.BasePath.
+	BasePath func() string
 	// TrustedProxies are the peers whose X-Forwarded-For header is believed.
 	TrustedProxies []netip.Prefix
 }
@@ -68,7 +70,7 @@ type edgeHandler struct {
 	downUntil time.Time
 }
 
-// NewEdgeHandler returns a handler for GET /sub/{token} that passes requests to the first
+// NewEdgeHandler returns a handler for GET <base path>/{token} that passes requests to the first
 // master that answers and falls back to the last valid response while none does.
 func NewEdgeHandler(opts EdgeOptions) (http.Handler, error) {
 	h, err := newEdgeHandler(opts)
@@ -99,6 +101,7 @@ func newEdgeHandler(opts EdgeOptions) (*edgeHandler, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
+	opts.BasePath = basePathOr(opts.BasePath)
 	var client http.Client
 	if opts.Client != nil {
 		client = *opts.Client
@@ -112,9 +115,7 @@ func newEdgeHandler(opts EdgeOptions) (*edgeHandler, error) {
 }
 
 func (h *edgeHandler) routes() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /sub/{token}", h.serve)
-	return privateHeaders(mux)
+	return subscriptionRoutes(h.BasePath, h.serve)
 }
 
 func (h *edgeHandler) serve(w http.ResponseWriter, r *http.Request) {
@@ -177,7 +178,7 @@ func (h *edgeHandler) fetch(r *http.Request, token, format, clientIP string) (*h
 		return nil, nil, false
 	}
 	for i, master := range h.Masters {
-		resp, body, err := h.ask(r.Context(), master+"/sub/"+token+"?format="+format, r.UserAgent(), clientIP)
+		resp, body, err := h.ask(r.Context(), master+h.BasePath()+"/"+token+"?format="+format, r.UserAgent(), clientIP)
 		if err == nil {
 			return resp, body, true
 		}

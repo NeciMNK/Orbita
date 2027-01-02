@@ -37,6 +37,9 @@ func (s *SubscriptionSource) WithHealth(health HostHealthSource) *SubscriptionSo
 	return s
 }
 
+// BasePath returns the current prefix of subscription links, for subserver.Options.BasePath.
+func (s *SubscriptionSource) BasePath() string { return s.store.Paths().Sub }
+
 // Subscription implements subserver.Source.
 func (s *SubscriptionSource) Subscription(token string) (subserver.Account, subserver.Settings, bool) {
 	// Looking up a hash instead of comparing tokens leaves no timing difference from

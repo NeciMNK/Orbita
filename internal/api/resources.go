@@ -47,6 +47,9 @@ const (
 type subSettingsInfo struct {
 	SubSettings
 	PublicURL string `json:"public_url"`
+	// SubBasePath stands between PublicURL and the token. It is repeated here, because all admins
+	// who see users need it, while GET /settings/paths is for owners only.
+	SubBasePath string `json:"sub_base_path"`
 }
 
 // subPublicURL returns the external base URL of the subscription server, or an empty string if
@@ -63,7 +66,7 @@ func (s *server) subPublicURL() string {
 }
 
 func (s *server) getSubSettings(w http.ResponseWriter, _ *http.Request) {
-	s.writeJSON(w, http.StatusOK, subSettingsInfo{s.Store.SubSettings(), s.subPublicURL()})
+	s.writeJSON(w, http.StatusOK, subSettingsInfo{s.Store.SubSettings(), s.subPublicURL(), s.Store.Paths().Sub})
 }
 
 // validLink accepts an empty value or an https:// URL. Other schemes are refused
@@ -146,7 +149,7 @@ func (s *server) updateSubSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	settings.ShuffleEnabled = *req.ShuffleEnabled
-	s.writeJSON(w, http.StatusOK, subSettingsInfo{s.Store.UpdateSubSettings(settings, s.actor(r)), s.subPublicURL()})
+	s.writeJSON(w, http.StatusOK, subSettingsInfo{s.Store.UpdateSubSettings(settings, s.actor(r)), s.subPublicURL(), s.Store.Paths().Sub})
 }
 
 // packagePattern describes Android package names. The list is sent in a header, separated by

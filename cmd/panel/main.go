@@ -151,6 +151,9 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	store := api.NewMemoryStore()
 	store.SetEdgeUpstreams(cfg.PanelListenAddr, cfg.SubListenAddr, cfg.PublicURL, cfg.SubPublicURL)
+	if err := store.SeedPaths(cfg.PanelPath, cfg.SubPath); err != nil {
+		return fmt.Errorf("ORBITA_PANEL_PATH, ORBITA_SUB_PATH: %w", err)
+	}
 	// The first defer runs last: requests and certificate orders that end during the shutdown
 	// are then part of the file. Errors are logged by the store.
 	defer func() { _ = store.Flush() }()
@@ -348,7 +351,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 
 	server := &http.Server{
-		Handler: withUI(ui, api.NewHandler(api.Options{
+		Handler: store.BasePathHandler(withUI(ui, api.NewHandler(api.Options{
 			Registry:        registry,
 			Store:           store,
 			DNS:             relayDNS,
@@ -375,15 +378,17 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			Metrics:         metrics,
 			Restart:         restart,
 			SubPublicURL:    cfg.SubPublicURL,
-		})),
+		}))),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
+	subscriptions := api.NewSubscriptionSource(store, hub, profiles)
 	subServer := &http.Server{
 		Handler: subserver.NewHandler(subserver.Options{
-			Source:         api.NewSubscriptionSource(store, hub, profiles),
+			Source:         subscriptions,
+			BasePath:       subscriptions.BasePath,
 			Registry:       registry,
 			Logger:         logger,
 			TrustedProxies: cfg.TrustedProxies,

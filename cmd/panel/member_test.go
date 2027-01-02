@@ -122,7 +122,7 @@ func TestMasterJoinsCluster(t *testing.T) {
 func TestCheckLeaderURL(t *testing.T) {
 	for address, want := range map[string]bool{
 		"https://panel.example.com": true, "https://panel.example.com:8443": true, "http://127.0.0.1:8080": true,
-		"http://panel.example.com": false, "https://user:pass@panel.example.com": false, "https://panel.example.com/x": false, "": false,
+		"http://panel.example.com": false, "https://user:pass@panel.example.com": false, "https://panel.example.com/x": true, "https://panel.example.com/x/y": false, "https://panel.example.com/a'b": false, "": false,
 	} {
 		if err := checkLeaderURL(address); (err == nil) != want {
 			t.Errorf("%q: got %v", address, err)

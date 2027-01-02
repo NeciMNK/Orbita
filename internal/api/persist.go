@@ -110,6 +110,8 @@ type stateDocument struct {
 	TrafficHistory []billing.UserTrafficPeriod `json:"traffic_history"`
 	Alerts         *alerts.Config              `json:"alerts"`
 	EdgeProxy      *edgeproxy.Settings         `json:"edge_proxy"`
+	// Paths is missing in files of older versions, which then get those of the environment.
+	Paths *PathSettings `json:"paths"`
 	// DNSProvisioning includes the API token, which API responses leave out.
 	DNSProvisioning *dns.Settings `json:"dns_provisioning"`
 	// DecoySite describes the archive next to this file, which is no part of backups.
@@ -278,6 +280,9 @@ func (s *MemoryStore) OpenState(opts StateOptions) error {
 	}
 	// Loading counts as changes too, but the file already contains them.
 	s.persist, p.saved, s.touched = p, s.revision.Load(), false
+	if doc.Paths == nil {
+		s.MarkDirty() // stores the paths of the environment, so that they stay when it changes
+	}
 	s.seedDefaultSquads()
 	return s.checkDecoySite()
 }
@@ -421,6 +426,13 @@ func (s *MemoryStore) restore(doc *stateDocument) error {
 			s.edgeProxy.NodeOverrides[n.ID] = false
 		}
 	}
+	if doc.Paths != nil {
+		paths, err := doc.Paths.normalize()
+		if err != nil { // the default could publish a panel that is meant to be hidden
+			return fmt.Errorf("paths: %w", err)
+		}
+		s.paths = paths
+	}
 	if doc.DNSProvisioning != nil { // missing in files of older versions
 		settings, err := doc.DNSProvisioning.Normalize()
 		if err != nil {
@@ -534,7 +546,8 @@ func (s *MemoryStore) collect(doc *stateDocument) {
 	doc.Billing.Settings, doc.Billing.TrafficPeriod = s.billingSettings, s.trafficPeriod
 	doc.Billing.FreeRequests = append([]FreePlanRequest{}, s.freeRequests...)
 	doc.Billing.Downgraded = maps.Clone(s.downgraded)
-	config, edge, names := s.alertConfig, s.edgeProxy, s.dnsSettings
+	config, edge, names, paths := s.alertConfig, s.edgeProxy, s.dnsSettings, s.paths
+	doc.Paths = &paths
 	doc.EdgeProxy, doc.DNSProvisioning = &edge, &names
 	doc.DecoySite = s.decoySite // never changed, only replaced
 	doc.TrafficHistory, doc.Alerts = s.traffic.Export(), &config

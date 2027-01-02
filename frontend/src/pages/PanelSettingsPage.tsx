@@ -17,6 +17,7 @@ import { FreePlanCard } from '../components/FreePlanCard';
 import { ImportMigrationCard } from '../components/ImportMigrationCard';
 import { LoadError } from '../components/LoadError';
 import { PanelProxyCard } from '../components/PanelProxyCard';
+import { SecretPathsCard } from '../components/SecretPathsCard';
 import { SplitTunnelingCard } from '../components/SplitTunnelingCard';
 import { SubFormatsCard } from '../components/SubFormatsCard';
 import { SubSettingsCard } from '../components/SubSettingsCard';
@@ -25,16 +26,19 @@ import { UpdatesCard } from '../components/UpdatesCard';
 import { WebhooksCard } from '../components/WebhooksCard';
 import { useApi } from '../hooks/useApi';
 import { navigate, useHash } from '../hooks/useHash';
-import { canWrite, isScoped, useSession } from '../hooks/useSession';
+import { canWrite, isOwner, isScoped, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
 import { SCOPED_SETTINGS_SECTIONS, SETTINGS_SECTIONS, findSection } from '../navigation';
 import type { SettingsSection } from '../navigation';
 import { CertificatesPage } from './CertificatesPage';
 
 function PanelSection() {
+  const owner = isOwner(useSession());
   return (
     <Flex vertical gap="middle">
       <UpdatesCard />
+      {/* The API hides the paths from everybody else. */}
+      {owner && <SecretPathsCard />}
       <PanelProxyCard />
       <EdgeProxyCard />
       <DecoySiteCard />

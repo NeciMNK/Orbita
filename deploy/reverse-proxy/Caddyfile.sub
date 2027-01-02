@@ -1,6 +1,7 @@
 # Caddy edge for the Orbita subscription server (SUB_LISTEN_ADDR, 127.0.0.1:8081).
 #
-# Replace sub.example.com and the trusted CIDRs. It publishes /sub/* and nothing else.
+# Replace sub.example.com and the trusted CIDRs. It publishes /sub/* and nothing else;
+# replace "/sub/" below if the panel uses another path.
 # The admin API must use another site, and this file must never point to
 # PANEL_LISTEN_ADDR.
 

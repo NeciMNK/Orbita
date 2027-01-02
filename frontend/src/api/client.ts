@@ -147,6 +147,15 @@ export interface SubSettings {
   tls_key_path: string;
   /** External base URL of the subscription server, or empty if the panel does not know it; read-only. */
   public_url: string;
+  /** Path between public_url and the token, such as "/sub"; read-only. */
+  sub_base_path: string;
+}
+
+/** Base paths of the panel and of subscription links. */
+export interface PathSettings {
+  /** Empty if the panel is served from the root. */
+  panel_base_path: string;
+  sub_base_path: string;
 }
 
 /** A preset without its ID, which the server assigns or takes from the path. */
@@ -163,7 +172,7 @@ type SeparateSettings = Pick<
  * format switches may be left out: the server then keeps their stored value.
  */
 export type SubSettingsInput = Required<
-  Omit<SubSettings, keyof SeparateSettings | 'data_version' | 'tls_cert_path' | 'tls_key_path' | 'public_url'>
+  Omit<SubSettings, keyof SeparateSettings | 'data_version' | 'tls_cert_path' | 'tls_key_path' | 'public_url' | 'sub_base_path'>
 > &
   Partial<SeparateSettings>;
 
@@ -1356,7 +1365,18 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-const BASE_URL = '/api/v1';
+declare global {
+  interface Window {
+    /** Set by the server in index.html if the panel runs below a secret path. */
+    __ORBITA_BASE_PATH__?: string;
+  }
+}
+
+/** Secret path of the panel such as "/k9m2x7p4q1w8", or empty if it is served from the root. */
+export const PANEL_BASE_PATH = window.__ORBITA_BASE_PATH__ ?? '';
+
+/** Prefix of all API requests. */
+export const BASE_URL = `${PANEL_BASE_PATH}/api/v1`;
 
 // The panel drops the __Host- prefix when it runs with insecure cookies.
 const CSRF_COOKIES = ['__Host-orbita_csrf', 'orbita_csrf'];
@@ -1907,6 +1927,16 @@ export function renewCertificate(id: string): Promise<Certificate> {
 /** Deletes a certificate with its files. Owners only. */
 export function deleteCertificate(id: string): Promise<StatusResponse> {
   return remove(`/certificates/${encodeURIComponent(id)}`);
+}
+
+/** Owners only, because the path of the panel is a secret. */
+export function getPaths(signal?: AbortSignal): Promise<PathSettings> {
+  return get<PathSettings>('/settings/paths', signal);
+}
+
+/** Applies at once: after a change of the panel path, this page can no longer reach the API. Owners only. */
+export function updatePaths(body: PathSettings): Promise<PathSettings> {
+  return put<PathSettings>('/settings/paths', body);
 }
 
 export function getProxyConfig(signal?: AbortSignal): Promise<ProxyStatus> {

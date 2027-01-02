@@ -138,10 +138,12 @@ func installCommand(panelURL, token string) string {
 var hostPattern = regexp.MustCompile(`^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?$`)
 
 // panelURL returns the URL under which a node can reach this panel: the
-// configured one, or else the address in the browser of the admin.
+// configured one, or else the address in the browser of the admin, followed by the
+// base path. That one contains no character with a meaning in a shell either.
 func (s *server) panelURL(r *http.Request) (string, error) {
+	base := s.Store.Paths().Panel
 	if s.PublicURL != "" {
-		return s.PublicURL, nil
+		return s.PublicURL + base, nil
 	}
 	// The Host header is client input and ends up in a command that runs as root.
 	if !hostPattern.MatchString(r.Host) {
@@ -149,7 +151,7 @@ func (s *server) panelURL(r *http.Request) (string, error) {
 	}
 	// Always HTTPS: the panel sits behind a TLS proxy, and the installer refuses
 	// plain HTTP.
-	return "https://" + r.Host, nil
+	return "https://" + r.Host + base, nil
 }
 
 // joinNode is reachable without a session: the join token authenticates the

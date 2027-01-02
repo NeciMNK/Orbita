@@ -3,13 +3,12 @@
 import { Card, Flex, Input, Table, Tag, Typography } from 'antd';
 import type { TableProps } from 'antd';
 import { useState } from 'react';
+import { BASE_URL } from '../api/client';
 import { LoadError } from '../components/LoadError';
 import { useApi } from '../hooks/useApi';
 import { useI18n } from '../i18n';
 import { parseOperations } from '../openapi';
 import type { Operation } from '../openapi';
-
-const BASE_URL = '/api/v1';
 
 const METHOD_COLORS: Record<string, string> = { GET: 'blue', POST: 'green', PUT: 'orange', DELETE: 'red' };
 

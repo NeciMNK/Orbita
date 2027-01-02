@@ -57,6 +57,7 @@ bash deploy/install.sh --role master --non-interactive \
 | `ORBITA_ADMIN_USER`, `ORBITA_ADMIN_PASS` | Учётная запись владельца. Без пароля панель создаст случайный и запишет его в журнал |
 | `ORBITA_PUBLIC_URL` | Публичный адрес панели, `https://` |
 | `ORBITA_SUB_PUBLIC_URL` | Публичный адрес подписок. Без него бот не показывает ссылку и QR-код |
+| `ORBITA_PANEL_PATH`, `ORBITA_SUB_PATH` | Начальные секретные пути панели (по умолчанию `/`) и подписок (`/sub`). Действуют только до первого запуска, затем меняются в настройках панели. Текущий путь показывает `orbita status` |
 | `MASTER_ENDPOINTS` | Адреса `host:port`, к которым подключаются узлы. IPv6 — в скобках: `[2001:db8::1]:8443` |
 | `ORBITA_TG_BOT_TOKEN`, `ORBITA_TG_ADMIN_IDS` | Telegram-бот и его администраторы |
 | `ORBITA_DATA_DIR` | Состояние и закрытые ключи. Сохраняйте этот каталог командой `orbita backup` |

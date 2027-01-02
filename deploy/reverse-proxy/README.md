@@ -17,6 +17,8 @@ ORBITA_TRUSTED_PROXIES=127.0.0.1
 
 Without `ORBITA_TRUSTED_PROXIES` all users share one rate limit. List only the proxy itself there, not the CDN: the proxy has already determined the client address.
 
+If the panel uses another subscription path than `/sub` (Panel settings, "Secret paths"), replace `/sub/` in the template, in its log masking and in the rules below. The installer suggests a random path for new panels.
+
 ## CDN checklist
 
 Rules apply to `sub.<domain>` with the path `/sub/*`.

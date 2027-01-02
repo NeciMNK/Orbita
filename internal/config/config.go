@@ -91,6 +91,10 @@ type Config struct {
 	// SubPublicURL (ORBITA_SUB_PUBLIC_URL) is the external base URL of the
 	// subscription server. If empty, the Host header of each request is used.
 	SubPublicURL string
+	// PanelPath (ORBITA_PANEL_PATH) and SubPath (ORBITA_SUB_PATH) are the initial base paths of the
+	// panel and of subscription links. They are validated by internal/api and ignored once the
+	// state contains paths.
+	PanelPath, SubPath string
 	// RegionalProfiles (ORBITA_REGIONAL_PROFILES) is the path of a JSON file with
 	// regional direct-routing domain lists. If empty, there are none.
 	RegionalProfiles string
@@ -140,7 +144,7 @@ type Config struct {
 	InsecureCookies bool
 
 	// StaticDir (ORBITA_STATIC_DIR) is the directory of the built web UI, which the panel
-	// then serves on "/". If empty, a separate web server must do so.
+	// then serves on its base path. If empty, a separate web server must do so.
 	StaticDir string
 	// TGBotToken (ORBITA_TG_BOT_TOKEN) enables the Telegram bot. It is a credential, never
 	// log it.
@@ -175,6 +179,8 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 		NodeListenAddr:   get("NODE_LISTEN_ADDR", defaultNodeListenAddr),
 		PublicURL:        strings.TrimRight(get("ORBITA_PUBLIC_URL", ""), "/"),
 		SubPublicURL:     strings.TrimRight(get("ORBITA_SUB_PUBLIC_URL", ""), "/"),
+		PanelPath:        get("ORBITA_PANEL_PATH", ""),
+		SubPath:          get("ORBITA_SUB_PATH", ""),
 		RegionalProfiles: get("ORBITA_REGIONAL_PROFILES", ""),
 		AdminUser:        get("ORBITA_ADMIN_USER", ""),
 		AdminPass:        getenv("ORBITA_ADMIN_PASS"), // spaces may be part of a password
@@ -327,7 +333,7 @@ func load(getenv func(string) string, hostname func() (string, error)) (Config, 
 var interfacePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,14}$`)
 
 // publicURLPattern allows HTTPS only, because nodes send their join token to this
-// URL. A path is refused, as the API is always served from the root. The host
+// URL. A path is refused, as the base path is a setting of its own. The host
 // characters are limited because the URL becomes part of a shell command.
 var publicURLPattern = regexp.MustCompile(`^https://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?$`)
 

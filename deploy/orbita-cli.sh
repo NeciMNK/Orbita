@@ -75,6 +75,14 @@ set_env() { # file, key, value
   mv -f "$next" "$1"
 }
 
+# panel_path prints the secret base path, which the panel keeps in its state and not in panel.env.
+panel_path() {
+  local data
+  data=$(get_env ORBITA_DATA_DIR "$STATE_DIR")
+  # A quote inside of a stored text is escaped, so no text can match.
+  grep -o '"panel_base_path":"[A-Za-z0-9/_-]*"' "$data/state.json" 2>/dev/null | head -n 1 | cut -d '"' -f 4 || true
+}
+
 panel_port() {
   local address
   address=$(get_env PANEL_LISTEN_ADDR 127.0.0.1:8080)
@@ -125,6 +133,8 @@ show_status() {
   # The exit code only tells that the service is stopped, which the output shows anyway.
   systemctl status "$SERVICE" --no-pager --lines=0 || true
   require_config
+  # The only way back for an admin who has lost the address.
+  printf '\nPanel path: %s/\n' "$(panel_path)"
   if health=$(check_health); then
     printf '\nHealth: OK %s\n' "$health"
   else

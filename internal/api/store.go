@@ -283,6 +283,8 @@ type MemoryStore struct {
 	warp         map[string]routing.WarpConfig // by node ID; contains private keys
 	speedTiers   []shaper.SpeedTier
 
+	paths PathSettings // base paths of the panel and the subscriptions; see paths.go
+
 	edgeProxy     edgeproxy.Settings // replaced as a whole, so copies may share it
 	edgeNodes     map[string]bool    // nodes that are served by Nginx; see SetEdgeNodes
 	edgeUpstreams edgeUpstreams      // never changed after SetEdgeUpstreams
@@ -338,6 +340,7 @@ func NewMemoryStore() *MemoryStore {
 		pinSwitches:   make(map[string]string),
 		downgraded:    make(map[string]downgradedUser),
 		alertConfig:   alerts.DefaultConfig(),
+		paths:         defaultPaths(),
 		edgeProxy:     edgeproxy.DefaultSettings(),
 		dnsSettings:   dns.DefaultSettings(),
 		edgeUpstreams: edgeUpstreams{panel: "127.0.0.1:8080", subscription: "127.0.0.1:8081"},

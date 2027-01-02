@@ -51,6 +51,9 @@ type Input struct {
 	// Panel and Subscription are loopback upstreams. They are empty if the panel runs on another
 	// server; the domains in Settings are then not served here.
 	Panel, Subscription string
+	// SubscriptionPath is the location of the subscriptions with slashes around it. Empty means
+	// DefaultSubscriptionPath.
+	SubscriptionPath string
 	// Certificate returns the files for a domain, or empty strings for the default. Optional.
 	Certificate func(domain string) (cert, key string)
 }
@@ -156,6 +159,9 @@ func Build(in Input) Plan {
 	if in.HTTPSPort == 0 {
 		in.HTTPSPort = DefaultHTTPSPort
 	}
+	if in.SubscriptionPath == "" {
+		in.SubscriptionPath = DefaultSubscriptionPath
+	}
 	s := in.Settings
 	plan := Plan{Config: Config{
 		HTTPSPort: in.HTTPSPort, CertFile: s.CertFile, KeyFile: s.KeyFile, DecoyDomain: s.DecoyDomain, DecoyHTML: s.DecoyHTML,
@@ -167,7 +173,7 @@ func Build(in Input) Plan {
 	for _, own := range []struct {
 		domain, path, upstream string
 		kind                   Kind
-	}{{s.PanelDomain, "/", in.Panel, KindPanel}, {s.SubDomain, "/sub/", in.Subscription, KindSubscription}} {
+	}{{s.PanelDomain, "/", in.Panel, KindPanel}, {s.SubDomain, in.SubscriptionPath, in.Subscription, KindSubscription}} {
 		if own.domain == "" || own.upstream == "" {
 			continue
 		}

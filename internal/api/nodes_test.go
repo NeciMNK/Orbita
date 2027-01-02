@@ -123,7 +123,7 @@ func TestNodeJoinFlow(t *testing.T) {
 }
 
 func TestJoinTokenHostHeader(t *testing.T) {
-	s := &server{}
+	s := &server{Options: Options{Store: NewMemoryStore()}}
 	for host, ok := range map[string]bool{
 		"panel.example.com": true, "192.0.2.1:8443": true, "[2001:db8::1]:443": true,
 		"a'; reboot; '": false, "a$(id)": false, "": false,

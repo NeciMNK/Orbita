@@ -12,6 +12,10 @@ info:
     Requests other than GET must repeat the value of the CSRF cookie in the
     `X-CSRF-Token` header, else the answer is 403.
 
+    If the panel has a secret base path (see `updatePaths`), all paths are below it, such as
+    `/k9m2x7p4q1w8/api/v1/users`, and everything else answers a plain 404. Only `getHealth` also
+    works without it, for programs on the server itself.
+
     With `ORBITA_INSECURE_COOKIES=true` the cookie names lack the `__Host-` prefix.
   license:
     name: Apache-2.0
@@ -1817,6 +1821,41 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /settings/paths:
+    get:
+      summary: Get the base paths of the panel and of subscription links (owner)
+      operationId: getPaths
+      responses:
+        "200":
+          description: Current paths
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PathSettings"
+    put:
+      summary: Change the base paths of the panel and of subscription links (owner)
+      description: |
+        Applies at once, without a restart. The answer still arrives under the old path of the panel;
+        all later requests must use the new one. Links and install commands with an old path answer
+        404. Missing fields stay unchanged.
+      operationId: updatePaths
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePathSettingsRequest"
+      responses:
+        "200":
+          description: Saved paths in their normalized form
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PathSettings"
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /settings/dns-provisioning:
     get:
       summary: Get the settings for automatic names of nodes
@@ -5740,9 +5779,33 @@ components:
           type: boolean
         enable_html:
           type: boolean
+    PathSettings:
+      type: object
+      required: [panel_base_path, sub_base_path]
+      properties:
+        panel_base_path:
+          type: string
+          pattern: "^(/[A-Za-z0-9_-]{1,64})?$"
+          description: Prefix of the web UI and the API. Empty if they are served from the root.
+        sub_base_path:
+          type: string
+          pattern: "^/[A-Za-z0-9_-]{1,64}$"
+          description: Prefix of subscription links, `/sub` by default
+    UpdatePathSettingsRequest:
+      type: object
+      description: |
+        Each path is a single segment of 1-64 letters, digits, dashes or underscores. Slashes around
+        it are optional. `api`, `assets` and `health` are reserved, and the two paths must differ.
+      properties:
+        panel_base_path:
+          type: string
+          description: Empty or `/` serves the panel from the root
+        sub_base_path:
+          type: string
+          description: Empty selects the default `/sub`
     SubSettings:
       type: object
-      required: [profile_title, update_interval_hours, shuffle_enabled, data_version, tls_cert_path, tls_key_path, public_url, enable_uri, enable_json, enable_clash, enable_html]
+      required: [profile_title, update_interval_hours, shuffle_enabled, data_version, tls_cert_path, tls_key_path, public_url, sub_base_path, enable_uri, enable_json, enable_clash, enable_html]
       properties:
         enable_uri:
           type: boolean
@@ -5779,3 +5842,7 @@ components:
           type: string
           readOnly: true
           description: External base URL of the subscription server, or empty if the panel does not know it
+        sub_base_path:
+          type: string
+          readOnly: true
+          description: Path between `public_url` and the token, such as `/sub`; see `updatePaths`

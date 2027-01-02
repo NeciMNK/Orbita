@@ -74,6 +74,8 @@ MASTER_ADDRESS=""
 TLS_MODE=""
 PUBLIC_URL=""
 SUB_URL=""
+PANEL_PATH="" # secret base paths; they apply to a new panel only
+SUB_PATH=""
 PRIORITY=""
 PRIMARY=""
 CA_DIR=""
@@ -137,6 +139,10 @@ Master and standby
   --insecure-http          listen on all interfaces without TLS; for tests in a LAN only
   --public-url <url>       https:// URL of the panel
   --sub-url <url>          https:// base URL of subscriptions
+  --panel-path <path>      base path of a new panel, for example /k9m2x7p4q1w8 (default: a
+                           random one when asked, / with --non-interactive)
+  --sub-path <path>        base path of subscription links (default: a random one when
+                           asked, /sub with --non-interactive)
   --priority <number>      rank, the lowest is preferred (default: master 1, standby 2)
 
 Standby only
@@ -144,12 +150,13 @@ Standby only
   --ca-dir <dir>           copy of the primary's "pki" directory (ca.crt and ca.key)
 
 Join an existing cluster as standby or witness (replaces --primary and --ca-dir, never asks)
-  --join-master <url>      https:// URL of the panel that manages the cluster
+  --join-master <url>      https:// URL of the panel that manages the cluster, with its
+                           base path
   --token <token>          one-time token from that panel; or set ORBITA_JOIN_TOKEN
   --name <name>            name of this master (default: host name)
 
 Node
-  --master <url>           https:// URL of the panel
+  --master <url>           https:// URL of the panel, with its base path
   --join <token>           one-time join token; or set ORBITA_JOIN_TOKEN
   --xray-version <tag>     xray-core release
 
@@ -191,6 +198,8 @@ parse_args() {
       --master-address) MASTER_ADDRESS=$2 ;;
       --public-url) PUBLIC_URL=$2 ;;
       --sub-url) SUB_URL=$2 ;;
+      --panel-path) PANEL_PATH=$2 ;;
+      --sub-path) SUB_PATH=$2 ;;
       --priority) PRIORITY=$2 ;;
       --primary) PRIMARY=$2 ;;
       --ca-dir) CA_DIR=$2 ;;
@@ -213,7 +222,7 @@ parse_args() {
     ROLE=${ROLE:-standby}
     [ "$ROLE" = standby ] || [ "$ROLE" = witness ] || die "--join-master needs --role standby or witness"
     [ -z "$PRIMARY$CA_DIR" ] || die "--join-master replaces --primary and --ca-dir"
-    valid_url "$JOIN_MASTER" || die "invalid --join-master"
+    valid_panel_url "$JOIN_MASTER" || die "invalid --join-master"
     valid_token "$JOIN_TOKEN" || die "--join-master needs --token"
     [ -z "$MASTER_NAME" ] || valid_master_name "$MASTER_NAME" || die "invalid --name"
     JOIN_MASTER=${JOIN_MASTER%/}
@@ -336,7 +345,34 @@ valid_url() {
   [[ $1 =~ ^https://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?/?$ ]] ||
     invalid "enter a URL like https://panel.example.com"
 }
+# valid_panel_url also allows the secret base path of another panel.
+valid_panel_url() {
+  [[ $1 =~ ^https://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?(/[A-Za-z0-9_-]{1,64})?/?$ ]] ||
+    invalid "enter a URL like https://panel.example.com/secret-path"
+}
 valid_optional_url() { [ -z "$1" ] || valid_url "$1"; }
+
+# normalize_path prints a path with a leading and without a trailing slash; the root becomes "/".
+normalize_path() {
+  local segment=${1#/}
+  printf '/%s' "${segment%/}"
+}
+
+# valid_segment applies the same rules as internal/api/paths.go, because the panel does not start
+# with an invalid path.
+valid_segment() {
+  local path
+  path=$(normalize_path "$1")
+  [[ $path =~ ^/[A-Za-z0-9_-]{1,64}$ ]] ||
+    { invalid "use 1 to 64 letters, digits, dashes or underscores after the slash"; return 1; }
+  [[ ! ${path,,} =~ ^/(api|assets|health)$ ]] || invalid "$path is reserved"
+}
+valid_panel_path() { [ "$1" = / ] || valid_segment "$1"; }
+valid_sub_path() {
+  valid_segment "$1" || return 1
+  # Every user knows the path of the subscriptions, so it would give the panel away.
+  [ "$(normalize_path "$1")" != "$(normalize_path "$PANEL_PATH")" ] || invalid "it must differ from the path of the panel"
+}
 
 valid_endpoints() { normalize_endpoints "$1" >/dev/null; }
 
@@ -398,6 +434,8 @@ random_password() {
   # a broken pipe and would trip pipefail. 512 bytes yield about 124 usable characters.
   head -c 512 /dev/urandom | tr -dc 'A-Za-z0-9' | cut -c 1-20
 }
+
+random_path() { printf '/%s' "$(head -c 512 /dev/urandom | tr -dc 'A-Za-z0-9' | cut -c 1-12)"; }
 
 choose_role() {
   [ -z "$ROLE" ] || return 0
@@ -474,6 +512,28 @@ EOF
   fi
 }
 
+# ask_paths chooses the secret base paths of a new panel. An existing one keeps them in its state,
+# where they can only be changed in the web UI, and a panel that joins a cluster gets those of the
+# other panel.
+ask_paths() {
+  if [ -n "$JOIN_MASTER" ] || [ -e "$DATA_DIR/state.json" ]; then
+    [ -z "$PANEL_PATH$SUB_PATH" ] || warn "--panel-path and --sub-path are ignored, because the panel has its paths already"
+    PANEL_PATH=""
+    SUB_PATH=""
+    return
+  fi
+  local panel_default=/ sub_default=/sub
+  if [ "$INTERACTIVE" -eq 1 ]; then
+    printf 'Secret paths hide the panel and the subscriptions from scanners.\n' >&2
+    panel_default=$(random_path)
+    sub_default=$(random_path)
+  fi
+  ask PANEL_PATH "Path of the panel (Enter = random, / = none)" "$panel_default" valid_panel_path
+  ask SUB_PATH "Path of subscription links (Enter = random, /sub = the classic one)" "$sub_default" valid_sub_path
+  PANEL_PATH=$(normalize_path "$PANEL_PATH")
+  SUB_PATH=$(normalize_path "$SUB_PATH")
+}
+
 ask_panel_settings() {
   ask PANEL_PORT "Panel HTTP port" 8080 valid_port
   USED_PORTS+="$PANEL_PORT "
@@ -515,6 +575,7 @@ ask_panel_settings() {
     [ "$NGINX" != 1 ] || die "--nginx cannot be combined with --insecure-http"
     NGINX=0
   fi
+  ask_paths
   ask_nginx
 }
 
@@ -766,6 +827,10 @@ write_config() {
   set_env "$draft" ORBITA_INSECURE_COOKIES "$insecure"
   set_env "$draft" ORBITA_PUBLIC_URL "${PUBLIC_URL%/}"
   set_env "$draft" ORBITA_SUB_PUBLIC_URL "${SUB_URL%/}"
+  if [ -n "$PANEL_PATH" ]; then
+    set_env "$draft" ORBITA_PANEL_PATH "$PANEL_PATH"
+    set_env "$draft" ORBITA_SUB_PATH "$SUB_PATH"
+  fi
   set_env "$draft" MASTER_ENDPOINTS "$ENDPOINTS"
   set_env "$draft" ORBITA_MASTER_PRIORITY "$PRIORITY"
   [ -z "$MASTER_NAME" ] || set_env "$draft" NODE_NAME "$MASTER_NAME"
@@ -879,6 +944,12 @@ start_panel() {
   die "the panel does not answer on port $port, see: journalctl -u $SERVICE (settings: $ENV_FILE)"
 }
 
+# stored_path prints a base path from the state of the panel, which is the authority: the
+# environment only seeds it. A quote inside of a stored text is escaped, so no text can match.
+stored_path() { # panel_base_path or sub_base_path
+  grep -o "\"$1\":\"[A-Za-z0-9/_-]*\"" "$DATA_DIR/state.json" 2>/dev/null | head -n 1 | cut -d '"' -f 4 || true
+}
+
 print_box() { # lines
   local line width=0 border
   for line in "$@"; do [ "${#line}" -le "$width" ] || width=${#line}; done
@@ -890,14 +961,17 @@ print_box() { # lines
 }
 
 print_summary() {
-  local url password="(as entered)" host title="Orbita master panel is running"
+  local url password="(as entered)" host panel_path sub_path title="Orbita master panel is running"
   [ "$ROLE" != standby ] || title="Orbita standby master is running"
   [ "$PASS_GENERATED" -eq 0 ] || password=$ADMIN_PASS
   host=$(local_address)
+  panel_path=$(stored_path panel_base_path)
+  sub_path=$(stored_path sub_base_path)
   if [ "$TLS_MODE" = http ]; then
-    url="http://${host:-SERVER-ADDRESS}:$PANEL_PORT"
+    url="http://${host:-SERVER-ADDRESS}:$PANEL_PORT$panel_path/"
   else
-    url=${PUBLIC_URL:-"(your reverse proxy) -> 127.0.0.1:$PANEL_PORT"}
+    url=${PUBLIC_URL:+${PUBLIC_URL%/}$panel_path/}
+    url=${url:-"(your reverse proxy)$panel_path/ -> 127.0.0.1:$PANEL_PORT"}
   fi
   local -a lines=(
     "$title" ""
@@ -907,7 +981,7 @@ print_summary() {
   )
   [ -z "$TOTP_SECRET" ] || lines+=("TOTP secret:    $TOTP_SECRET")
   lines+=(
-    "Subscriptions:  port $SUB_PORT"
+    "Subscriptions:  port $SUB_PORT, path ${sub_path:-/sub}/"
     "Node endpoints: $ENDPOINTS"
     "Settings:       $ENV_FILE"
     ""
@@ -916,6 +990,7 @@ print_summary() {
   print_box "${lines[@]}"
 
   printf '\nNext steps:\n'
+  [ -z "$panel_path" ] || printf -- '- Save the panel URL: every other address answers 404. To see it again: orbita status\n'
   if [ -n "$TOTP_SECRET" ]; then
     printf -- '- Add the TOTP secret to an authenticator app now; login needs it. As a link:\n'
     printf '  otpauth://totp/Orbita:%s?secret=%s&issuer=Orbita\n' "$ADMIN_USER" "$TOTP_SECRET"
@@ -1006,7 +1081,7 @@ install_witness() {
 # --- Delegated roles ---------------------------------------------------------------------
 
 install_node() {
-  ask MASTER_URL "Panel URL, https://..." "" valid_url
+  ask MASTER_URL "Panel URL with its secret path, https://..." "" valid_panel_url
   ask JOIN_TOKEN "One-time join token (panel: Nodes, Add node)" "" valid_token
   ask_nginx
   local -a args=(--join "$JOIN_TOKEN" --master "${MASTER_URL%/}")

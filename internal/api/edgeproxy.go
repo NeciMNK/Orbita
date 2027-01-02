@@ -129,6 +129,7 @@ func (s *MemoryStore) edgePlan(nodeID string, httpsPort int, hosts []Host, reser
 	}
 	if settings.PanelNodeID == nodeID {
 		in.Panel, in.Subscription = s.edgeUpstreams.panel, s.edgeUpstreams.subscription
+		in.SubscriptionPath = s.Paths().Sub + "/"
 		// Issued certificates exist only on the machine of the panel.
 		in.Certificate = func(domain string) (string, string) { return certificateFor(certificates, domain) }
 	}

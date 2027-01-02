@@ -27,6 +27,9 @@ const (
 	firstBridgePort = 30000
 	maxBridges      = 1000
 
+	// DefaultSubscriptionPath is the location of the subscriptions unless an owner changes it.
+	DefaultSubscriptionPath = "/sub/"
+
 	// maxDecoyLength keeps the page below 4096 bytes, the longest parameter that Nginx reads.
 	maxDecoyLength = 3500
 	// longName is the length from which names may not fit into the default hash buckets of Nginx.
@@ -56,7 +59,7 @@ type Kind string
 const (
 	KindWebSocket    Kind = "ws"
 	KindXHTTP        Kind = "xhttp"
-	KindSubscription Kind = "subscription" // only /sub/ is reachable; Path must be /sub/
+	KindSubscription Kind = "subscription" // only Path is reachable; it must be a single segment such as /sub/
 	KindPanel        Kind = "panel"        // the whole domain; Path must be /
 )
 
@@ -107,7 +110,9 @@ var (
 	// pathPattern leaves out everything that is special to Nginx (";{}$'\"\\#" and white space)
 	// and "%", because locations are compared with the decoded path.
 	pathPattern = regexp.MustCompile(`^/[A-Za-z0-9._~/-]{0,255}$`)
-	filePattern = regexp.MustCompile(`^/[A-Za-z0-9._@+/-]{1,999}$`)
+	// subscriptionPattern keeps the whole domain from being published by mistake.
+	subscriptionPattern = regexp.MustCompile(`^/[A-Za-z0-9_-]{1,64}/$`)
+	filePattern         = regexp.MustCompile(`^/[A-Za-z0-9._@+/-]{1,999}$`)
 )
 
 func checkDomain(name string) error {
@@ -207,7 +212,7 @@ func (x *index) checkHTTP(r HTTPRoute) error {
 	switch {
 	case !vpn && r.Kind != KindSubscription && r.Kind != KindPanel:
 		return invalid("unknown route kind %q", r.Kind)
-	case r.Kind == KindSubscription && r.Path != "/sub/" || r.Kind == KindPanel && r.Path != "/":
+	case r.Kind == KindSubscription && !subscriptionPattern.MatchString(r.Path) || r.Kind == KindPanel && r.Path != "/":
 		return invalid("path %q is not allowed for the kind %s", r.Path, r.Kind)
 	case r.Port80 && !vpn:
 		// Sessions and subscription tokens must never travel unencrypted.

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/NeciMNK/orbita/internal/api"
 )
 
 func TestStaticUI(t *testing.T) {
@@ -68,6 +70,57 @@ func TestStaticUIRequiresIndex(t *testing.T) {
 	for _, dir := range []string{t.TempDir(), filepath.Join(t.TempDir(), "missing")} {
 		if _, err := newStaticHandler(dir); err == nil {
 			t.Errorf("%s was accepted", dir)
+		}
+	}
+}
+
+// TestStaticUIBasePath covers the index.html of the current and of older builds below a secret path.
+func TestStaticUIBasePath(t *testing.T) {
+	for name, prefix := range map[string]string{"relative": "./", "absolute": "/"} {
+		dir := t.TempDir()
+		index := `<!doctype html><html><head><link rel="icon" href="` + prefix + `favicon.svg"></head><body>` +
+			`<a href="https://example.com/x">x</a><script type="module" src="` + prefix + `assets/app.js"></script></body></html>`
+		if err := os.WriteFile(filepath.Join(dir, indexFile), []byte(index), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(dir, "assets"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "assets", "app.js"), []byte("run()"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ui, err := newStaticHandler(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ui.close()
+		store := api.NewMemoryStore()
+		handler := store.BasePathHandler(withUI(ui, http.NotFoundHandler()))
+		get := func(path string) string {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+			if rec.Code != http.StatusOK {
+				t.Errorf("%s: GET %s: got status %d", name, path, rec.Code)
+			}
+			return rec.Body.String()
+		}
+		for _, base := range []string{"", "/secret"} {
+			store.UpdatePaths(api.PathSettings{Panel: base, Sub: "/sub"}, api.Actor{})
+			for _, path := range []string{"/", "/users/42"} { // deeper pages load the same files
+				page := get(base + path)
+				for _, want := range []string{`href="` + base + `/favicon.svg"`, `src="` + base + `/assets/app.js"`, `href="https://example.com/x"`} {
+					if !strings.Contains(page, want) {
+						t.Errorf("%s, base %q: %s is missing in %s", name, base, want, page)
+					}
+				}
+				script := `<head><script>window.__ORBITA_BASE_PATH__="/secret";</script>`
+				if strings.Contains(page, script) != (base != "") {
+					t.Errorf("%s, base %q: unexpected scripts in %s", name, base, page)
+				}
+			}
+			if got := get(base + "/assets/app.js"); got != "run()" {
+				t.Errorf("%s, base %q: the asset is %q", name, base, got)
+			}
 		}
 	}
 }

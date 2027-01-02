@@ -58,6 +58,8 @@ func TestLoadValues(t *testing.T) {
 
 		"ORBITA_SUB_TLS_LISTEN_ADDR":     ":9444",
 		"ORBITA_BACKUP_KEEP":             "3",
+		"ORBITA_PANEL_PATH":              "/secret",
+		"ORBITA_SUB_PATH":                "/s",
 		"ORBITA_BACKUP_COMMAND":          "/usr/local/bin/copy --to x",
 		"ORBITA_BACKUP_SFTP_URL":         "sftp://u@backup.example.com/srv",
 		"ORBITA_BACKUP_SFTP_KEY":         "/etc/orbita/backup.key",
@@ -94,6 +96,8 @@ func TestLoadValues(t *testing.T) {
 		PublicURL:       "https://panel.example.com:444",
 		XrayBin:         "/opt/xray",
 		SubPublicURL:    "https://sub.example.com",
+		PanelPath:       "/secret",
+		SubPath:         "/s",
 
 		RegionalProfiles: "/etc/orbita/regions.json",
 		PluginsDir:       "/etc/orbita/plugins.d",
