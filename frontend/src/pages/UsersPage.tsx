@@ -25,8 +25,8 @@ import {
   Typography,
 } from 'antd';
 import type { TableProps } from 'antd';
-import type { HTMLAttributes } from 'react';
-import { useState } from 'react';
+import type { HTMLAttributes, PointerEvent as ReactPointerEvent } from 'react';
+import { useRef, useState } from 'react';
 import {
   createUser,
   deleteUser,
@@ -416,14 +416,20 @@ function loadColWidths(): Record<string, number> {
 interface ResizableDraggableHeaderProps extends HTMLAttributes<HTMLTableCellElement> {
   colKey?: string;
   colWidth?: number;
-  onReorder?: (fromKey: string, toKey: string) => void;
+  isDragging?: boolean;
+  dragOffsetX?: number;
+  anyDragging?: boolean;
+  onStartRailDrag?: (colKey: string, event: ReactPointerEvent<HTMLTableCellElement>) => void;
   onResizeWidth?: (key: string, nextWidth: number) => void;
 }
 
 function ResizableDraggableHeaderCell({
   colKey,
   colWidth,
-  onReorder,
+  isDragging,
+  dragOffsetX,
+  anyDragging,
+  onStartRailDrag,
   onResizeWidth,
   style,
   children,
@@ -439,60 +445,59 @@ function ResizableDraggableHeaderCell({
   return (
     <th
       {...rest}
-      draggable
-      onDragStart={(event) => {
-        event.dataTransfer.setData('text/plain', colKey);
-        event.dataTransfer.effectAllowed = 'move';
-      }}
-      onDragOver={(event) => {
-        event.preventDefault();
-        event.dataTransfer.dropEffect = 'move';
-      }}
-      onDrop={(event) => {
-        event.preventDefault();
-        const fromKey = event.dataTransfer.getData('text/plain');
-        if (fromKey && fromKey !== colKey) onReorder?.(fromKey, colKey);
+      data-col-key={colKey}
+      onPointerDown={(event) => {
+        rest.onPointerDown?.(event);
+        onStartRailDrag?.(colKey, event);
       }}
       style={{
         ...style,
         position: 'relative',
-        cursor: 'grab',
+        cursor: isDragging ? 'grabbing' : 'grab',
         userSelect: 'none',
         whiteSpace: 'nowrap',
+        touchAction: 'none',
+        zIndex: isDragging ? 20 : style?.zIndex,
+        transform: isDragging ? `translate3d(${dragOffsetX ?? 0}px, 0, 0)` : undefined,
+        transition: isDragging ? 'none' : anyDragging ? 'transform 160ms cubic-bezier(0.2, 0, 0, 1)' : undefined,
+        background: isDragging ? 'rgba(22, 119, 255, 0.22)' : style?.background,
+        boxShadow: isDragging
+          ? '0 6px 18px rgba(0, 0, 0, 0.45), inset 0 -2px 0 #1677ff'
+          : undefined,
       }}
     >
       {children}
       <span
         role="separator"
         aria-orientation="vertical"
-        draggable={false}
         onClick={(event) => event.stopPropagation()}
-        onDragStart={(event) => event.preventDefault()}
-        onMouseDown={(event) => {
+        onPointerDown={(event) => {
           event.preventDefault();
           event.stopPropagation();
           const startX = event.clientX;
           const th = event.currentTarget.parentElement;
           const startWidth = colWidth ?? th?.getBoundingClientRect().width ?? 140;
-          const handleMove = (moveEvent: MouseEvent) => {
+          const handleMove = (moveEvent: PointerEvent) => {
             const nextWidth = Math.max(70, Math.min(700, Math.round(startWidth + (moveEvent.clientX - startX))));
             onResizeWidth?.(colKey, nextWidth);
           };
           const handleUp = () => {
-            window.removeEventListener('mousemove', handleMove);
-            window.removeEventListener('mouseup', handleUp);
+            window.removeEventListener('pointermove', handleMove);
+            window.removeEventListener('pointerup', handleUp);
+            window.removeEventListener('pointercancel', handleUp);
           };
-          window.addEventListener('mousemove', handleMove);
-          window.addEventListener('mouseup', handleUp);
+          window.addEventListener('pointermove', handleMove);
+          window.addEventListener('pointerup', handleUp);
+          window.addEventListener('pointercancel', handleUp);
         }}
         style={{
           position: 'absolute',
           top: 0,
           right: 0,
           bottom: 0,
-          width: 8,
+          width: 10,
           cursor: 'col-resize',
-          zIndex: 2,
+          zIndex: 25,
         }}
       />
     </th>
@@ -525,24 +530,109 @@ export function UsersPage() {
   const [creating, setCreating] = useState(false);
   const [pageSize, setPageSize] = useState<number>(loadUsersPageSize);
   const [colOrder, setColOrder] = useState<string[]>(loadColOrder);
+  const colOrderRef = useRef<string[]>(colOrder);
+  colOrderRef.current = colOrder;
   const [colWidths, setColWidths] = useState<Record<string, number>>(loadColWidths);
+  const [dragState, setDragState] = useState<{ key: string; offsetX: number } | null>(null);
   const [qrUser, setQRUser] = useState<User | null>(null);
 
-  const reorderColumns = (fromKey: string, toKey: string) => {
-    setColOrder((prev) => {
-      const fromIdx = prev.indexOf(fromKey);
-      const toIdx = prev.indexOf(toKey);
-      if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return prev;
-      const next = [...prev];
-      const [moved] = next.splice(fromIdx, 1);
-      next.splice(toIdx, 0, moved);
-      try {
-        localStorage.setItem(USERS_COL_ORDER_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage write errors.
+  const startRailDrag = (colKey: string, event: ReactPointerEvent<HTMLTableCellElement>) => {
+    if (event.button !== 0) return;
+    const th = event.currentTarget;
+    const tr = th.parentElement;
+    if (!tr) return;
+
+    let originX = event.clientX;
+    let active = false;
+
+    const getWidthOf = (key: string) => {
+      const cell = tr.querySelector<HTMLTableCellElement>(`th[data-col-key="${key}"]`);
+      return cell?.getBoundingClientRect().width ?? DEFAULT_COL_WIDTHS[key] ?? 140;
+    };
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      let dx = moveEvent.clientX - originX;
+      if (!active) {
+        if (Math.abs(dx) < 5) return;
+        active = true;
+        document.body.style.userSelect = 'none';
+        document.body.style.cursor = 'grabbing';
       }
-      return next;
-    });
+
+      const order = colOrderRef.current;
+      let idx = order.indexOf(colKey);
+      if (idx < 0) return;
+
+      let nextOrder = order;
+      let swapped = false;
+
+      // Live-swap with right neighbor as dragged header crosses its midpoint on the rail.
+      while (idx < nextOrder.length - 1) {
+        const rightW = getWidthOf(nextOrder[idx + 1]);
+        if (dx > rightW * 0.45) {
+          if (!swapped) nextOrder = [...nextOrder];
+          [nextOrder[idx], nextOrder[idx + 1]] = [nextOrder[idx + 1], nextOrder[idx]];
+          idx += 1;
+          originX += rightW;
+          dx -= rightW;
+          swapped = true;
+        } else {
+          break;
+        }
+      }
+
+      // Live-swap with left neighbor as dragged header crosses its midpoint on the rail.
+      while (idx > 0) {
+        const leftW = getWidthOf(nextOrder[idx - 1]);
+        if (-dx > leftW * 0.45) {
+          if (!swapped) nextOrder = [...nextOrder];
+          [nextOrder[idx], nextOrder[idx - 1]] = [nextOrder[idx - 1], nextOrder[idx]];
+          idx -= 1;
+          originX -= leftW;
+          dx += leftW;
+          swapped = true;
+        } else {
+          break;
+        }
+      }
+
+      if (swapped) {
+        colOrderRef.current = nextOrder;
+        setColOrder(nextOrder);
+      }
+
+      // Gently clamp travel at the outer edges of the header rail.
+      const minDx = idx === 0 ? -16 : -260;
+      const maxDx = idx === nextOrder.length - 1 ? 16 : 260;
+      setDragState({ key: colKey, offsetX: Math.max(minDx, Math.min(maxDx, Math.round(dx))) });
+    };
+
+    const handleUp = () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleUp);
+      if (active) {
+        document.body.style.userSelect = '';
+        document.body.style.cursor = '';
+        setDragState(null);
+        try {
+          localStorage.setItem(USERS_COL_ORDER_KEY, JSON.stringify(colOrderRef.current));
+        } catch {
+          // Ignore storage write errors.
+        }
+        // Prevent the trailing click from accidentally toggling column sorting.
+        const swallowClick = (clickEvent: MouseEvent) => {
+          clickEvent.stopPropagation();
+          clickEvent.preventDefault();
+        };
+        window.addEventListener('click', swallowClick, { capture: true, once: true });
+        window.setTimeout(() => window.removeEventListener('click', swallowClick, { capture: true }), 0);
+      }
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
   };
 
   const resizeColumn = (key: string, width: number) => {
@@ -747,7 +837,10 @@ export function UsersPage() {
           ({
             colKey: key,
             colWidth: width,
-            onReorder: reorderColumns,
+            isDragging: dragState?.key === key,
+            dragOffsetX: dragState?.key === key ? dragState.offsetX : 0,
+            anyDragging: dragState !== null,
+            onStartRailDrag: startRailDrag,
             onResizeWidth: resizeColumn,
           }) as HTMLAttributes<HTMLTableCellElement>,
       };
