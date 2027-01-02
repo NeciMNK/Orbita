@@ -236,7 +236,7 @@ func TestCommands(t *testing.T) {
 		t.Errorf("got invite code %q of %q", backend.code, backend.name)
 	}
 	say(userID, "/start@OrbitaBot")
-	telegram.wantAnswer("42: 👤 tg")
+	telegram.wantAnswer("42: 👋 С возвращением!", "👤 tg")
 	say(userID, "/status")
 	telegram.wantAnswer("Статус: 🟢 активна", "осталось 4 GiB из 5 GiB", "Срок: бессрочно")
 	say(userID, "/credit")

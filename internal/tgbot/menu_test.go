@@ -96,10 +96,13 @@ func TestHomeScreen(t *testing.T) {
 		exits:    []AIExit{{Ref: "aa", Name: "server-one", Online: true}},
 	}
 	b, ctx := newMenuBot(t, backend, ""), context.Background()
-	for _, command := range []string{"/start", "/menu"} {
-		got := b.reply(ctx, userID, "", command).text
-		if strings.Count(got, "\n") != 3 || strings.Contains(got, "server-one") || strings.Contains(got, "https://") {
-			t.Errorf("%s is no compact summary: %s", command, got)
+	for _, tt := range []struct {
+		command string
+		lines   int
+	}{{"/start", 5}, {"/menu", 3}} {
+		got := b.reply(ctx, userID, "", tt.command).text
+		if strings.Count(got, "\n") != tt.lines || strings.Contains(got, "server-one") || strings.Contains(got, "https://") {
+			t.Errorf("%s is no compact summary: %s", tt.command, got)
 		}
 	}
 }
