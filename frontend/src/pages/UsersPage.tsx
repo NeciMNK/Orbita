@@ -348,12 +348,15 @@ function UserSquadsModal({ user, squads, onClose, onSaved }: UserSquadsModalProp
 }
 
 const USERS_PAGE_SIZE_KEY = 'orbita.users.pageSize';
-const USERS_PAGE_SIZE_OPTIONS = ['10', '20', '50', '100', '200'];
+const USERS_PAGE_SIZE_OPTIONS = [10, 20, 50, 100, 200, 0] as const; // 0 means show all without pagination
 
 function loadUsersPageSize(): number {
   try {
-    const parsed = Number(localStorage.getItem(USERS_PAGE_SIZE_KEY));
-    if (USERS_PAGE_SIZE_OPTIONS.includes(String(parsed))) return parsed;
+    const raw = localStorage.getItem(USERS_PAGE_SIZE_KEY);
+    if (raw !== null) {
+      const parsed = Number(raw);
+      if ((USERS_PAGE_SIZE_OPTIONS as readonly number[]).includes(parsed)) return parsed;
+    }
   } catch {
     // Storage may be blocked; fall back to default.
   }
@@ -547,7 +550,24 @@ export function UsersPage() {
       <Card
         title={t('Users')}
         extra={
-          <Space>
+          <Space wrap>
+            <Select<number>
+              value={pageSize}
+              style={{ minWidth: 160 }}
+              aria-label={t('Per page')}
+              options={USERS_PAGE_SIZE_OPTIONS.map((size) => ({
+                value: size,
+                label: size === 0 ? t('All (unlimited)') : `${size} / ${t('page')}`,
+              }))}
+              onChange={(size) => {
+                setPageSize(size);
+                try {
+                  localStorage.setItem(USERS_PAGE_SIZE_KEY, String(size));
+                } catch {
+                  // Ignore storage write errors.
+                }
+              }}
+            />
             <Button icon={<ReloadOutlined />} loading={users.loading} onClick={users.reload}>
               {t('Reload')}
             </Button>
@@ -568,20 +588,15 @@ export function UsersPage() {
           dataSource={users.data ?? []}
           loading={users.loading}
           scroll={{ x: 'max-content' }}
-          pagination={{
-            pageSize,
-            showSizeChanger: true,
-            pageSizeOptions: USERS_PAGE_SIZE_OPTIONS,
-            showTotal: (total, [from, to]) => `${from}–${to} / ${total}`,
-            onShowSizeChange: (_current, size) => {
-              setPageSize(size);
-              try {
-                localStorage.setItem(USERS_PAGE_SIZE_KEY, String(size));
-              } catch {
-                // Ignore storage write errors.
-              }
-            },
-          }}
+          pagination={
+            pageSize === 0
+              ? false
+              : {
+                  pageSize,
+                  showSizeChanger: false,
+                  showTotal: (total, [from, to]) => `${from}–${to} / ${total}`,
+                }
+          }
         />
       </Card>
       {creating && (
