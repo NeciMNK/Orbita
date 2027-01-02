@@ -233,6 +233,11 @@ func (s *MemoryStore) DeleteUser(id string, actor Actor) error {
 	delete(s.pinSwitches, id)
 	delete(s.downgraded, id)
 	delete(s.announced, id)
+	for _, other := range s.users {
+		if other.ReferredByUserID == id {
+			other.ReferredByUserID = "" // nobody is left to reward
+		}
+	}
 	for code, inv := range s.invites {
 		if inv.inviterID == id {
 			delete(s.invites, code)

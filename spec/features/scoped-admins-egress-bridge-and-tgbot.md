@@ -41,9 +41,9 @@
 - **Interactive Telegram Bot Menu (`internal/tgbot`):**
   - Clean-room inline-keyboard menu on `/start` and `/menu`:
     - **Home card:** username, status (active / grace period / free plan / expired / …), traffic used and limit, expiry. It lists neither connections nor the subscription link.
-    - **User buttons:** «Ссылка подписки» (URL to copy), «QR-код» (PNG of the URL, sent as a separate photo), «Выбор сервера ИИ» (lists available countries/nodes, lets user pin/unpin their AI-only exit directly from Telegram!), «Пригласить друга», «В кредит» and «Напоминания» (both hidden when `hide_billing == true`), «Обновить» (reads the account again and edits the card in place), «Помощь».
+    - **User buttons:** «Подписка» (PNG of the URL as a QR code with the URL to copy in the caption, sent as a separate photo), «Выбор сервера ИИ» (lists available countries/nodes, lets user pin/unpin their AI-only exit directly from Telegram!), «Пригласить друга», «В кредит» and «Напоминания» (both hidden when `hide_billing == true`), «Обновить» (reads the account again and edits the card in place), «Помощь».
     - **Admin buttons (for `AdminIDs`):** «Рассылка», «Продлить клиента», «Статус нод».
-    - The QR code uses byte mode, versions 1–6, level L (ISO/IEC 18004), so the URL may have at most 134 bytes.
+    - The QR code uses byte mode, versions 1–6, level L (ISO/IEC 18004), so the URL may have at most 134 bytes. A longer one is sent as text only.
   - Preserve full outage prompt (`PromptPinOutage`: "Подождать" / "Переключить пока") when a user's AI-pinned node goes down.
 
 ## 6. Full User Editing & Free Plan Settings UX (`internal/api`, `UsersPage.tsx`, `LedgerPage.tsx`)

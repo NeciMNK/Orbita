@@ -43,8 +43,8 @@ func TestMenuKeys(t *testing.T) {
 		userID: {Status: "active"}, 43: {Status: "active", HideBilling: true}, 44: {Status: "active"},
 	}}
 	b, ctx := newMenuBot(t, backend, ""), context.Background()
-	user := []string{"m:sub", "m:qr", "m:guide", "m:ai", "m:invite", "m:credit", "m:remind", "m:menu", "m:help"}
-	exempt := []string{"m:sub", "m:qr", "m:guide", "m:ai", "m:invite", "m:menu", "m:help"}
+	user := []string{"m:sub", "m:guide", "m:ai", "m:invite", "m:credit", "m:remind", "m:menu", "m:help"}
+	exempt := []string{"m:sub", "m:guide", "m:ai", "m:invite", "m:menu", "m:help"}
 	admin := []string{"m:broadcast", "m:traffic", "m:extend", "m:nodes"}
 	for _, tt := range []struct {
 		sender int64
@@ -128,12 +128,26 @@ func TestMenuScreens(t *testing.T) {
 		}
 		return out
 	}
-	sub := press(userID, "sub")
-	if link := "https://sub.example.com/sub/token"; sub.code != link || !strings.Contains(sub.text, link) {
-		t.Errorf("the link cannot be copied: %+v", sub)
+	for _, data := range []string{"sub", "qr"} { // "qr" is a button of older versions
+		sub := press(userID, data)
+		if link := "https://sub.example.com/sub/token"; sub.code != link || !strings.Contains(sub.text, link) || sub.photo == nil {
+			t.Errorf("%s: no QR code with a link to copy: %q, %q", data, sub.text, sub.code)
+		}
+		if !strings.Contains(sub.text, "«Как подключить»") {
+			t.Errorf("%s does not lead to the guide: %s", data, sub.text)
+		}
+		if len(sub.keys) != 1 || !slices.Equal(sub.keys[0], []button{{"⬅️ Назад", "m:close_qr"}}) {
+			t.Errorf("%s: unexpected buttons %+v", data, sub.keys)
+		}
 	}
-	if !strings.Contains(sub.text, "«Как подключить»") {
-		t.Errorf("the link does not lead to the guide: %s", sub.text)
+	if got := press(userID, "close_qr"); !got.deleteMsg {
+		t.Errorf("the QR code stays: %+v", got)
+	}
+	// A link that does not fit into the QR code is still shown.
+	long := "https://sub.example.com/sub/" + strings.Repeat("a", 200)
+	backend.accounts[44] = Account{Status: "active", SubscriptionURL: long}
+	if got := press(44, "sub"); got.photo != nil || got.code != long || !slices.Equal(buttons(got), []string{"m:menu"}) {
+		t.Errorf("unexpected answer for a long link: %+v", got)
 	}
 	guide := press(userID, "guide")
 	for _, part := range []string{"iPhone", "Android", "Windows", "macOS", "Happ", "v2rayTUN", "Hiddify", "Clash Verge", "\n1. ", "\n2. ", "\n3. "} {
@@ -141,7 +155,7 @@ func TestMenuScreens(t *testing.T) {
 			t.Errorf("the guide lacks %q", part)
 		}
 	}
-	if !slices.Equal(buttons(guide), []string{"m:sub", "m:qr", "m:menu"}) || strings.Contains(guide.text, "sub.example.com") {
+	if !slices.Equal(buttons(guide), []string{"m:sub", "m:menu"}) || strings.Contains(guide.text, "sub.example.com") {
 		t.Errorf("unexpected guide: %+v", guide)
 	}
 	if _, err := b.pressMenu(ctx, 99, "guide"); err == nil {
@@ -165,6 +179,15 @@ func TestMenuScreens(t *testing.T) {
 	got, err := b.pressExit(ctx, userID, "aa")
 	if err != nil || backend.exit != "aa" || !strings.HasPrefix(got.keys[0][0].Text, "✅") || strings.HasPrefix(got.keys[2][0].Text, "✅") {
 		t.Errorf("the choice is not shown: %+v (%v)", got, err)
+	}
+	// After a refusal the list stays, so that another server is one tap away.
+	got, err = b.pressExit(ctx, userID, "gone")
+	if err != nil || !strings.HasPrefix(got.text, "not available\n\n") || !slices.Equal(buttons(got), []string{"ai:aa", "ai:bb", "ai:", "m:menu"}) ||
+		backend.exit != "aa" || !strings.HasPrefix(got.keys[0][0].Text, "✅") {
+		t.Errorf("unexpected screen after a refusal: %+v (%v)", got, err)
+	}
+	if _, err := b.pressExit(ctx, userID, "broken"); err == nil || !strings.Contains(err.Error(), "internal detail") {
+		t.Errorf("an internal error was turned into a screen: %v", err)
 	}
 	if _, err := b.pressExit(ctx, userID, ""); err != nil || backend.exit != "" {
 		t.Errorf("the choice was not removed: %v", err)
@@ -252,6 +275,7 @@ func TestMenuButtonsOverTelegram(t *testing.T) {
 	}
 	var edits []edit
 	var photo []byte
+	var deleted []int64
 	confirmed, photoFails := 0, false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -272,10 +296,32 @@ func TestMenuButtonsOverTelegram(t *testing.T) {
 			if photo, err = io.ReadAll(file); err != nil {
 				t.Error(err)
 			}
+			// The caption marks the link, so that a tap copies it. All texts here are in the BMP, where
+			// one rune is one UTF-16 unit.
+			var entities []struct {
+				Type           string
+				Offset, Length int
+			}
+			caption := []rune(r.FormValue("caption"))
+			if err := json.Unmarshal([]byte(r.FormValue("caption_entities")), &entities); err != nil || len(entities) != 1 || entities[0].Type != "code" ||
+				string(caption[entities[0].Offset:][:entities[0].Length]) != "https://sub.example.com/sub/token" {
+				t.Errorf("unexpected caption entities: %+v, %v", entities, err)
+			}
+			if markup := r.FormValue("reply_markup"); !strings.Contains(markup, "⬅️ Назад") || !strings.Contains(markup, "m:close_qr") {
+				t.Errorf("unexpected buttons: %s", markup)
+			}
 			if photoFails {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
+		case strings.HasSuffix(r.URL.Path, "/deleteMessage"):
+			var req struct {
+				MessageID int64 `json:"message_id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			deleted = append(deleted, req.MessageID)
 		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
 		}
@@ -298,8 +344,8 @@ func TestMenuButtonsOverTelegram(t *testing.T) {
 	if confirmed != 2 || len(edits) != 2 || edits[0].MessageID != 9 || len(edits[0].Markup.Keys) == 0 {
 		t.Fatalf("%d confirmed, edits %+v", confirmed, edits)
 	}
-	// A refusal keeps the way back.
-	if edits[1].Text != "not available" || len(edits[1].Markup.Keys) != 1 {
+	// A refusal keeps the screen and the way back.
+	if !strings.HasPrefix(edits[1].Text, "not available\n\n") || len(edits[1].Markup.Keys) != 1 {
 		t.Errorf("unexpected refusal: %+v", edits[1])
 	}
 
@@ -313,14 +359,18 @@ func TestMenuButtonsOverTelegram(t *testing.T) {
 	}
 
 	// The QR code is a new message; the home screen stays.
-	press("m:qr")
+	press("m:sub")
 	if image, err := png.Decode(bytes.NewReader(photo)); err != nil || image.Bounds().Dx() != image.Bounds().Dy() || len(edits) != 3 || confirmed != 4 {
 		t.Errorf("unexpected QR code: %v, %d edits, %d confirmed", err, len(edits), confirmed)
 	}
 	photoFails = true
 	press("m:qr")
-	if len(edits) != 4 || !strings.Contains(edits[3].Text, "пошло не так") || len(edits[3].Markup.Keys) != 1 {
-		t.Errorf("a failed upload is not reported: %+v", edits)
+	if len(edits) != 4 || !strings.Contains(edits[3].Text, "пошло не так") || len(edits[3].Markup.Keys) != 1 ||
+		!strings.Contains(edits[3].Text, "https://sub.example.com/sub/token") {
+		t.Errorf("a failed upload is not reported, or hides the link: %+v", edits)
+	}
+	if press("m:close_qr"); !slices.Equal(deleted, []int64{9}) || len(edits) != 4 {
+		t.Errorf("the photo was not deleted: %v", deleted)
 	}
 	if !unchanged(&apiError{status: 400, description: "Bad Request: message is not modified: ..."}) || unchanged(&apiError{status: 400}) {
 		t.Error("unchanged messages are not recognized")

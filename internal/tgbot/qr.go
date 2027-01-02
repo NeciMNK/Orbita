@@ -9,6 +9,7 @@ package tgbot
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -85,7 +86,7 @@ func encodeQR(text string) (*qrCode, error) {
 		q.mask(best)
 		return q, nil
 	}
-	return nil, UserError("Ссылка слишком длинная для QR-кода. Скопируйте её из раздела «Ссылка подписки».")
+	return nil, errors.New("the text is too long for a QR code") // linkScreen then shows the link alone
 }
 
 // qrCodewords returns the padded data followed by the error correction, interleaved by block.

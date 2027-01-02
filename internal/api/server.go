@@ -211,6 +211,10 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("POST /api/v1/traffic/reset-monthly", require(auth.PermResetTraffic, s.resetMonthlyTraffic))
 	mux.Handle("GET /api/v1/billing/settings", require(auth.PermRead, s.getBillingSettings))
 	mux.Handle("PUT /api/v1/billing/settings", require(auth.PermWrite, s.updateBillingSettings))
+	mux.Handle("GET /api/v1/settings/referrals", require(auth.PermSettings, s.getReferralSettings))
+	mux.Handle("PUT /api/v1/settings/referrals", require(auth.PermSettings, s.updateReferralSettings))
+	// PermWrite and not PermRead, as earnings of users are no business of viewers.
+	mux.Handle("GET /api/v1/referrals/stats", require(auth.PermWrite, s.getReferralStats))
 	mux.Handle("POST /api/v1/billing/payments", require(auth.PermWrite, s.createPayment))
 	mux.Handle("GET /api/v1/billing/free-requests", require(auth.PermRead, s.listFreeRequests))
 	mux.Handle("POST /api/v1/billing/free-requests/{id}/approve", require(auth.PermWrite, s.approveFreeRequest))

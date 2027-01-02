@@ -208,12 +208,16 @@ type billingRecord struct {
 	// the end of a month would miss the reset.
 	TrafficPeriod string                    `json:"traffic_period"`
 	Downgraded    map[string]downgradedUser `json:"downgraded"`
+	// ReferralSettings is missing in files of older versions, which then get the defaults.
+	ReferralSettings *billing.ReferralSettings `json:"referral_settings"`
+	ReferralEvents   []billing.ReferralEvent   `json:"referral_events"` // oldest first, bounded
 }
 
 type inviteRecord struct {
 	Code      string    `json:"code"`
 	InviterID string    `json:"inviter_id"`
 	ExpiresAt time.Time `json:"expires_at"`
+	ClaimedBy int64     `json:"claimed_by,omitempty"` // see claimInvite
 }
 
 type announcedRecord struct {
@@ -410,6 +414,14 @@ func (s *MemoryStore) restore(doc *stateDocument) error {
 	}
 	s.freeRequests = doc.Billing.FreeRequests
 	maps.Copy(s.downgraded, doc.Billing.Downgraded)
+	if doc.Billing.ReferralSettings != nil {
+		referrals, err := doc.Billing.ReferralSettings.Normalize()
+		if err != nil {
+			return fmt.Errorf("referral settings: %w", err)
+		}
+		s.referrals = referrals
+	}
+	s.referralEvents = doc.Billing.ReferralEvents
 	if doc.Alerts != nil { // missing in files of older versions
 		config, err := doc.Alerts.Normalize()
 		if err != nil {
@@ -451,7 +463,7 @@ func (s *MemoryStore) restore(doc *stateDocument) error {
 		s.decoySite = doc.DecoySite
 	}
 	for _, inv := range doc.Invites {
-		s.invites[inv.Code] = invite{inviterID: inv.InviterID, expiresAt: inv.ExpiresAt}
+		s.invites[inv.Code] = invite{inviterID: inv.InviterID, expiresAt: inv.ExpiresAt, claimedBy: inv.ClaimedBy}
 	}
 	for id, state := range doc.Announced {
 		s.announced[id] = announced{expired: state.Expired, limited: state.Limited, remindedFor: state.RemindedFor}
@@ -550,6 +562,8 @@ func (s *MemoryStore) collect(doc *stateDocument) {
 	doc.Billing.Settings, doc.Billing.TrafficPeriod = s.billingSettings, s.trafficPeriod
 	doc.Billing.FreeRequests = append([]FreePlanRequest{}, s.freeRequests...)
 	doc.Billing.Downgraded = maps.Clone(s.downgraded)
+	referrals := s.referrals
+	doc.Billing.ReferralSettings, doc.Billing.ReferralEvents = &referrals, append([]billing.ReferralEvent{}, s.referralEvents...)
 	config, edge, names, paths := s.alertConfig, s.edgeProxy, s.dnsSettings, s.paths
 	doc.Paths = &paths
 	doc.EdgeProxy, doc.DNSProvisioning = &edge, &names
@@ -557,7 +571,7 @@ func (s *MemoryStore) collect(doc *stateDocument) {
 	doc.TrafficHistory, doc.Alerts = s.traffic.Export(), &config
 	doc.Invites = make([]inviteRecord, 0, len(s.invites))
 	for code, inv := range s.invites {
-		doc.Invites = append(doc.Invites, inviteRecord{Code: code, InviterID: inv.inviterID, ExpiresAt: inv.expiresAt})
+		doc.Invites = append(doc.Invites, inviteRecord{Code: code, InviterID: inv.inviterID, ExpiresAt: inv.expiresAt, ClaimedBy: inv.claimedBy})
 	}
 	doc.Announced = make(map[string]announcedRecord)
 	for id, state := range s.announced {

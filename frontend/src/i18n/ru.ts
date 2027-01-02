@@ -1435,7 +1435,7 @@ export const ru = {
   'Deducted from the first paid purchase': 'Вычитается из первой платной покупки',
   'Deposit amount': 'Сумма депозита',
   'Deposit booked: {name} has a credit of {amount}': 'Депозит учтён: у клиента {name} на балансе {amount}',
-  'Deposit deducted: {amount}': 'Зачтён депозит: {amount}',
+  'Credit deducted: {amount}': 'Зачтено с баланса: {amount}',
   'Empty if there was no fee': 'Оставьте пустым, если комиссии не было',
   'Enter the Telegram ID': 'Укажите Telegram ID',
   'Every Telegram account gets the free plan at once.': 'Любой аккаунт Telegram сразу получает бесплатный тариф.',
@@ -1443,8 +1443,8 @@ export const ru = {
   'How new users get the free plan': 'Как новые клиенты получают бесплатный тариф',
   'Issues the free plan at once. The amount is booked as income and deducted from the first paid purchase.':
     'Бесплатный тариф выдаётся сразу. Сумма учитывается в доходах и вычитается из первой платной покупки.',
-  'It is automatically deducted from this first paid purchase. Collect only the rest of the price.':
-    'Он автоматически вычитается из этой первой платной покупки. Возьмите с клиента только остаток цены.',
+  'It is automatically deducted from this purchase. Collect only the rest of the price.':
+    'Эта сумма автоматически вычитается из покупки. Возьмите с клиента только остаток цены.',
   'Must be the currency of the paid plans': 'Должна совпадать с валютой платных тарифов',
   'No protection': 'Без защиты',
   Pending: 'Ожидает',
@@ -1455,12 +1455,45 @@ export const ru = {
   'Request rejected': 'Заявка отклонена',
   'Save protection': 'Сохранить защиту',
   'Telegram name': 'Имя в Telegram',
-  'The client has a verification deposit of {amount}': 'У клиента есть проверочный депозит {amount}',
-  'The plan has another currency, so the deposit is not deducted from this payment.':
-    'Валюта тарифа другая, поэтому депозит не вычитается из этого платежа.',
+  'The client has a credit of {amount}': 'У клиента на балансе {amount}',
+  'The plan has another currency, so the credit is not deducted from this payment.':
+    'Валюта тарифа другая, поэтому баланс не вычитается из этого платежа.',
   'The user cannot ask again.': 'Клиент не сможет подать заявку повторно.',
   'Verification deposit': 'Проверочный депозит',
   'free plan requests': 'заявки на бесплатный тариф',
+
+  // ----- Referral program -----
+  '% of payments': '% от платежей',
+  'Add level': 'Добавить уровень',
+  'Add rewards to the client balance': 'Зачислять награды на баланс клиента',
+  'Another level starts here': 'С этого числа уже начинается другой уровень',
+  'Base % of payments': 'Базовый % от платежей',
+  'Base bonus per referral': 'Базовый бонус за реферала',
+  'Base level': 'Базовый',
+  'Bonus per referral': 'Бонус за реферала',
+  Earned: 'Заработано',
+  'Empty: set by the first reward. It cannot change after that, and payments in other currencies earn nothing.':
+    'Пусто — определит первая награда. После неё валюту сменить нельзя, а за платежи в других валютах награда не начисляется.',
+  'From N referrals': 'От N рефералов',
+  'From its number of referrals on, a level replaces the base values.':
+    'Начиная со своего числа рефералов, уровень заменяет базовые значения.',
+  'Invited clients': 'Приглашено клиентов',
+  Level: 'Уровень',
+  'Level name': 'Название уровня',
+  Levels: 'Уровни',
+  'Of the net amount of each payment': 'От чистой суммы каждого платежа',
+  Rates: 'Ставки',
+  'Referral Program': 'Реферальная программа',
+  Referrals: 'Рефералы',
+  'Remove the level': 'Удалить уровень',
+  'Reward users for invited friends': 'Награждать за приглашённых друзей',
+  'Rewards granted': 'Начислено наград',
+  'The balance is deducted from the next paid purchase. Otherwise rewards are only counted.':
+    'Баланс вычитается из следующей платной покупки. Иначе награды только учитываются.',
+  'While this is off, the bot mentions no rewards, but invitations are still counted.':
+    'Пока программа выключена, бот не упоминает награды, но приглашения всё равно учитываются.',
+  'the referral settings': 'настройки реферальной программы',
+  'the referral statistics': 'статистику реферальной программы',
 
   // ----- Egress bridge -----
   'Active through {node}': 'Активен через {node}',

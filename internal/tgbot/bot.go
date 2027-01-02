@@ -126,6 +126,28 @@ type AdminExtras interface {
 	ClientTraffic(ctx context.Context) ([]ClientTrafficRow, error)
 }
 
+// ReferralSummary is what a user may see about their rewards. If Enabled is false, the bot mentions
+// no rewards at all, and the other fields are not used.
+type ReferralSummary struct {
+	Enabled          bool
+	LevelName        string // empty on the base level
+	Referrals        int
+	SignupBonusCents int64 // for each new friend
+	RevenueSharePct  int   // of each payment of a friend
+	EarnedCents      int64
+	Currency         string // of all amounts; may be empty
+	NextLevelName    string // empty on the highest level
+	NextLevelIn      int    // friends that are missing for the next level
+}
+
+// ReferralBackend is an optional extension of Backend for the referral program. Like AdminExtras, it
+// is separate so that minimal Backend implementations stay valid.
+type ReferralBackend interface {
+	// ReferralSummary returns the state of the sender. Enabled is false while the program is off,
+	// and for users who must see nothing about payments.
+	ReferralSummary(ctx context.Context, telegramID int64) (ReferralSummary, error)
+}
+
 // Options configures a Bot.
 type Options struct {
 	Token    string  // required; a credential, never log it
@@ -257,16 +279,26 @@ type answer struct {
 	deleteMsg bool   // delete the callback's message instead of editing it (e.g. closing a QR photo)
 }
 
+// codeEntities marks the first occurrence of code in a text, so that a tap copies it. It returns nil
+// if there is nothing to mark.
+func codeEntities(text, code string) []map[string]any {
+	before, _, ok := strings.Cut(text, code)
+	if !ok || code == "" {
+		return nil
+	}
+	// An entity marks the text without a parse_mode. Telegram counts in UTF-16 units.
+	units := func(s string) int { return len(utf16.Encode([]rune(s))) }
+	return []map[string]any{{"type": "code", "offset": units(before), "length": units(code)}}
+}
+
 // params returns the fields that sendMessage and editMessageText have in common.
 func (a answer) params(chatID int64) map[string]any {
 	out := map[string]any{
 		// No parse_mode: names are chosen by people and must not be read as markup.
 		"chat_id": chatID, "text": a.text, "link_preview_options": map[string]bool{"is_disabled": true},
 	}
-	if before, _, ok := strings.Cut(a.text, a.code); ok && a.code != "" {
-		// An entity marks the text without a parse_mode. Telegram counts in UTF-16 units.
-		units := func(s string) int { return len(utf16.Encode([]rune(s))) }
-		out["entities"] = []map[string]any{{"type": "code", "offset": units(before), "length": units(a.code)}}
+	if entities := codeEntities(a.text, a.code); entities != nil {
+		out["entities"] = entities
 	}
 	if len(a.keys) > 0 {
 		out["reply_markup"] = map[string]any{"inline_keyboard": a.keys}
@@ -281,13 +313,20 @@ func (b *Bot) send(ctx context.Context, chatID int64, a answer) error {
 	return b.call(ctx, "sendMessage", a.params(chatID), nil)
 }
 
-// sendPhoto uploads a PNG with a caption and optional inline keyboard.
-func (b *Bot) sendPhoto(ctx context.Context, chatID int64, image []byte, caption string, keys [][]button) error {
+// sendPhoto uploads a PNG with a caption and optional inline keyboard. A tap on code, which is a
+// part of the caption or empty, copies it.
+func (b *Bot) sendPhoto(ctx context.Context, chatID int64, image []byte, caption, code string, keys [][]button) error {
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	// Writing to a buffer cannot fail.
 	_ = form.WriteField("chat_id", strconv.FormatInt(chatID, 10))
 	_ = form.WriteField("caption", caption)
+	if entities := codeEntities(caption, code); entities != nil {
+		// Form fields are strings, so Telegram expects structured values as JSON.
+		if encoded, err := json.Marshal(entities); err == nil {
+			_ = form.WriteField("caption_entities", string(encoded))
+		}
+	}
 	if len(keys) > 0 {
 		if markup, err := json.Marshal(map[string]any{"inline_keyboard": keys}); err == nil {
 			_ = form.WriteField("reply_markup", string(markup))
@@ -453,11 +492,12 @@ func (b *Bot) press(ctx context.Context, c *callback) {
 		return
 	}
 	if out.photo != nil {
-		err := b.sendPhoto(ctx, c.Message.Chat.ID, out.photo, out.text, out.keys)
+		err := b.sendPhoto(ctx, c.Message.Chat.ID, out.photo, out.text, out.code, out.keys)
 		if err == nil {
 			return
 		}
-		out = answer{text: b.explain("photo", c.From.ID, err), keys: back}
+		// Without the photo, the text with the link is still useful; explain logs the reason.
+		out = answer{text: b.explain("photo", c.From.ID, err) + "\n\n" + out.text, code: out.code, keys: back}
 	}
 	params := out.params(c.Message.Chat.ID)
 	params["message_id"] = c.Message.ID
@@ -556,14 +596,68 @@ func (b *Bot) explain(action string, sender int64, err error) string {
 	return "Что-то пошло не так. Попробуйте ещё раз позже."
 }
 
-// invite creates an invite code and returns the message to pass on.
+// invite creates an invite code and returns the message to pass on, below the state of the referral
+// program if that is on.
 func (b *Bot) invite(ctx context.Context, sender int64) (string, error) {
+	summary := b.referralText(ctx, sender)
 	code, expiresAt, err := b.opts.Backend.Invite(ctx, sender)
-	if err != nil {
+	var refusal UserError
+	switch {
+	case err == nil:
+	case summary != "" && errors.As(err, &refusal):
+		// Too many open codes, for example. The earnings must stay visible nevertheless.
+		return summary + "\n\n" + refusal.Error(), nil
+	default:
 		return "", err
 	}
-	return fmt.Sprintf("Код приглашения для одного человека, действует до %s. Его нужно отправить мне так:\n\n/start %s",
+	if summary != "" {
+		summary += "\n\n"
+	}
+	return summary + fmt.Sprintf("Код приглашения для одного человека, действует до %s. Его нужно отправить мне так:\n\n/start %s",
 		expiresAt.UTC().Format(timeFormat), code), nil
+}
+
+// referralText describes the rewards of the sender. It is empty if the program is off or the sender
+// must see nothing about payments.
+func (b *Bot) referralText(ctx context.Context, sender int64) string {
+	backend, ok := b.opts.Backend.(ReferralBackend)
+	if !ok {
+		return ""
+	}
+	s, err := backend.ReferralSummary(ctx, sender)
+	if err != nil {
+		// The invite code works without it; an unknown sender is refused there.
+		var refusal UserError
+		if !errors.As(err, &refusal) {
+			b.opts.Logger.Error("read the referral summary", "telegram_id", sender, "error", err)
+		}
+		return ""
+	}
+	if !s.Enabled {
+		return ""
+	}
+	// Asked again, so that a backend that forgets the flag cannot show money to these users.
+	if account, err := b.opts.Backend.Status(ctx, sender); err != nil || account.HideBilling {
+		return ""
+	}
+	level := s.LevelName
+	if level == "" {
+		level = "базовый"
+	}
+	lines := []string{
+		"🎁 Реферальная программа", "", "Ваш уровень: " + level, fmt.Sprintf("Приглашено друзей: %d", s.Referrals),
+		"Бонус за друга: " + formatMoney(s.SignupBonusCents, s.Currency), fmt.Sprintf("Процент от оплат друзей: %d%%", s.RevenueSharePct),
+		"Всего заработано: " + formatMoney(s.EarnedCents, s.Currency),
+	}
+	if s.NextLevelName != "" {
+		lines = append(lines, fmt.Sprintf("До уровня «%s» осталось пригласить: %d", s.NextLevelName, s.NextLevelIn))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// formatMoney formats an amount like the web UI, for example "5.00 EUR".
+func formatMoney(cents int64, currency string) string {
+	return strings.TrimSpace(fmt.Sprintf("%d.%02d %s", cents/100, cents%100, currency))
 }
 
 func (b *Bot) start(ctx context.Context, sender int64, name, code string) (answer, error) {

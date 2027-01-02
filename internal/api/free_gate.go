@@ -160,8 +160,14 @@ func (s *MemoryStore) issueFreePlan(telegramID int64, actor Actor, details map[s
 	if r := s.request(telegramID); r != nil && r.InvitedBy != "" {
 		details["invited_by"] = r.InvitedBy
 	}
+	if claimed := s.takeClaimedInvite(telegramID); claimed != "" && details["invited_by"] == nil {
+		details["invited_by"] = claimed
+	}
 	details["username"], details["plan_id"] = username, plan.ID
 	s.record("user.create", "user", u.ID, actor, details)
+	if inviterID, ok := details["invited_by"].(string); ok {
+		s.referSignup(u, inviterID, actor)
+	}
 	s.publishUser(webhooks.EventUserCreated, u, nil)
 	s.settleRequest(u, actor)
 	return u, nil
@@ -195,6 +201,7 @@ func (s *MemoryStore) gateFreePlan(telegramID int64, name, inviteCode string) er
 	deposit := fmt.Sprintf("проверочный депозит %s. Вся сумма будет зачтена при первой оплате",
 		formatCents(settings.FreePlanDepositCents, settings.FreePlanDepositCurrency))
 	if settings.FreePlanGate == GateDeposit {
+		s.claimInvite(inviteCode, telegramID) // the deposit arrives without the code
 		return tgbot.UserError("Чтобы защитить бесплатный тариф от ботов, мы просим внести " + deposit +
 			". Чтобы внести его, обратитесь к администратору, затем снова отправьте /start.")
 	}

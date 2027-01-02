@@ -455,7 +455,7 @@ type PaymentResult struct {
 	User  User                `json:"user"`
 	// Duplicate is true if the payment was booked before and nothing changed now.
 	Duplicate bool `json:"duplicate"`
-	// AppliedCreditCents is the verification deposit that counted towards the term.
+	// AppliedCreditCents is the credit, from a deposit or referral rewards, that counted towards the term.
 	AppliedCreditCents int64 `json:"applied_credit_cents"`
 }
 
@@ -477,8 +477,8 @@ func netAmount(paid int64, net *int64) (int64, error) {
 // CreatePayment books a payment and extends the term of the user in one step. Providers repeat
 // their notifications, so a second call with the same reference returns the first booking.
 //
-// The first payment whose term is calculated also uses up the verification deposit of the user, as if
-// it had been paid now. The deposit stays for a later payment where it would have no effect: if the
+// The first payment whose term is calculated also uses up the credit of the user, which comes from a
+// verification deposit or referral rewards, as if it had been paid now. The credit stays for a later payment where it would have no effect: if the
 // caller names the days, the currency differs, or the user never expires.
 func (s *MemoryStore) CreatePayment(p Payment, actor Actor) (PaymentResult, error) {
 	if !billing.ValidRef(p.ExternalRef) {
@@ -561,6 +561,7 @@ func (s *MemoryStore) CreatePayment(p Payment, actor Actor) (PaymentResult, erro
 	}
 	s.publishUser(webhooks.EventPaymentSucceeded, u, map[string]any{
 		"entry_id": entry.ID, "amount_cents": p.AmountCents, "net_amount_cents": net, "currency": p.Currency, "plan_id": plan.ID})
+	s.rewardPayment(u, entry, actor)
 	return PaymentResult{Entry: entry, User: s.snapshot(u), AppliedCreditCents: credit}, nil
 }
 

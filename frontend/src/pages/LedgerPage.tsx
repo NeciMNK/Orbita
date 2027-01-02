@@ -1,5 +1,5 @@
 // Billing page: the income and expense ledger with payments of clients, the recurring costs of
-// servers, the free plan, all plans, and webhooks for external billing systems.
+// servers, the free plan, all plans, the referral program, and webhooks for external billing systems.
 //
 // Data flow: each card loads its own resource and reloads it after a change. Money is
 // entered in units with two decimals and sent as integer cents. Webhooks are shown only
@@ -44,6 +44,7 @@ import { ClientPaymentModal } from '../components/ClientPaymentModal';
 import { DeleteButton } from '../components/DeleteButton';
 import { FreePlanCard } from '../components/FreePlanCard';
 import { LoadError } from '../components/LoadError';
+import { ReferralCard } from '../components/ReferralCard';
 import { ServerCostsCard } from '../components/ServerCostsCard';
 import { WebhooksCard } from '../components/WebhooksCard';
 import { formatBytes, formatMoney, toCents } from '../format';
@@ -264,6 +265,8 @@ export function LedgerPage() {
   const [addingPlan, setAddingPlan] = useState(false);
   const [addingEntry, setAddingEntry] = useState(false);
   const [confirmingPayment, setConfirmingPayment] = useState(false);
+  // Raised by everything that can grant a referral reward.
+  const [referralRevision, setReferralRevision] = useState(0);
 
   const monthlyServers = (currency: string) =>
     ledger.data?.monthly_server_costs.find((item) => item.currency === currency)?.monthly_cents ?? 0;
@@ -403,6 +406,7 @@ export function LedgerPage() {
         onChanged={() => {
           ledger.reload();
           users.reload();
+          setReferralRevision((n) => n + 1);
         }}
       />
       <Card
@@ -423,6 +427,7 @@ export function LedgerPage() {
           scroll={{ x: 'max-content' }}
         />
       </Card>
+      {writable && <ReferralCard revision={referralRevision} />}
       {writable && <WebhooksCard />}
       {addingPlan && (
         <PlanModal
@@ -443,6 +448,7 @@ export function LedgerPage() {
             setConfirmingPayment(false);
             ledger.reload();
             users.reload();
+            setReferralRevision((n) => n + 1);
           }}
         />
       )}

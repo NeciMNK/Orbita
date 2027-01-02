@@ -6,6 +6,7 @@
 // CreditPolicy or FreePlanGuard, which decide and record in one atomic step.
 //
 // quote.go computes what a term costs including the surcharge of a speed tier,
+// referrals.go holds the levels and rates of the referral program,
 // servers.go keeps the recurring costs of servers, and traffic.go the traffic of past months.
 //
 // Boundaries: the package knows users only by their ID, never changes an account and

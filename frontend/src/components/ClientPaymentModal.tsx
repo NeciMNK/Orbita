@@ -70,7 +70,7 @@ export function ClientPaymentModal({ plans, users, onClose, onConfirmed }: Clien
     const payer = users.find((user) => user.id === id);
     const selected = form.getFieldValue('plan_id') as string | undefined;
     if (selected) {
-      // The deposit differs between clients. An amount that the admin has typed stays.
+      // The credit differs between clients. An amount that the admin has typed stays.
       if (!form.isFieldTouched('gross')) applyPlan(selected, payer);
     } else if (payer?.plan_id && paidPlans.some((item) => item.id === payer.plan_id)) {
       form.setFieldValue('plan_id', payer.plan_id);
@@ -99,7 +99,7 @@ export function ClientPaymentModal({ plans, users, onClose, onConfirmed }: Clien
           : t('Payment booked'),
       );
       if (applied > 0) {
-        message.info(t('Deposit deducted: {amount}', { amount: formatMoney(applied, entry.currency) }));
+        message.info(t('Credit deducted: {amount}', { amount: formatMoney(applied, entry.currency) }));
       }
       onConfirmed();
     } catch (error) {
@@ -133,11 +133,11 @@ export function ClientPaymentModal({ plans, users, onClose, onConfirmed }: Clien
             type={plan && plan.currency !== creditCurrency ? 'warning' : 'info'}
             showIcon
             style={{ marginBottom: 16 }}
-            title={t('The client has a verification deposit of {amount}', { amount: formatMoney(credit, creditCurrency) })}
+            title={t('The client has a credit of {amount}', { amount: formatMoney(credit, creditCurrency) })}
             description={
               plan && plan.currency !== creditCurrency
-                ? t('The plan has another currency, so the deposit is not deducted from this payment.')
-                : t('It is automatically deducted from this first paid purchase. Collect only the rest of the price.')
+                ? t('The plan has another currency, so the credit is not deducted from this payment.')
+                : t('It is automatically deducted from this purchase. Collect only the rest of the price.')
             }
           />
         )}

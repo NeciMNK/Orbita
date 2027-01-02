@@ -18,7 +18,15 @@
   - `either`: both; whichever comes first issues the plan.
   - An unknown gate in the state file is an error, so that damage does not open the plan.
 - **Verification deposit** (`POST /billing/free-deposit`): issues the free plan, books an income entry with `is_deposit` (net amount and gross amount as for payments), adds the gross amount to `credit_cents` of the user and approves an open request. A user who already has an account only gets the credit. The same `external_ref` is booked once.
-- **Deduction of the deposit**: the first payment whose term is calculated from its amount buys as many days as amount + `credit_cents`, and sets the credit to 0. Price minus deposit therefore buys a full term. The payment reports it as `applied_credit_cents`, the audit log as `credit_applied_cents`; it is not booked as income again. The credit stays if it would have no effect: with explicit `days`, another currency, a user without an expiry, or a result of 0 days.
+- **Deduction of the credit** (deposit or referral rewards): the first payment whose term is calculated from its amount buys as many days as amount + `credit_cents`, and sets the credit to 0. Price minus deposit therefore buys a full term. The payment reports it as `applied_credit_cents`, the audit log as `credit_applied_cents`; it is not booked as income again. The credit stays if it would have no effect: with explicit `days`, another currency, a user without an expiry, or a result of 0 days.
+- **Referral program** (off by default):
+  - **Relation**: an account that was created with an invite code stores its inviter (`referred_by_user_id`), also while the program is off. With an approval gate, this happens when the plan is issued. With the deposit gate, the latest valid code that the user sent is used up by the deposit. Deleting the inviter clears the relation.
+  - **Level**: the number of existing accounts that a user has referred selects the tier with the highest `min_referrals` that it reaches. The rates of a tier replace the base rates, also if they are 0. At most 20 tiers, each with another `min_referrals`.
+  - **Signup reward**: `signup_bonus_cents` of the level, for which the new account counts already.
+  - **Payment reward**: `net amount * revenue_share_pct / 100`, rounded down, for each new booking of `POST /billing/payments`. A repeated `external_ref` earns nothing. Deposits and manual ledger entries earn nothing.
+  - **Currency**: all rewards have one currency. If the settings name none, the first reward fixes it: that of the payment, or of the oldest paid plan for a signup. Afterwards it cannot change. A payment in another currency earns nothing and leaves the audit entry `referral.skip`.
+  - **Booking**: a reward adds to `referral_earned_cents`, which never falls, and with `credit_to_balance` also to `credit_cents`. A reward is not credited if the user holds a credit in another currency or the credit would exceed the limit for amounts; its event then has `credited: false`. Rewards are no ledger entries.
+  - The state file keeps the newest 1000 reward events (`referral_events`); the audit log has `referral.reward`.
 - **Grace period**: `grace_days` exists on users and squads, and the largest value counts. Until it is over, an expired user keeps access, is not reported as expired and is not moved to the free plan. Users on a free plan have no grace period.
 
 ## 2. Webhooks
@@ -37,11 +45,13 @@
 - `ORBITA_TG_PROXY` (`http`, `https`, `socks5`, `socks5h`) carries all bot traffic if the Bot API is not reachable directly.
 - The bot answers in private chats only, because replies contain subscription links. The sender ID supplied by Telegram is the identity.
 - `/start [code]`: issues the free plan, or shows the existing account. With a free plan gate (section 1), it says what to do first. A valid invite code is consumed and the inviter noted in the audit log. An invalid code is refused, so that a typing mistake does not lose the invite.
-- `/status`: status, remaining traffic, expiry. `/credit`: see section 1. `/invite`: a single-use code, valid 7 days, at most 5 open codes per account.
+- `/status`: status, remaining traffic, expiry. `/credit`: see section 1. `/invite`: a single-use code, valid 7 days, at most 5 open codes per account. While the referral program is on, the level, the number of friends, the rates, the earnings and the distance to the next level stand above the code, also if no further code can be created. Users with hidden billing see the code only.
 - `/extend <user> <days>`: only for the IDs in `ORBITA_TG_ADMIN_IDS`. As with `POST /api/v1/users/{id}/extend`, positive days move a user from the free plan to a paid term that starts now. The plan, speed tier and groups from before a downgrade return, and the traffic limit of the free plan ends. Disabled users stay disabled.
 
 - All texts for users are in Russian, including refusals and reminders.
-- «Как подключить» (`m:guide`, for users with an account): recommended apps for iOS, Android, Windows and macOS and three steps (install the app, add the link or scan the QR code, connect). The screens of the link and the QR code mention it.
+- «Как подключить» (`m:guide`, for users with an account): recommended apps for iOS, Android, Windows and macOS and three steps (install the app, add the link or scan the QR code, connect). The subscription message mentions it.
+- «Подписка» (`m:sub`; `m:qr` from older keyboards does the same): one photo with the QR code, whose caption contains the link as a `code` entity, so that a tap copies it. «Назад» deletes the message. If the link does not fit into the QR code or the upload fails, the link is shown as text.
+- Choosing an AI server that is no longer available shows the reason above a fresh list of servers.
 
 ## 4. Import
 
@@ -58,5 +68,6 @@
 ## 6. API
 
 - `/plans` (GET, POST), `/plans/{id}` (DELETE), `/ledger` (GET, POST), `/ledger/servers` (GET, POST), `/ledger/servers/{id}` (PUT, DELETE), `/ledger/servers/{id}/pay` (POST), `/billing/payments` (POST), `/billing/settings` (GET, PUT), `/billing/free-requests` (GET), `/billing/free-requests/{id}/approve` and `/reject` (POST), `/billing/free-deposit` (POST): writing needs owner or operator.
+- `/settings/referrals` (GET, PUT): owner only. `/referrals/stats` (GET): owner and operator.
 - `/webhooks` (GET, POST), `/webhooks/{id}` (DELETE): owner and operator, also for reading, as URLs often contain tokens.
 - `/import/dry-run`, `/import/apply` (POST): owner only, up to 32 MiB.

@@ -78,10 +78,16 @@ type User struct {
 	// RemindDaysBefore is how early the Telegram bot reminds of a payment: 0 means never, nil
 	// means the default of BillingSettings.
 	RemindDaysBefore *int `json:"remind_days_before"`
-	// CreditCents is a paid verification deposit that the first paid purchase uses up; see
-	// CreatePayment. It has nothing to do with the "pay later" credit of the Telegram bot.
+	// CreditCents is a paid verification deposit or a referral reward that the next paid purchase
+	// uses up; see CreatePayment and award. It has nothing to do with the "pay later" credit of the Telegram bot.
 	CreditCents    int64  `json:"credit_cents"`
 	CreditCurrency string `json:"credit_currency,omitempty"` // empty if there is no credit
+
+	// ReferredByUserID is the user whose invite code created this account; see referrals.go.
+	ReferredByUserID string `json:"referred_by_user_id,omitempty"`
+	// ReferralEarnedCents is the sum of all rewards ever granted, also those used up since. Its
+	// currency is that of the referral settings.
+	ReferralEarnedCents int64 `json:"referral_earned_cents,omitempty"`
 
 	Comment string `json:"comment"` // of the admins; the user never sees it
 	// IPLimit and HWIDLimit are how many addresses and devices may use the account at once; 0 means
@@ -314,6 +320,8 @@ type MemoryStore struct {
 	trafficPeriod   string
 	billingSettings BillingSettings
 	freeRequests    []FreePlanRequest         // in creation order; see free_gate.go
+	referrals       billing.ReferralSettings  // replaced as a whole, so copies may share it
+	referralEvents  []billing.ReferralEvent   // oldest first, bounded; entries never change
 	downgraded      map[string]downgradedUser // by user ID; see downgrade
 	alertConfig     alerts.Config             // replaced as a whole, so copies may share it
 	invites         map[string]invite         // by code
@@ -341,6 +349,7 @@ func NewMemoryStore() *MemoryStore {
 			DataVersion:         1,
 		}.withDefaults().withAllFormats(),
 		billingSettings: BillingSettings{FreePlanGate: GateNone},
+		referrals:       billing.DefaultReferralSettings(),
 
 		pinSwitches:   make(map[string]string),
 		downgraded:    make(map[string]downgradedUser),

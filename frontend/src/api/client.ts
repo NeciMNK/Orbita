@@ -38,10 +38,14 @@ export interface User {
   grace_days?: number;
   /** Absent if no Telegram account is linked. */
   telegram_id?: number;
-  /** Paid verification deposit, which the first paid purchase uses up. */
+  /** Paid verification deposit or referral rewards, which the next paid purchase uses up. */
   credit_cents: number;
   /** Absent without a credit. */
   credit_currency?: string;
+  /** User whose invite code created this account; absent if there is none. */
+  referred_by_user_id?: string;
+  /** Sum of all referral rewards ever granted; absent if there are none. */
+  referral_earned_cents?: number;
   squad_ids: string[];
   effective_policy: EffectivePolicy;
   /** True if the user or any of their squads is trusted; is_trusted is the flag of the user alone. */
@@ -830,7 +834,7 @@ export interface LedgerEntry extends Required<CreateLedgerEntryRequest> {
   term_days?: number;
   /** True for a verification deposit for the free plan. */
   is_deposit?: boolean;
-  /** Deposit that counted towards the term of this payment. */
+  /** Credit that counted towards the term of this payment. */
   applied_credit_cents?: number;
 }
 
@@ -852,7 +856,7 @@ export interface PaymentResult {
   user: User;
   /** Whether the payment was booked before, so that nothing has changed now. */
   duplicate: boolean;
-  /** Verification deposit that counted towards the term; 0 if there was none. */
+  /** Credit from a deposit or referral rewards that counted towards the term; 0 if there was none. */
   applied_credit_cents: number;
 }
 
@@ -992,6 +996,48 @@ export interface BillingSettings {
   free_plan_deposit_cents: number;
   /** May be empty if the gate takes no deposit. */
   free_plan_deposit_currency: string;
+}
+
+/** A level of the referral program. Its rates replace the base rates. */
+export interface ReferralTier {
+  name: string;
+  min_referrals: number;
+  signup_bonus_cents: number;
+  /** 0 to 100. */
+  revenue_share_pct: number;
+}
+
+export interface ReferralSettings {
+  enabled: boolean;
+  /** Rates below the first tier. */
+  signup_bonus_cents: number;
+  revenue_share_pct: number;
+  /** Sorted by min_referrals. */
+  tiers: ReferralTier[];
+  /** Adds rewards to credit_cents of the referrer. */
+  credit_to_balance: boolean;
+  /** Of all rewards. Empty until it is set or the first reward decides. */
+  currency: string;
+}
+
+export interface ReferrerStats {
+  user_id: string;
+  username: string;
+  referral_count: number;
+  /** Empty below the first tier. */
+  tier_name: string;
+  effective_signup_bonus_cents: number;
+  effective_revenue_share_pct: number;
+  earned_cents: number;
+}
+
+export interface ReferralStats {
+  enabled: boolean;
+  currency: string;
+  total_referrals: number;
+  total_awarded_cents: number;
+  /** Highest earnings first. */
+  referrers: ReferrerStats[];
 }
 
 /** Limits of a node. A percentage of 0 turns the alert off. */
@@ -1837,6 +1883,21 @@ export function getBillingSettings(signal?: AbortSignal): Promise<BillingSetting
 /** Replaces all billing settings. */
 export function updateBillingSettings(body: BillingSettings): Promise<BillingSettings> {
   return put<BillingSettings>('/billing/settings', body);
+}
+
+/** Owner only. */
+export function getReferralSettings(signal?: AbortSignal): Promise<ReferralSettings> {
+  return get<ReferralSettings>('/settings/referrals', signal);
+}
+
+/** Owner only. The answer has the tiers in order. */
+export function updateReferralSettings(body: ReferralSettings): Promise<ReferralSettings> {
+  return put<ReferralSettings>('/settings/referrals', body);
+}
+
+/** Owner and operator. */
+export function getReferralStats(signal?: AbortSignal): Promise<ReferralStats> {
+  return get<ReferralStats>('/referrals/stats', signal);
 }
 
 /** Lists the requests for the free plan, newest first. */

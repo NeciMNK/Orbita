@@ -175,6 +175,9 @@ func (b *fakeBackend) SetAIExit(_ context.Context, _ int64, ref string) error {
 	if ref == "gone" {
 		return UserError("not available")
 	}
+	if ref == "broken" {
+		return errors.New("internal detail")
+	}
 	b.exit = ref
 	return nil
 }

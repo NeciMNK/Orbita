@@ -2,8 +2,8 @@ package tgbot
 
 // This file draws the menu of /start and /menu: a home screen with a summary of the account, and
 // the screens behind its buttons, among them a guide for people who connect for the first time. Every screen is the same message, edited in place, so that a chat
-// does not fill up with old keyboards. Only the QR code is a message of its own, as a text message
-// cannot become a photo.
+// does not fill up with old keyboards. Only the subscription, a QR code with the link below it, is a
+// message of its own, as a text message cannot become a photo.
 //
 // Buttons are only a convenience: what a user may do is decided by the Backend, and admin actions
 // check the sender again, because a keyboard outlives the rights with which it was sent.
@@ -56,11 +56,12 @@ func backKeys() [][]button { return [][]button{{{"⬅️ Меню", "m:menu"}}} 
 func (b *Bot) isAdmin(sender int64) bool { return slices.Contains(b.opts.AdminIDs, sender) }
 
 // menuKeys returns the keyboard of the home screen. account is nil for an admin without a
-// subscription. "m:sub" keeps its name from older versions, whose keyboards are still in chats.
+// subscription. Keyboards of older versions are still in chats, so "m:sub" keeps its name, and
+// pressMenu also accepts their button "m:qr".
 func menuKeys(account *Account, admin bool) [][]button {
 	var keys [][]button
 	if account != nil {
-		keys = append(keys, []button{{"🔗 Ссылка подписки", "m:sub"}, {"📷 QR-код", "m:qr"}},
+		keys = append(keys, []button{{"🔗 Подписка", "m:sub"}},
 			[]button{{"📱 Как подключить", "m:guide"}},
 			[]button{{"🤖 Выбор сервера ИИ", "m:ai"}, {"🎁 Пригласить друга", "m:invite"}})
 		if !account.HideBilling {
@@ -123,7 +124,7 @@ func (b *Bot) pressMenu(ctx context.Context, sender int64, data string) (answer,
 	}
 	switch screen {
 	case "sub", "qr":
-		return linkScreen(account, screen == "qr")
+		return b.linkScreen(account)
 	case "guide":
 		return guideScreen(), nil
 	case "help":
@@ -155,34 +156,37 @@ Happ: https://www.happ.su/main
 Hiddify: https://github.com/hiddify/hiddify-app/releases
 Clash Verge: https://github.com/clash-verge-rev/clash-verge-rev/releases`
 
-// guideScreen is the guide with the buttons that its second step needs. It contains no link of
+// guideScreen is the guide with the button that its second step needs. It contains no link of
 // the user, so that it can be forwarded safely.
 func guideScreen() answer {
-	return answer{text: guideText, keys: append([][]button{{{"🔗 Ссылка подписки", "m:sub"}, {"📷 QR-код", "m:qr"}}}, backKeys()...)}
+	return answer{text: guideText, keys: append([][]button{{{"🔗 Подписка", "m:sub"}}}, backKeys()...)}
 }
 
 // guideHint leads from the link to the guide.
 const guideHint = "\n\nНет приложения? Откройте «Как подключить» в меню."
 
-// linkScreen shows the subscription link, as text to copy or as a QR code. The link is a
-// credential, so account must be that of the person who asks.
-func linkScreen(account Account, asQR bool) (answer, error) {
+// linkScreen shows the subscription as a QR code with the link below it, which a tap copies. The link
+// is a credential, so account must be that of the person who asks.
+func (b *Bot) linkScreen(account Account) (answer, error) {
 	link := account.SubscriptionURL
 	if link == "" {
 		return answer{}, UserError("Ссылку на подписку можно получить у администратора.")
 	}
-	if !asQR {
-		return answer{text: "Ваша личная ссылка, не передавайте её никому. Нажмите, чтобы скопировать:\n\n" + link + guideHint, code: link, keys: backKeys()}, nil
+	out := answer{
+		text: "Ваша личная ссылка, не передавайте её никому. Отсканируйте QR-код в приложении или нажмите на ссылку, чтобы скопировать:\n\n" +
+			link + guideHint,
+		code: link,
 	}
 	image, err := qrPNG(link)
 	if err != nil {
-		return answer{}, err
+		// Long addresses do not fit into the code. The link alone is enough to connect.
+		b.opts.Logger.Warn("draw the QR code of a subscription link", "error", err)
+		out.text = "Ваша личная ссылка, не передавайте её никому. Нажмите, чтобы скопировать:\n\n" + link + guideHint
+		out.keys = backKeys()
+		return out, nil
 	}
-	return answer{
-		text:  "QR-код вашей личной ссылки, не передавайте его никому. Отсканируйте его в приложении." + guideHint,
-		photo: image,
-		keys:  [][]button{{{"⬅️ Назад (удалить QR)", "m:close_qr"}}},
-	}, nil
+	out.photo, out.keys = image, [][]button{{{"⬅️ Назад", "m:close_qr"}}}
+	return out, nil
 }
 
 // creditScreen asks before it takes the credit, as there is only one per 30 days.
@@ -265,14 +269,25 @@ func (b *Bot) exitScreen(ctx context.Context, sender int64) (answer, error) {
 
 // pressExit handles the buttons "ai:<ref>"; an empty reference removes the choice.
 func (b *Bot) pressExit(ctx context.Context, sender int64, ref string) (answer, error) {
-	if err := b.opts.Backend.SetAIExit(ctx, sender, ref); err != nil {
-		return answer{}, err
+	setErr := b.opts.Backend.SetAIExit(ctx, sender, ref)
+	var refusal UserError
+	if setErr != nil && !errors.As(setErr, &refusal) {
+		return answer{}, setErr
 	}
 	out, err := b.exitScreen(ctx, sender) // shows the new state
-	if err == nil {
+	switch {
+	case setErr != nil && err != nil:
+		return answer{}, setErr // the refusal says more than the failure to draw the list
+	case err != nil:
+		return answer{}, err
+	case setErr != nil:
+		// The server went down since the list was drawn, for example. The fresh list lets the user
+		// pick another one at once.
+		out.text = refusal.Error() + "\n\n" + out.text
+	default:
 		out.text = "Готово, изменение подействует в течение минуты.\n\n" + out.text
 	}
-	return out, err
+	return out, nil
 }
 
 // startExtend asks an admin for the name and the days of an extension, which the next message

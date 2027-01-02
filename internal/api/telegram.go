@@ -28,6 +28,8 @@ const (
 type invite struct {
 	inviterID string // user ID
 	expiresAt time.Time
+	// claimedBy is the Telegram ID that came with the code but has to pay a deposit first, or 0.
+	claimedBy int64
 }
 
 // TelegramBackend implements tgbot.Backend on top of the store.

@@ -104,8 +104,8 @@ type LedgerEntry struct {
 	GrossAmountCents int64 `json:"gross_amount_cents,omitempty"`
 	// IsDeposit marks a verification deposit for the free plan, which buys no term by itself.
 	IsDeposit bool `json:"is_deposit,omitempty"`
-	// AppliedCreditCents is the deposit that was added to this payment when its term was calculated.
-	// It is no income: the deposit has an entry of its own.
+	// AppliedCreditCents is the credit that was added to this payment when its term was calculated.
+	// It is no income: a deposit has an entry of its own, and a referral reward is a discount.
 	AppliedCreditCents int64 `json:"applied_credit_cents,omitempty"`
 }
 

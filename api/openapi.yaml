@@ -1858,6 +1858,51 @@ paths:
                 $ref: "#/components/schemas/PathSettings"
         "400":
           $ref: "#/components/responses/BadRequest"
+  /settings/referrals:
+    get:
+      summary: Get the settings of the referral program (owner)
+      operationId: getReferralSettings
+      responses:
+        "200":
+          description: Current settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReferralSettings"
+    put:
+      summary: Change the settings of the referral program (owner)
+      description: |
+        Missing fields stay unchanged; `tiers` is replaced as a whole. The change applies to future
+        rewards only.
+      operationId: updateReferralSettings
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateReferralSettingsRequest"
+      responses:
+        "200":
+          description: Saved settings with sorted tiers
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReferralSettings"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /referrals/stats:
+    get:
+      summary: Get the results of the referral program (owner and operator)
+      operationId: getReferralStats
+      responses:
+        "200":
+          description: Totals and all users who have referred somebody
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReferralStats"
   /settings/dns-provisioning:
     get:
       summary: Get the settings for automatic names of nodes
@@ -2453,8 +2498,9 @@ paths:
       description: |
         For admins and payment providers. Extends the term of the user by what `amount_cents` buys and
         books `net_amount_cents` as income, in one step. Sends the webhook `payment.succeeded`.
-        The first payment also uses up the verification deposit of the user (`credit_cents`), as if it had
-        been paid now. The deposit stays if `days` is given, the currency differs, or the user never expires.
+        The first payment also uses up the credit of the user (`credit_cents`, a verification deposit or
+        referral rewards), as if it had been paid now. The credit stays if `days` is given, the currency differs, or the user never expires.
+        If the referral program is on, the referrer of the user gets a share of the net amount.
         A repetition with the same `external_ref` changes nothing.
       operationId: createPayment
       parameters:
@@ -3376,10 +3422,18 @@ components:
         credit_cents:
           type: integer
           format: int64
-          description: Paid verification deposit, which the first paid purchase uses up
+          description: Paid verification deposit or referral rewards, which the next paid purchase uses up
         credit_currency:
           type: string
           description: Absent without a credit
+        referred_by_user_id:
+          type: string
+          format: uuid
+          description: User whose invite code created this account; absent if there is none
+        referral_earned_cents:
+          type: integer
+          format: int64
+          description: Sum of all referral rewards ever granted; absent if there are none
         effective_is_trusted:
           type: boolean
           description: Whether the user has `is_trusted` or is in a squad with `grants_trusted`
@@ -3593,6 +3647,138 @@ components:
           type: string
           pattern: "^([A-Z]{3})?$"
           description: Required if the gate is `deposit` or `either`
+    ReferralTier:
+      type: object
+      description: A level of the referral program. Its rates replace the base rates
+      required: [name, min_referrals, signup_bonus_cents, revenue_share_pct]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        min_referrals:
+          type: integer
+          minimum: 1
+          maximum: 1000000
+        signup_bonus_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 100000000000
+          description: Reward for each new referred user
+        revenue_share_pct:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Share of each net payment of a referred user, rounded down
+    ReferralSettings:
+      type: object
+      required: [enabled, signup_bonus_cents, revenue_share_pct, tiers, credit_to_balance, currency]
+      properties:
+        enabled:
+          type: boolean
+          description: Whether rewards are granted. Who invited whom is recorded either way
+        signup_bonus_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 100000000000
+          description: Reward for each new referred user; below the first tier
+        revenue_share_pct:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Share of each net payment of a referred user, rounded down; below the first tier
+        tiers:
+          type: array
+          maxItems: 20
+          description: Sorted by `min_referrals` in answers. No two tiers may start at the same number
+          items:
+            $ref: "#/components/schemas/ReferralTier"
+        credit_to_balance:
+          type: boolean
+          description: Add rewards to `credit_cents` of the referrer, which the next paid purchase uses up
+        currency:
+          type: string
+          pattern: "^([A-Z]{3})?$"
+          description: |
+            Currency of all rewards; payments in another one earn nothing. Empty means that the first
+            reward decides. After a reward was granted, it cannot be changed.
+    UpdateReferralSettingsRequest:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          description: Whether rewards are granted. Who invited whom is recorded either way
+        signup_bonus_cents:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 100000000000
+          description: Reward for each new referred user; below the first tier
+        revenue_share_pct:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Share of each net payment of a referred user, rounded down; below the first tier
+        tiers:
+          type: array
+          maxItems: 20
+          description: Sorted by `min_referrals` in answers. No two tiers may start at the same number
+          items:
+            $ref: "#/components/schemas/ReferralTier"
+        credit_to_balance:
+          type: boolean
+          description: Add rewards to `credit_cents` of the referrer, which the next paid purchase uses up
+        currency:
+          type: string
+          pattern: "^([A-Z]{3})?$"
+          description: |
+            Currency of all rewards; payments in another one earn nothing. Empty means that the first
+            reward decides. After a reward was granted, it cannot be changed.
+    ReferrerStats:
+      type: object
+      required: [user_id, username, referral_count, tier_name, effective_signup_bonus_cents, effective_revenue_share_pct, earned_cents]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        username:
+          type: string
+        referral_count:
+          type: integer
+          description: Existing accounts that the user has referred
+        tier_name:
+          type: string
+          description: Empty below the first tier
+        effective_signup_bonus_cents:
+          type: integer
+          format: int64
+        effective_revenue_share_pct:
+          type: integer
+        earned_cents:
+          type: integer
+          format: int64
+          description: Sum of all rewards ever granted
+    ReferralStats:
+      type: object
+      required: [enabled, currency, total_referrals, total_awarded_cents, referrers]
+      properties:
+        enabled:
+          type: boolean
+        currency:
+          type: string
+          description: Currency of all amounts; empty if there are neither rewards nor plans
+        total_referrals:
+          type: integer
+        total_awarded_cents:
+          type: integer
+          format: int64
+        referrers:
+          type: array
+          description: Highest earnings first
+          items:
+            $ref: "#/components/schemas/ReferrerStats"
     UpdateBillingSettingsRequest:
       type: object
       required: [auto_downgrade_free, remind_days_before]

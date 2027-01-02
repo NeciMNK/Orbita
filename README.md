@@ -62,7 +62,7 @@ orbita/
 ├── internal/
 │   ├── api/             # HTTP router, handlers & access policy
 │   ├── auth/            # Password hashing, TOTP, sessions, CSRF, rate limiting & RBAC
-│   ├── billing/         # Plans, ledger, credit & free-plan rules
+│   ├── billing/         # Plans, ledger, credit, free-plan & referral rules
 │   ├── cluster/         # Leader election among masters
 │   ├── config/          # Environment & file configuration
 │   ├── db/              # sqlc-generated PostgreSQL access layer
