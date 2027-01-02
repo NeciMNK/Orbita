@@ -184,13 +184,15 @@ func (b *Bot) pressBroadcast(ctx context.Context, sender int64, data string) (an
 		d.selected[i] = !d.selected[i]
 		return d.menu(), nil
 	}
-	if text, ok := strings.CutPrefix(action, "u"); ok {
-		i, err := strconv.Atoi(text)
-		if err != nil || i < 0 || i >= len(d.users) || d.composing || d.text != "" {
-			return answer{}, errors.New("unexpected user button")
+	if action != "users" {
+		if text, ok := strings.CutPrefix(action, "u"); ok {
+			i, err := strconv.Atoi(text)
+			if err != nil || i < 0 || i >= len(d.users) || d.composing || d.text != "" {
+				return answer{}, errors.New("unexpected user button")
+			}
+			d.selectedUsers[i] = !d.selectedUsers[i]
+			return d.menu(), nil
 		}
-		d.selectedUsers[i] = !d.selectedUsers[i]
-		return d.menu(), nil
 	}
 	switch {
 	case action == "users" && !d.composing && d.text == "":

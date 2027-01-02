@@ -427,6 +427,7 @@ func (b *Bot) press(ctx context.Context, c *callback) {
 	switch kind, rest, _ := strings.Cut(c.Data, ":"); kind {
 	case "bc":
 		out, err = b.pressBroadcast(ctx, c.From.ID, rest)
+		back = backKeys()
 	case "pin":
 		out, err = b.pressPin(ctx, c.From.ID, rest)
 	case "m":
