@@ -1204,7 +1204,9 @@ paths:
                   $ref: "#/components/schemas/Cascade"
     post:
       summary: Create a cascade (owner and operator)
-      description: Generates the service links of the exits and configures all nodes involved.
+      description: >-
+        Generates the service links of the exits and configures all nodes involved. A cascade that
+        would close a cycle of any length with the existing ones is refused with status 400.
       operationId: createCascade
       parameters:
         - $ref: "#/components/parameters/CSRFToken"
@@ -3180,6 +3182,7 @@ components:
         username:
           type: string
           maxLength: 64
+          pattern: '^[^<>]*$'
         password:
           type: string
           minLength: 12
@@ -3877,6 +3880,7 @@ components:
               username:
                 type: string
                 maxLength: 64
+                pattern: '^[^<>]*$'
               vless_uuid:
                 type: string
                 format: uuid
@@ -3966,6 +3970,7 @@ components:
       properties:
         username:
           type: string
+          pattern: '^[^<>]*$'
         expire_days:
           type: integer
         traffic_limit_bytes:
@@ -3979,6 +3984,7 @@ components:
         username:
           type: string
           maxLength: 64
+          pattern: '^[^<>]*$'
         status:
           type: string
           enum: [active, disabled]
@@ -4060,6 +4066,7 @@ components:
         name:
           type: string
           maxLength: 64
+          pattern: '^[^<>]*$'
         address:
           type: string
           description: Host name or IP address. IPv6 may be written with or without brackets and is stored without them
@@ -4309,6 +4316,7 @@ components:
         name:
           type: string
           maxLength: 64
+          pattern: '^[^<>]*$'
         address:
           type: string
         domain:
@@ -4545,6 +4553,7 @@ components:
         name:
           type: string
           maxLength: 64
+          pattern: '^[^<>]*$'
         node_id:
           type: string
           format: uuid
@@ -5142,6 +5151,7 @@ components:
         name:
           type: string
           maxLength: 64
+          pattern: '^[^<>]*$'
         entry_node_id:
           type: string
           format: uuid
@@ -5342,6 +5352,7 @@ components:
         name:
           type: string
           maxLength: 64
+          pattern: '^[^<>]*$'
         block_quic_udp443:
           type: boolean
           default: true
@@ -5549,6 +5560,7 @@ components:
             name:
               type: string
               maxLength: 64
+              pattern: '^[^<>]*$'
             routing_preset_id:
               type: [string, "null"]
               format: uuid
@@ -5636,6 +5648,7 @@ components:
         name:
           type: string
           maxLength: 64
+          pattern: '^[^<>]*$'
         domain:
           type: string
           description: >-

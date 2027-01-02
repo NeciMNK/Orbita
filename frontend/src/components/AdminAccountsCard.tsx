@@ -14,7 +14,7 @@ import { useApi } from '../hooks/useApi';
 import { useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
 import type { MessageKey } from '../i18n';
-import { nameRules } from '../validation';
+import { plainNameRules } from '../validation';
 import { DeleteButton } from './DeleteButton';
 import { LoadError } from './LoadError';
 
@@ -94,7 +94,7 @@ function AdminModal({ admin, own, nodes, onClose, onSaved }: AdminModalProps) {
         initialValues={admin ?? { role: 'node_admin', allowed_node_ids: [], disabled: false }}
         onFinish={(values) => void submit(values)}
       >
-        <Form.Item name="username" label={t('Username')} rules={nameRules(t, t('Username'))}>
+        <Form.Item name="username" label={t('Username')} rules={plainNameRules(t, t('Username'))}>
           <Input autoFocus={!admin} autoComplete="off" disabled={admin !== undefined} />
         </Form.Item>
         <Form.Item

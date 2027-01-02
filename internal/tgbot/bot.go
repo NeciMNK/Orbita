@@ -394,16 +394,19 @@ func (b *Bot) press(ctx context.Context, c *callback) {
 	}
 }
 
+// errAdminOnly answers everybody else who tries an admin action.
+const errAdminOnly = UserError("Эта команда доступна только администраторам.")
+
 // helpText lists the commands. Users who do not pay do not see those about payments; the backend
 // refuses these commands for them as well.
 func helpText(hideBilling bool) string {
-	lines := []string{"Commands:", "/start – get your subscription", "/menu – all functions as buttons", "/status – remaining traffic and expiry"}
+	lines := []string{"Команды:", "/start – получить подписку", "/menu – все функции в виде кнопок", "/status – остаток трафика и срок действия"}
 	if !hideBilling {
-		lines = append(lines, "/credit – extend now, pay later (once per 30 days)")
+		lines = append(lines, "/credit – продлить сейчас и оплатить позже (раз в 30 дней)")
 	}
-	lines = append(lines, "/invite – create an invite code")
+	lines = append(lines, "/invite – создать код приглашения")
 	if !hideBilling {
-		lines = append(lines, "/remind <days> – payment reminder before the end, 0 turns it off")
+		lines = append(lines, "/remind <дни> – за сколько дней напомнить об оплате, 0 – не напоминать")
 	}
 	return strings.Join(lines, "\n")
 }
@@ -424,7 +427,7 @@ func (b *Bot) reply(ctx context.Context, sender int64, name, text string) answer
 	case "/cancel":
 		delete(b.broadcasts, sender)
 		delete(b.extending, sender)
-		out = "Canceled."
+		out = "Отменено."
 	case "/remind":
 		out, err = b.remind(ctx, sender, args)
 	case "/start":
@@ -445,7 +448,7 @@ func (b *Bot) reply(ctx context.Context, sender int64, name, text string) answer
 	case "/credit":
 		var account Account
 		if account, err = b.opts.Backend.Credit(ctx, sender); err == nil {
-			out = "Your subscription was extended. Please pay later.\n\n" + describe(account)
+			out = "Подписка продлена. Пожалуйста, оплатите её позже.\n\n" + describe(account)
 		}
 	case "/invite":
 		out, err = b.invite(ctx, sender)
@@ -469,7 +472,7 @@ func (b *Bot) explain(action string, sender int64, err error) string {
 		return refusal.Error()
 	}
 	b.opts.Logger.Error("Telegram command failed", "command", action, "telegram_id", sender, "error", err)
-	return "Something went wrong. Please try again later."
+	return "Что-то пошло не так. Попробуйте ещё раз позже."
 }
 
 // invite creates an invite code and returns the message to pass on.
@@ -478,7 +481,7 @@ func (b *Bot) invite(ctx context.Context, sender int64) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Invite code for one person, valid until %s. They send me:\n\n/start %s",
+	return fmt.Sprintf("Код приглашения для одного человека, действует до %s. Его нужно отправить мне так:\n\n/start %s",
 		expiresAt.UTC().Format(timeFormat), code), nil
 }
 
@@ -498,37 +501,33 @@ func (b *Bot) start(ctx context.Context, sender int64, name, code string) (answe
 func (b *Bot) extend(ctx context.Context, sender int64, args string) (string, error) {
 	// Checked before the arguments, so that others learn nothing about users.
 	if !slices.Contains(b.opts.AdminIDs, sender) {
-		return "", UserError("This command is for administrators only.")
+		return "", errAdminOnly
 	}
 	// The number is the last word, because names may contain spaces.
 	i := strings.LastIndexByte(args, ' ')
 	if i < 0 {
-		return "", UserError("Usage: /extend <user> <days>")
+		return "", UserError("Формат: /extend <имя клиента> <дни>, например /extend ivan 30")
 	}
 	username := strings.TrimSpace(args[:i])
 	days, err := strconv.Atoi(args[i+1:])
 	if err != nil || days == 0 || days < -maxExtendDays || days > maxExtendDays {
-		return "", UserError(fmt.Sprintf("Days must be a non-zero number between -%d and %d.", maxExtendDays, maxExtendDays))
+		return "", UserError(fmt.Sprintf("Число дней должно быть от -%d до %d и не равно нулю.", maxExtendDays, maxExtendDays))
 	}
 	account, err := b.opts.Backend.Extend(ctx, sender, username, days)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s: %+d days\n\n%s", account.Username, days, describe(account)), nil
+	return fmt.Sprintf("%s: %+d дн.\n\n%s", account.Username, days, describe(account)), nil
 }
 
 // describe formats status, traffic and expiry. It never contains the link, so it is safe
 // to show an admin the account of somebody else.
 func describe(a Account) string {
-	traffic := formatBytes(a.TrafficUsedBytes) + " used, unlimited"
+	traffic := "использовано " + formatBytes(a.TrafficUsedBytes) + ", без ограничений"
 	if a.TrafficLimitBytes > 0 {
-		traffic = fmt.Sprintf("%s of %s left", formatBytes(max(0, a.TrafficLimitBytes-a.TrafficUsedBytes)), formatBytes(a.TrafficLimitBytes))
+		traffic = fmt.Sprintf("осталось %s из %s", formatBytes(max(0, a.TrafficLimitBytes-a.TrafficUsedBytes)), formatBytes(a.TrafficLimitBytes))
 	}
-	expiry := "never"
-	if a.ExpireAt != nil {
-		expiry = a.ExpireAt.UTC().Format(timeFormat)
-	}
-	return fmt.Sprintf("Status: %s\nTraffic: %s\nExpires: %s", a.Status, traffic, expiry)
+	return fmt.Sprintf("Статус: %s\nТрафик: %s\nСрок: %s", statusText(a.Status), traffic, expiryText(a.ExpireAt))
 }
 
 // formatBytes uses binary units, like the web UI.

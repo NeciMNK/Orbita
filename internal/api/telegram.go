@@ -69,7 +69,7 @@ func (b *TelegramBackend) sender(telegramID int64) (*User, error) {
 	if u := b.store.userByTelegram(telegramID); u != nil {
 		return u, nil
 	}
-	return nil, tgbot.UserError("You have no subscription yet. Send /start to get one.")
+	return nil, tgbot.UserError("У вас пока нет подписки. Отправьте /start, чтобы получить её.")
 }
 
 // Start implements tgbot.Backend.
@@ -84,7 +84,7 @@ func (b *TelegramBackend) Start(_ context.Context, telegramID int64, name, code 
 	if code != "" {
 		inv, ok := s.invites[code]
 		if !ok || !s.now().Before(inv.expiresAt) {
-			return tgbot.Account{}, false, tgbot.UserError("This invite code is not valid. Check it, or send /start without a code.")
+			return tgbot.Account{}, false, tgbot.UserError("Этот код приглашения недействителен. Проверьте его или отправьте /start без кода.")
 		}
 		details["invited_by"] = inv.inviterID
 	}
@@ -108,11 +108,11 @@ func (b *TelegramBackend) Start(_ context.Context, telegramID int64, name, code 
 func freePlanRefusal(err error) error {
 	switch {
 	case errors.Is(err, errNoFreePlan):
-		return tgbot.UserError("There is no free plan at the moment. Please contact the administrator.")
+		return tgbot.UserError("Сейчас бесплатного тарифа нет. Обратитесь к администратору.")
 	case errors.Is(err, errConflict):
-		return tgbot.UserError("Your account name is taken. Please contact the administrator.")
+		return tgbot.UserError("Имя вашего аккаунта уже занято. Обратитесь к администратору.")
 	case errors.Is(err, billing.ErrFreePlanUsed):
-		return tgbot.UserError("You have already used the free plan. Please contact the administrator.")
+		return tgbot.UserError("Вы уже использовали бесплатный тариф. Обратитесь к администратору.")
 	}
 	return err
 }
@@ -141,19 +141,19 @@ func (b *TelegramBackend) Credit(_ context.Context, telegramID int64) (tgbot.Acc
 	policy := s.policyFor(u.ID)
 	switch {
 	case policy.HideBilling:
-		return tgbot.Account{}, tgbot.UserError("You do not have to pay, so you need no credit.")
+		return tgbot.Account{}, tgbot.UserError("Вам не нужно платить, поэтому кредит не нужен.")
 	case u.IsFreePlan:
 		// Otherwise credit would prolong the free plan every month.
-		return tgbot.Account{}, tgbot.UserError("Credit is not available on the free plan.")
+		return tgbot.Account{}, tgbot.UserError("На бесплатном тарифе кредит недоступен.")
 	case u.Status == StatusDisabled:
-		return tgbot.Account{}, tgbot.UserError("Your account is disabled. Please contact the administrator.")
+		return tgbot.Account{}, tgbot.UserError("Ваш аккаунт отключён. Обратитесь к администратору.")
 	case u.ExpireAt == nil || policy.UnlimitedWhileMember:
-		return tgbot.Account{}, tgbot.UserError("Your subscription does not expire, so you need no credit.")
+		return tgbot.Account{}, tgbot.UserError("Ваша подписка бессрочная, поэтому кредит не нужен.")
 	}
 	next, err := s.credit.Grant(u.ID, s.now())
 	if errors.Is(err, billing.ErrCreditCooldown) {
 		return tgbot.Account{}, tgbot.UserError(fmt.Sprintf(
-			"You can use credit once per 30 days. The next time is %s.", next.UTC().Format("2006-01-02 15:04 UTC")))
+			"Кредит можно брать один раз в 30 дней. Следующий будет доступен %s.", next.UTC().Format("2006-01-02 15:04 UTC")))
 	} else if err != nil {
 		return tgbot.Account{}, err
 	}
@@ -168,7 +168,7 @@ func (b *TelegramBackend) Extend(_ context.Context, adminID int64, username stri
 	defer s.unlock()
 	i := slices.IndexFunc(s.users, func(u *User) bool { return u.Username == username })
 	if i < 0 {
-		return tgbot.Account{}, tgbot.UserError("There is no user with this name.")
+		return tgbot.Account{}, tgbot.UserError("Клиента с таким именем нет.")
 	}
 	s.grantDays(s.users[i], days, telegramActor(adminID)) // ends a free plan, like the REST API
 	return b.account(s.users[i]), nil
@@ -193,7 +193,7 @@ func (b *TelegramBackend) Invite(_ context.Context, telegramID int64) (string, t
 	}
 	if open >= maxOpenInvites {
 		return "", time.Time{}, tgbot.UserError(fmt.Sprintf(
-			"You have %d unused invite codes. Wait until one is used or expires.", maxOpenInvites))
+			"Неиспользованных кодов приглашения: %d. Подождите, пока один из них используют или он истечёт.", maxOpenInvites))
 	}
 	var random [16]byte // 128 bits, so codes cannot be guessed
 	_, _ = rand.Read(random[:])

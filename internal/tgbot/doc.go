@@ -13,6 +13,8 @@
 // about a failed pinned server (prompt.go), and broadcasts (broadcast.go). The buttons under
 // its messages come back as callback queries, which Telegram authenticates like messages.
 //
+// All texts for users are in Russian, including the refusals (UserError) of the Backend.
+//
 // Boundaries: the bot keeps no accounts and has no access to the store. It trusts the
 // sender ID, which Telegram sets and users cannot forge, and it answers in private chats
 // only, because answers contain subscription links. See

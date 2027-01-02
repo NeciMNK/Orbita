@@ -161,6 +161,49 @@ func relayName(relay *node) string {
 	return wlBalancerTag + " " + relay.remark
 }
 
+// failoverStrategy selects the best direct host and, only while none answers, the best relay.
+// The cost does not exclude relays: it multiplies their measured load by 100, so that any
+// reachable direct host wins.
+func failoverStrategy() xrayStrategy {
+	return xrayStrategy{Type: "leastLoad", Settings: &leastLoadSettings{
+		Expected: 1, MaxRTT: "3s", Tolerance: 0.2,
+		Costs: []loadCost{{Regexp: true, Match: "^" + relayPrefix, Value: 100}},
+	}}
+}
+
+// failoverObservatory probes often, because its interval is the time that users wait for the
+// failover when filtering sets in.
+func failoverObservatory(subjects []string) *burstObservatory {
+	return &burstObservatory{
+		SubjectSelector: subjects,
+		PingConfig:      pingConfig{Destination: probeURL, Interval: "20s", Sampling: 2, Timeout: "4s"},
+	}
+}
+
+// smartProfile balances over all direct hosts and all relays at once, so that one profile
+// survives the failure of any of them. State transitions on the client: the best direct host
+// carries the traffic while at least one answers; when filtering blocks all of them, the best
+// relay takes over; once a direct host answers again, traffic returns to it. Both lists must
+// not be empty.
+//
+// Pins are left to the nodes, which apply them wherever a user enters. A client-side rule for
+// them would need a fallback of its own and could keep traffic on a blocked host.
+func smartProfile(p plan) xrayProfile {
+	proxies := make([]map[string]any, 0, len(p.directs)+len(p.relays)+2)
+	for _, n := range slices.Concat(p.directs, p.relays) {
+		proxies = append(proxies, n.xrayOutbound(n.tag()))
+	}
+	selector := []string{directPrefix, relayPrefix}
+	profile := newXrayProfile(smartBalancerTag, p.preset, proxies, smartBalancerTag, &xrayBalancer{
+		Tag: smartBalancerTag, Selector: selector,
+		// Used while no probe has succeeded: a relay is the path most likely to work then.
+		FallbackTag: p.relays[0].tag(),
+		Strategy:    failoverStrategy(),
+	})
+	profile.BurstObservatory = failoverObservatory(selector)
+	return profile
+}
+
 // relayProfile pairs a relay with a direct "decoy" host. State transitions on the
 // client: while the decoy answers probes it wins, because the relay's latency counts
 // 100 times. When filtering blocks the decoy, its probes fail within about 20
@@ -171,21 +214,15 @@ func relayProfile(p plan, relay, decoy *node) xrayProfile {
 	decoyTag, relayTag := decoyPrefix+relay.slug, relayPrefix+relay.slug
 	proxies := []map[string]any{decoy.xrayOutbound(decoyTag), relay.xrayOutbound(relayTag)}
 	profile := newXrayProfile(relayName(relay), p.preset, proxies, wlBalancerTag, &xrayBalancer{
-		Tag: wlBalancerTag, Selector: []string{decoyTag, relayTag}, FallbackTag: relayTag,
-		Strategy: xrayStrategy{Type: "leastLoad", Settings: &leastLoadSettings{
-			Expected: 1, MaxRTT: "3s", Tolerance: 0.2,
-			Costs: []loadCost{{Regexp: true, Match: "^" + relayPrefix, Value: 100}},
-		}},
+		Tag: wlBalancerTag, Selector: []string{decoyTag, relayTag}, FallbackTag: relayTag, Strategy: failoverStrategy(),
 	})
-	profile.BurstObservatory = &burstObservatory{
-		SubjectSelector: []string{decoyTag, relayTag},
-		PingConfig:      pingConfig{Destination: probeURL, Interval: "20s", Sampling: 2, Timeout: "4s"},
-	}
+	profile.BurstObservatory = failoverObservatory([]string{decoyTag, relayTag})
 	return profile
 }
 
-// renderXray returns the JSON array of profiles: the auto-selector first, then one
-// profile per direct host, then one WL_Balancer profile per relay.
+// renderXray returns the JSON array of profiles: the auto-selector first, then, if there are
+// direct hosts and relays, the one over all of them, then one profile per direct host and one
+// WL_Balancer profile per relay for users who pick a server by hand.
 func renderXray(p plan) ([]byte, error) {
 	if len(p.directs)+len(p.relays) == 0 {
 		return nil, errNoHosts
@@ -196,6 +233,9 @@ func renderXray(p plan) ([]byte, error) {
 	var profiles []xrayProfile
 	if len(p.directs) > 0 {
 		profiles = append(profiles, autoProfile(p))
+	}
+	if len(p.directs) > 0 && len(p.relays) > 0 {
+		profiles = append(profiles, smartProfile(p))
 	}
 	for _, n := range p.directs {
 		profiles = append(profiles, single(n))

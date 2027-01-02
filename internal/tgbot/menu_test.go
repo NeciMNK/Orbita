@@ -43,8 +43,8 @@ func TestMenuKeys(t *testing.T) {
 		userID: {Status: "active"}, 43: {Status: "active", HideBilling: true}, 44: {Status: "active"},
 	}}
 	b, ctx := newMenuBot(t, backend, ""), context.Background()
-	user := []string{"m:sub", "m:qr", "m:ai", "m:invite", "m:credit", "m:remind", "m:menu", "m:help"}
-	exempt := []string{"m:sub", "m:qr", "m:ai", "m:invite", "m:menu", "m:help"}
+	user := []string{"m:sub", "m:qr", "m:guide", "m:ai", "m:invite", "m:credit", "m:remind", "m:menu", "m:help"}
+	exempt := []string{"m:sub", "m:qr", "m:guide", "m:ai", "m:invite", "m:menu", "m:help"}
 	admin := []string{"m:broadcast", "m:extend", "m:nodes"}
 	for _, tt := range []struct {
 		sender int64
@@ -129,6 +129,21 @@ func TestMenuScreens(t *testing.T) {
 	if link := "https://sub.example.com/sub/token"; sub.code != link || !strings.Contains(sub.text, link) {
 		t.Errorf("the link cannot be copied: %+v", sub)
 	}
+	if !strings.Contains(sub.text, "«Как подключить»") {
+		t.Errorf("the link does not lead to the guide: %s", sub.text)
+	}
+	guide := press(userID, "guide")
+	for _, part := range []string{"iPhone", "Android", "Windows", "macOS", "Happ", "v2rayTUN", "Hiddify", "Clash Verge", "\n1. ", "\n2. ", "\n3. "} {
+		if !strings.Contains(guide.text, part) {
+			t.Errorf("the guide lacks %q", part)
+		}
+	}
+	if !slices.Equal(buttons(guide), []string{"m:sub", "m:qr", "m:menu"}) || strings.Contains(guide.text, "sub.example.com") {
+		t.Errorf("unexpected guide: %+v", guide)
+	}
+	if _, err := b.pressMenu(ctx, 99, "guide"); err == nil {
+		t.Error("a stranger got the guide")
+	}
 	// Telegram counts UTF-16 units: the emoji has two and the letter one.
 	entities, _ := json.Marshal(answer{text: "🔗я link", code: "link"}.params(1)["entities"])
 	if string(entities) != `[{"length":4,"offset":4,"type":"code"}]` {
@@ -201,7 +216,7 @@ func TestMenuAdminScreens(t *testing.T) {
 		}
 	}
 	ask()
-	if out, ok := b.takeExtend(ctx, adminID, "bob x"); !ok || backend.extended != "" || !strings.Contains(out.text, "Days") {
+	if out, ok := b.takeExtend(ctx, adminID, "bob x"); !ok || backend.extended != "" || !strings.Contains(out.text, "Число дней") {
 		t.Errorf("a mistake: %+v", out)
 	}
 	if _, ok := b.takeExtend(ctx, adminID, "bob 7"); !ok || backend.extended != "1 bob 7" {
@@ -301,7 +316,7 @@ func TestMenuButtonsOverTelegram(t *testing.T) {
 	}
 	photoFails = true
 	press("m:qr")
-	if len(edits) != 4 || !strings.Contains(edits[3].Text, "went wrong") || len(edits[3].Markup.Keys) != 1 {
+	if len(edits) != 4 || !strings.Contains(edits[3].Text, "пошло не так") || len(edits[3].Markup.Keys) != 1 {
 		t.Errorf("a failed upload is not reported: %+v", edits)
 	}
 	if !unchanged(&apiError{status: 400, description: "Bad Request: message is not modified: ..."}) || unchanged(&apiError{status: 400}) {

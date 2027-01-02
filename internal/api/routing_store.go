@@ -34,7 +34,8 @@ func (s *MemoryStore) Cascades() []routing.Cascade {
 }
 
 // CreateCascade adds a validated cascade with a unique name. An entry node can have
-// only one: nothing would tell which traffic belongs to a second.
+// only one: nothing would tell which traffic belongs to a second. A cascade that closes a
+// cycle is refused with errCascadeCycle.
 func (s *MemoryStore) CreateCascade(c routing.Cascade, actor Actor) (routing.Cascade, error) {
 	s.mu.Lock()
 	defer s.unlock()
@@ -45,6 +46,10 @@ func (s *MemoryStore) CreateCascade(c routing.Cascade, actor Actor) (routing.Cas
 		if other.EntryNodeID == c.EntryNodeID {
 			return routing.Cascade{}, fmt.Errorf("a cascade for this entry node %w", errConflict)
 		}
+	}
+	// Under the lock, or two simultaneous requests could close a cycle together.
+	if closesCycle(s.cascades, c.EntryNodeID, c.ExitNodeIDs) {
+		return routing.Cascade{}, errCascadeCycle
 	}
 	c.ID = newUUID()
 	c.ExitNodeIDs = slices.Clone(c.ExitNodeIDs) // never changed afterwards, so copies may share it

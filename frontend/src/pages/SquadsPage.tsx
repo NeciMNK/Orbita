@@ -17,7 +17,7 @@ import type { ApiState } from '../hooks/useApi';
 import { canWrite, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
 import type { MessageKey } from '../i18n';
-import { currencyCodeRule, nameRules, textRule, upperCase } from '../validation';
+import { currencyCodeRule, plainNameRules, textRule, upperCase } from '../validation';
 
 const MAX_PRICE = 1_000_000_000; // enforced by the API
 
@@ -145,7 +145,7 @@ function SquadModal({ squad, presets, users, hosts, onClose, onSaved }: SquadMod
       >
         <Row gutter={16}>
           <Col xs={24} md={14}>
-            <Form.Item name="name" label={t('Name')} rules={nameRules(t, t('Name'))}>
+            <Form.Item name="name" label={t('Name')} rules={plainNameRules(t, t('Name'))}>
               <Input autoFocus autoComplete="off" />
             </Form.Item>
           </Col>

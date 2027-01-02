@@ -382,7 +382,7 @@ func (s *server) createUser(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case !validName(req.Username, maxUsernameLength):
 		s.writeError(w, http.StatusBadRequest,
-			fmt.Sprintf("username must be 1-%d printable characters without surrounding spaces", maxUsernameLength))
+			fmt.Sprintf("username must be 1-%d printable characters without surrounding spaces, < or >", maxUsernameLength))
 		return
 	case req.ExpireDays < 0 || req.ExpireDays > maxDays:
 		s.writeError(w, http.StatusBadRequest, fmt.Sprintf("expire_days must be between 0 and %d", maxDays))
@@ -498,9 +498,19 @@ func (s *server) swapRelayIP(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
 }
 
-// validName reports whether a display name is non-empty, printable, free of
-// surrounding spaces and at most limit characters long.
+// validName reports whether a display name is a printableName without markup. The web UI
+// escapes names, but they also reach places that Orbita does not control, such as client apps
+// and webhook receivers, where "<script>" might be interpreted.
 func validName(name string, limit int) bool {
+	return printableName(name, limit) && !hasMarkup(name)
+}
+
+// hasMarkup reports whether a name contains a character that opens or closes an HTML tag.
+func hasMarkup(name string) bool { return strings.ContainsAny(name, "<>") }
+
+// printableName reports whether a name is non-empty, printable, free of
+// surrounding spaces and at most limit characters long.
+func printableName(name string, limit int) bool {
 	return name != "" && utf8.ValidString(name) &&
 		utf8.RuneCountInString(name) <= limit &&
 		strings.TrimSpace(name) == name &&
@@ -575,7 +585,7 @@ func (s *server) writeStoreError(w http.ResponseWriter, err error) {
 		errors.Is(err, billing.ErrFreePlanUsed), errors.Is(err, errDecided), errors.Is(err, webhooks.ErrTooMany),
 		errors.Is(err, acme.ErrBusy), errors.Is(err, acme.ErrTooMany):
 		s.writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, errInvalidReference), errors.Is(err, errInvalidAdmin), errors.Is(err, errInvalidUser),
+	case errors.Is(err, errInvalidReference), errors.Is(err, errCascadeCycle), errors.Is(err, errInvalidAdmin), errors.Is(err, errInvalidUser),
 		errors.Is(err, auth.ErrPasswordTooShort), errors.Is(err, access.ErrInvalid), errors.Is(err, billing.ErrInvalid), errors.Is(err, webhooks.ErrInvalid),
 		errors.Is(err, importer.ErrInvalidBundle), errors.Is(err, acme.ErrInvalid), errors.Is(err, netproxy.ErrInvalid):
 		s.writeError(w, http.StatusBadRequest, err.Error())

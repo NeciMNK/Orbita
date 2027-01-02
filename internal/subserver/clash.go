@@ -13,6 +13,8 @@ import (
 const (
 	clashSelector       = "PROXY"
 	clashAuto           = "Auto"
+	clashRelayAuto      = "WL-Auto"
+	clashSmart          = "Smart-Fallback"
 	clashAI             = "AI"
 	clashFallbackPrefix = "Fallback-"
 )
@@ -167,7 +169,9 @@ func newClashProxy(n *node) yamlMap {
 //
 // Every relay gets a native fallback group of its decoy and itself. Clash uses the
 // first member that passes the health check, which gives the behavior of WL_Balancer:
-// direct while possible, relay during filtering, and back afterwards.
+// direct while possible, relay during filtering, and back afterwards. Smart-Fallback does the
+// same for all hosts at once: the fastest direct host, else the fastest relay. It comes first
+// in the selector and thus is the default of new users.
 func renderClash(full plan) ([]byte, error) {
 	p := full.portable().only(endpoint.clashUsable)
 	if len(p.directs)+len(p.relays) == 0 {
@@ -184,6 +188,18 @@ func renderClash(full plan) ([]byte, error) {
 		groups = append(groups, yamlMap{
 			{"name", clashAuto}, {"type", "url-test"}, {"proxies", yamlList(labels(p.auto()))},
 			{"url", probeURL}, {"interval", 180},
+		})
+	}
+	if len(p.directs) > 0 && len(p.relays) > 0 {
+		choices = append([]string{clashSmart}, choices...)
+		groups = append(groups, yamlMap{
+			{"name", clashRelayAuto}, {"type", "url-test"}, {"proxies", yamlList(labels(p.relays))},
+			{"url", probeURL}, {"interval", 20},
+			// A relay must be known to work before it is needed; see the fallback groups below.
+			{"lazy", false},
+		}, yamlMap{
+			{"name", clashSmart}, {"type", "fallback"}, {"proxies", yamlList([]string{clashAuto, clashRelayAuto})},
+			{"url", probeURL}, {"interval", 20}, {"lazy", false},
 		})
 	}
 	pinned := p.aiPinned()

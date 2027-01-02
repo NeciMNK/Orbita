@@ -9,9 +9,10 @@ import (
 // Tags of the groups in Sing-box configs. Host tags start with "proxy-" and cannot
 // collide with them.
 const (
-	singboxSelector = "select"
-	singboxAuto     = "auto"
-	singboxAI       = "ai"
+	singboxSelector  = "select"
+	singboxAuto      = "auto"
+	singboxRelayAuto = "wl-auto"
+	singboxAI        = "ai"
 )
 
 // singboxOutbound covers the outbound types vless, vmess, trojan, shadowsocks, selector,
@@ -112,9 +113,10 @@ func newSingboxOutbound(n *node) singboxOutbound {
 // left out, because Sing-box has no such transports, and so are hosts with VLESS encryption, which it
 // does not implement: the server would refuse every connection.
 //
-// Relays are separate selector entries and never part of the urltest group: it picks
-// the lowest latency without a cost factor, and would therefore send ordinary traffic
-// through a nearby relay. Users choose a relay by hand when filtering sets in.
+// Relays are never part of the urltest group "auto": it picks the lowest latency without a
+// cost factor, and would therefore send ordinary traffic through a nearby relay. They have
+// the group "wl-auto" of their own instead. Sing-box cannot fall back from one group to the
+// other, so users switch to "wl-auto" by hand when filtering sets in.
 func renderSingbox(full plan) ([]byte, error) {
 	p := full.portable().only(func(e endpoint) bool { return e.encryption == "" })
 	if len(p.directs)+len(p.relays) == 0 {
@@ -131,6 +133,13 @@ func renderSingbox(full plan) ([]byte, error) {
 		tags = append(tags, singboxAuto)
 		groups = append(groups, singboxOutbound{
 			Type: "urltest", Tag: singboxAuto, Outbounds: labels(p.auto()), URL: probeURL, Interval: "3m",
+		})
+	}
+	if len(p.relays) > 0 {
+		tags = append(tags, singboxRelayAuto)
+		groups = append(groups, singboxOutbound{
+			// Probed more often than "auto", because relays are used while the network is unstable.
+			Type: "urltest", Tag: singboxRelayAuto, Outbounds: labels(p.relays), URL: probeURL, Interval: "20s",
 		})
 	}
 	tags = append(tags, directTags...)

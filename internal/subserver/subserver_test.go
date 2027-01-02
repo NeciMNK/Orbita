@@ -288,7 +288,7 @@ func TestUniqueSlug(t *testing.T) {
 
 func TestXray(t *testing.T) {
 	profiles := decode[[]any](t, newTestServer(t).fetch("xray"))
-	if len(profiles) != 6 { // auto, three direct, two relays
+	if len(profiles) != 7 { // auto, smart, three direct, two relays
 		t.Fatalf("got %d profiles", len(profiles))
 	}
 
@@ -379,7 +379,7 @@ func TestRelayWithoutDirectHosts(t *testing.T) {
 		t.Errorf("unexpected Clash config:\n%s", text)
 	}
 	outbounds := decode[object](t, s.fetch("singbox"))["outbounds"]
-	wantJSON(t, "selector", byField(t, outbounds, "type", "selector")["outbounds"], `["proxy-wl-relay-1"]`)
+	wantJSON(t, "selector", byField(t, outbounds, "type", "selector")["outbounds"], `["wl-auto","proxy-wl-relay-1"]`)
 }
 
 func TestSingbox(t *testing.T) {
@@ -391,9 +391,9 @@ func TestSingbox(t *testing.T) {
 	config := decode[object](t, body)
 	outbounds := config["outbounds"]
 	wantJSON(t, "selector", byField(t, outbounds, "type", "selector"), `{"type":"selector","tag":"select","default":"auto",
-		"outbounds":["auto","proxy-direct-nl-1","proxy-direct-de-1","proxy-wl-relay-1"]}`)
-	// No relay in the urltest group: it would win by latency alone.
-	wantJSON(t, "urltest", byField(t, outbounds, "type", "urltest")["outbounds"], `["proxy-direct-nl-1","proxy-direct-de-1"]`)
+		"outbounds":["auto","wl-auto","proxy-direct-nl-1","proxy-direct-de-1","proxy-wl-relay-1"]}`)
+	// No relay in the general urltest group: it would win by latency alone.
+	wantJSON(t, "urltest", byField(t, outbounds, "tag", "auto")["outbounds"], `["proxy-direct-nl-1","proxy-direct-de-1"]`)
 
 	vless := byField(t, outbounds, "tag", "proxy-direct-nl-1")
 	tls := vless["tls"].(object)
@@ -435,6 +435,7 @@ func TestClash(t *testing.T) {
 		`  - name: "PROXY"
     type: "select"
     proxies:
+      - "Smart-Fallback"
       - "Auto"
       - "Fallback-relay-1"
       - "proxy-direct-nl-1"

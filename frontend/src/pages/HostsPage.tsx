@@ -157,7 +157,7 @@ export function HostsPage() {
         host.is_whitelist_relay ? (
           <Flex vertical>
             <span>{t('Relay: {name}', { name: host.relay_node_id ? nodeName(host.relay_node_id) : '—' })}</span>
-            <span>{t('Decoy: {name}', { name: host.decoy_host_id ? hostName(host.decoy_host_id) : t('automatic') })}</span>
+            <span>{t('Main direct server: {name}', { name: host.decoy_host_id ? hostName(host.decoy_host_id) : t('automatic') })}</span>
             {host.standby_domains.length > 0 && (
               <span>{t('Standby: {domains}', { domains: host.standby_domains.join(', ') })}</span>
             )}

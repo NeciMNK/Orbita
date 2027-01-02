@@ -18,6 +18,7 @@ import { useApi } from '../hooks/useApi';
 import { canAddNodes, canWriteNodes, isOwner, isScoped, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
 import type { MessageKey } from '../i18n';
+import { noMarkupRule } from '../validation';
 
 const POLL_MS = 5_000;
 const MAX_NAME_LENGTH = 64; // enforced by the API
@@ -175,6 +176,7 @@ function JoinModal({ node, onClose }: JoinModalProps) {
               rules={[
                 { required: true, whitespace: true, message: t('Name is required') },
                 { max: MAX_NAME_LENGTH, message: t('Use at most {max} characters', { max: MAX_NAME_LENGTH }) },
+                noMarkupRule(t),
               ]}
               normalize={(value: string) => value.trimStart()}
             >

@@ -38,7 +38,7 @@ func (s *server) createHomeNetwork(w http.ResponseWriter, r *http.Request) {
 	}
 	if !validName(req.Name, maxUsernameLength) {
 		s.writeError(w, http.StatusBadRequest,
-			fmt.Sprintf("name must be 1-%d printable characters without surrounding spaces", maxUsernameLength))
+			fmt.Sprintf("name must be 1-%d printable characters without surrounding spaces, < or >", maxUsernameLength))
 		return
 	}
 	nodeID := strings.ToLower(req.NodeID)

@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"sync"
@@ -147,6 +148,33 @@ func newOverlay(c routing.NodeConfig, home homenet.NodeAccess) nodecontrol.Overl
 		overlay.Inbounds = append(overlay.Inbounds, nodecontrol.NodeInbound{Inbound: in.Inbound, Users: in.Users})
 	}
 	return overlay
+}
+
+// errCascadeCycle refuses a cascade that would lead traffic back to its entry node.
+var errCascadeCycle = errors.New("cascade would create a routing cycle")
+
+// closesCycle reports whether a cascade from entry to exits would complete a cycle of any
+// length with the existing ones. It is a depth-first search for a way from the exits back to
+// the entry. Cycles that do not contain the new cascade, which older versions accepted, are
+// not reported, so they cannot block unrelated changes.
+func closesCycle(cascades []routing.Cascade, entry string, exits []string) bool {
+	next := make(map[string][]string, len(cascades))
+	for _, c := range cascades {
+		next[c.EntryNodeID] = append(next[c.EntryNodeID], c.ExitNodeIDs...)
+	}
+	visited := make(map[string]bool) // also ends the search in an old cycle
+	var leadsBack func(id string) bool
+	leadsBack = func(id string) bool {
+		if id == entry {
+			return true
+		}
+		if visited[id] {
+			return false
+		}
+		visited[id] = true
+		return slices.ContainsFunc(next[id], leadsBack)
+	}
+	return slices.ContainsFunc(exits, leadsBack)
 }
 
 // Topology returns the snapshot of the hub with the routing added.

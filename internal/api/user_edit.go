@@ -71,7 +71,7 @@ func (e UserEdit) check() error {
 	problem := ""
 	switch {
 	case e.Username != nil && !validName(*e.Username, maxUsernameLength):
-		problem = fmt.Sprintf("username must be 1-%d printable characters without surrounding spaces", maxUsernameLength)
+		problem = fmt.Sprintf("username must be 1-%d printable characters without surrounding spaces, < or >", maxUsernameLength)
 	case e.Status != nil && *e.Status != StatusActive && *e.Status != StatusDisabled:
 		problem = "status must be active or disabled"
 	case e.SetExpireAt && e.ExpireAt != nil && (e.ExpireAt.Before(time.Unix(0, 0)) || e.ExpireAt.After(maxExpiry)):

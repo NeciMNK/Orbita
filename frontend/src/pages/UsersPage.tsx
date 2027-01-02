@@ -50,6 +50,7 @@ import { useApi } from '../hooks/useApi';
 import { canWrite, isOwner, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
 import type { Translate } from '../i18n';
+import { noMarkupRule } from '../validation';
 
 const EXTEND_DAYS = [1, 3, 7, 14, 30];
 const MAX_DAYS = 3650; // enforced by the API
@@ -204,6 +205,7 @@ function CreateUserModal({ onClose, onCreated }: CreateUserModalProps) {
           rules={[
             { required: true, message: t('Username is required') },
             { max: MAX_USERNAME_LENGTH, message: t('Use at most {max} characters', { max: MAX_USERNAME_LENGTH }) },
+            noMarkupRule(t),
             {
               validator: async (_rule: unknown, value: unknown) => {
                 if (typeof value === 'string' && value !== value.trim()) {

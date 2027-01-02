@@ -31,7 +31,7 @@ func (s *server) createCascade(w http.ResponseWriter, r *http.Request) {
 	cascade := routing.Cascade{Name: req.Name, EntryNodeID: strings.ToLower(req.EntryNodeID), ExitNodeIDs: lowerAll(req.ExitNodeIDs)}
 	if !validName(cascade.Name, maxUsernameLength) {
 		s.writeError(w, http.StatusBadRequest,
-			fmt.Sprintf("name must be 1-%d printable characters without surrounding spaces", maxUsernameLength))
+			fmt.Sprintf("name must be 1-%d printable characters without surrounding spaces, < or >", maxUsernameLength))
 		return
 	}
 	if err := cascade.Validate(s.Routing.nodes()); err != nil {

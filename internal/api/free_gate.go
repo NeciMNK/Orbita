@@ -192,15 +192,15 @@ func (s *MemoryStore) decide(r *FreePlanRequest, status string, actor Actor) {
 // writing.
 func (s *MemoryStore) gateFreePlan(telegramID int64, name, inviteCode string) error {
 	settings := s.billingSettings
-	deposit := fmt.Sprintf("a verification deposit of %s. The full amount will be deducted from your first paid purchase",
+	deposit := fmt.Sprintf("проверочный депозит %s. Вся сумма будет зачтена при первой оплате",
 		formatCents(settings.FreePlanDepositCents, settings.FreePlanDepositCurrency))
 	if settings.FreePlanGate == GateDeposit {
-		return tgbot.UserError("To protect the free plan against bots, we ask for " + deposit +
-			". Please contact the administrator to pay it. Then send /start again.")
+		return tgbot.UserError("Чтобы защитить бесплатный тариф от ботов, мы просим внести " + deposit +
+			". Чтобы внести его, обратитесь к администратору, затем снова отправьте /start.")
 	}
 	orDeposit := ""
 	if settings.takesDeposit() {
-		orDeposit = "\n\nIf you do not want to wait, you can pay " + deposit + ". Please contact the administrator to pay it."
+		orDeposit = "\n\nЕсли не хотите ждать, можно внести " + deposit + ". Для этого обратитесь к администратору."
 	}
 	r := s.request(telegramID)
 	switch {
@@ -212,7 +212,7 @@ func (s *MemoryStore) gateFreePlan(telegramID int64, name, inviteCode string) er
 			}
 		}
 		if pending >= maxPendingRequests {
-			return tgbot.UserError("There are too many open requests at the moment. Please try again later." + orDeposit)
+			return tgbot.UserError("Сейчас слишком много заявок на рассмотрении. Попробуйте позже." + orDeposit)
 		}
 		request := FreePlanRequest{
 			ID: newUUID(), TelegramID: telegramID, Note: cleanNote(name), Status: RequestPending, CreatedAt: s.now().UTC(),
@@ -221,12 +221,12 @@ func (s *MemoryStore) gateFreePlan(telegramID int64, name, inviteCode string) er
 		delete(s.invites, inviteCode) // the request has used it up, as an account would
 		s.freeRequests = append(s.freeRequests, request)
 		s.record("free_request.create", "free_request", request.ID, telegramActor(telegramID), map[string]any{"telegram_id": telegramID})
-		return tgbot.UserError("Your request for the free plan was sent to the administrator. Send /start again after it was approved." + orDeposit)
+		return tgbot.UserError("Заявка на бесплатный тариф отправлена администратору. Когда её одобрят, снова отправьте /start." + orDeposit)
 	case r.Status == RequestRejected:
 		// Final for the user, or a bot could ask for ever. An admin can still approve it.
-		return tgbot.UserError("The administrator has declined your request for the free plan." + orDeposit)
+		return tgbot.UserError("Администратор отклонил вашу заявку на бесплатный тариф." + orDeposit)
 	}
-	return tgbot.UserError("Your request for the free plan is waiting for the approval of the administrator. Send /start again after it was approved." + orDeposit)
+	return tgbot.UserError("Ваша заявка на бесплатный тариф ждёт решения администратора. Когда её одобрят, снова отправьте /start." + orDeposit)
 }
 
 // cleanNote makes a Telegram name safe to store and show.

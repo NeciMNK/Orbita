@@ -24,6 +24,8 @@ const (
 	autoBalancerTag = "Auto_Balancer"
 	wlBalancerTag   = "WL_Balancer"
 	aiBalancerTag   = "AI_Balancer"
+	// smartBalancerTag names the profile over all direct hosts and all relays, too.
+	smartBalancerTag = "Smart_Auto_WL"
 
 	// The tag prefixes keep the traffic classes apart. "^proxy-wl-" is matched by
 	// the balancer cost rule, so no other outbound may start with it.

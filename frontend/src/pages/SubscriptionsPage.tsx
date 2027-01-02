@@ -37,7 +37,7 @@ import { SubSettingsCard } from '../components/SubSettingsCard';
 import { useApi } from '../hooks/useApi';
 import { canWrite, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
-import { isDomainSuffix, nameRules } from '../validation';
+import { isDomainSuffix, plainNameRules } from '../validation';
 
 // Limits enforced by the API.
 const MAX_CUSTOM_DOMAINS = 1000;
@@ -102,7 +102,7 @@ function PresetModal({ preset, onClose, onSaved }: PresetModalProps) {
         initialValues={preset ?? NEW_PRESET}
         onFinish={(values) => void submit(values)}
       >
-        <Form.Item name="name" label={t('Name')} rules={nameRules(t, t('Name'))}>
+        <Form.Item name="name" label={t('Name')} rules={plainNameRules(t, t('Name'))}>
           <Input autoFocus autoComplete="off" />
         </Form.Item>
         <Form.Item

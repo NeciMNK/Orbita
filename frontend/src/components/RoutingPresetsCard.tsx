@@ -31,7 +31,7 @@ import type { RoutingPreset, RoutingPresetInput } from '../api/client';
 import { useApi } from '../hooks/useApi';
 import { canWrite, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
-import { isDomainSuffix, nameRules } from '../validation';
+import { isDomainSuffix, plainNameRules } from '../validation';
 import { LoadError } from './LoadError';
 
 // Limits enforced by the API.
@@ -97,7 +97,7 @@ function PresetModal({ preset, onClose, onSaved }: PresetModalProps) {
         initialValues={preset ?? NEW_PRESET}
         onFinish={(values) => void submit(values)}
       >
-        <Form.Item name="name" label={t('Name')} rules={nameRules(t, t('Name'))}>
+        <Form.Item name="name" label={t('Name')} rules={plainNameRules(t, t('Name'))}>
           <Input autoFocus autoComplete="off" />
         </Form.Item>
         <Form.Item

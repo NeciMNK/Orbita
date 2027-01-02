@@ -14,6 +14,17 @@
   - `Auto_Balancer`: `interval: "3m"`, `sampling: 1`, `timeout: "5s"`.
   - `WL_Balancer`: `interval: "20s"`, `sampling: 2`, `timeout: "4s"`, HTTPS `destination: "https://www.gstatic.com/generate_204"`.
 
+### Unified Failover over All Hosts
+
+Applies when a user has at least one direct host and at least one allowlist relay that the format supports. The per-host entries remain, so that a server can be picked by hand.
+
+- **Xray JSON** — profile `Smart_Auto_WL`, right after the auto-selector:
+  - Outbounds: every `proxy-direct-<slug>` and every `proxy-wl-<slug>`.
+  - One `leastLoad` balancer with the settings of `WL_Balancer`, selector `["proxy-direct-", "proxy-wl-"]`, `fallbackTag`: the first relay. `burstObservatory` probes both prefixes with `interval: "20s"`, `sampling: 2`, `timeout: "4s"`.
+  - The fastest direct host is used while any answers, else the best relay. Until the first probes are done, `fallbackTag` applies.
+- **Clash** — `WL-Auto` (`url-test` over all relays, 20 s) and `Smart-Fallback` (`fallback` over `Auto`, `WL-Auto`; 20 s, `lazy: false`), which is the first entry of `PROXY`.
+- **Sing-box** — `wl-auto` (`urltest` over all relays, `20s`), right after `auto` in `select`, also if there are only relays. Sing-box has no fallback group, so the user switches by hand.
+
 ## 2. Dual Transports
 
 1. **`VLESS + XHTTP (stream-one) + Reality`:**

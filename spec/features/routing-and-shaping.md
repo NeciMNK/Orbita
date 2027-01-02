@@ -24,7 +24,7 @@ If this node is itself the active AI exit, rule 5 comes before rule 4. Domain ru
 
 ## 3. Resources
 
-- **Cascade**: `id`, `name` (unique), `entry_node_id` (at most one cascade per entry), `exit_node_ids` (1-16, distinct, without the entry). Several exits are balanced by latency (`leastPing` with `observatory`); if all fail, traffic is blocked.
+- **Cascade**: `id`, `name` (unique), `entry_node_id` (at most one cascade per entry), `exit_node_ids` (1-16, distinct, without the entry). Several exits are balanced by latency (`leastPing` with `observatory`); if all fail, traffic is blocked. A new cascade that closes a cycle of any length (`A -> B -> A`, `A -> B -> C -> A`) is refused with `400` and `cascade would create a routing cycle`. Cycles stored by older versions keep working, see section 1.
 - **FixedExit**: `id`, exactly one of `user_id` and `squad_id` (each pinned at most once), `exit_node_id`. It applies on every node.
 - **AIDomainConfig**: `enabled`, `domains`, exactly one of `primary_node_id` and `primary_country`, `fallback_node_ids` in order of preference.
 - **WarpConfig** per node: `enabled`, `mode` (`all`, `domains`), `domains`, and WireGuard parameters. `private_key` is write-only; if a request omits it, the stored key remains.

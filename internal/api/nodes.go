@@ -44,6 +44,9 @@ func (s *server) createNode(w http.ResponseWriter, r *http.Request) {
 	if !s.readJSON(w, r, &req) {
 		return
 	}
+	if !s.checkNodeName(w, req.Name) {
+		return
+	}
 	if session.Scoped() {
 		// Before the node exists, because nobody but an owner could see a node without a grant.
 		if err := s.Store.CheckNodeOwner(session.AdminID); err != nil {
@@ -77,6 +80,17 @@ func (s *server) createNode(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusCreated, createdNode{Node: node, DNS: assigned})
 }
 
+// checkNodeName refuses a name with markup, see validName, and reports whether it is fine. The
+// hub checks everything else. This check is not part of the hub, because the hub also restores
+// saved nodes and accepts certificates, whose names older versions may have allowed.
+func (s *server) checkNodeName(w http.ResponseWriter, name string) bool {
+	if hasMarkup(name) {
+		s.writeError(w, http.StatusBadRequest, "name must not contain < or >")
+		return false
+	}
+	return true
+}
+
 // joinTokenResponse is the JoinToken schema of api/openapi.yaml.
 type joinTokenResponse struct {
 	nodecontrol.JoinToken
@@ -90,6 +104,9 @@ func (s *server) createJoinToken(w http.ResponseWriter, r *http.Request) {
 		TTLMinutes int `json:"ttl_minutes"`
 	}
 	if !s.readJSON(w, r, &req) {
+		return
+	}
+	if !s.checkNodeName(w, req.Name) {
 		return
 	}
 	nodeID := strings.ToLower(req.NodeID)

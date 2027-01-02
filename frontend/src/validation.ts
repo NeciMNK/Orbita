@@ -66,6 +66,16 @@ export function nameRules(t: Translate, label: string): FormRule[] {
   ];
 }
 
+/** Refuses "<" and ">", which the API does not accept in the names that users or nodes get to see. */
+export function noMarkupRule(t: Translate): FormRule {
+  return textRule((text) => !/[<>]/.test(text), t('Do not use < or >'));
+}
+
+/** Rules for the names of hosts, nodes, users, groups and everything else that the API checks for markup. */
+export function plainNameRules(t: Translate, label: string): FormRule[] {
+  return [...nameRules(t, label), noMarkupRule(t)];
+}
+
 export function httpsLinkRule(t: Translate): FormRule {
   return textRule(isHttpsLink, t('Enter an https:// URL without credentials, or leave this empty'));
 }

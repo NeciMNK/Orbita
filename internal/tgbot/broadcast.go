@@ -32,10 +32,10 @@ type Group struct {
 
 // broadcast is a message in the making.
 //
-// State transitions: picking (choose groups with buttons) -> composing ("Next") -> confirming
-// (the admin has sent the text) -> gone ("Publish"). The groups come first on purpose: whoever
+// State transitions: picking (choose groups with buttons) -> composing ("Далее") -> confirming
+// (the admin has sent the text) -> gone ("Отправить"). The groups come first on purpose: whoever
 // writes the text before the audience easily sends it to the wrong one. /cancel, the button
-// "Cancel", a new /broadcast and broadcastTTL end it in any state.
+// "Отмена", a new /broadcast and broadcastTTL end it in any state.
 type broadcast struct {
 	seq       int // part of the button data, so that buttons of an older broadcast do nothing
 	groups    []Group
@@ -62,7 +62,7 @@ func (d *broadcast) names() string {
 
 // menu shows the groups with their selection.
 func (d *broadcast) menu() answer {
-	out := answer{text: "Who should receive the message? Select one or more groups, then press Next."}
+	out := answer{text: "Кому отправить сообщение? Выберите одну или несколько групп и нажмите «Далее»."}
 	for i, g := range d.groups {
 		mark := "☐"
 		if d.selected[i] {
@@ -70,7 +70,7 @@ func (d *broadcast) menu() answer {
 		}
 		out.keys = append(out.keys, []button{d.button(fmt.Sprintf("%s %s (%d)", mark, g.Name, g.Members), "t"+strconv.Itoa(i))})
 	}
-	out.keys = append(out.keys, []button{d.button("Next", "next"), d.button("Cancel", "cancel")})
+	out.keys = append(out.keys, []button{d.button("Далее", "next"), d.button("Отмена", "cancel")})
 	return out
 }
 
@@ -87,14 +87,14 @@ func (b *Bot) activeBroadcast(admin int64) *broadcast {
 // startBroadcast implements the admin command "/broadcast".
 func (b *Bot) startBroadcast(ctx context.Context, sender int64) (answer, error) {
 	if !slices.Contains(b.opts.AdminIDs, sender) {
-		return answer{}, UserError("This command is for administrators only.")
+		return answer{}, errAdminOnly
 	}
 	groups, err := b.opts.Backend.BroadcastGroups(ctx)
 	if err != nil {
 		return answer{}, err
 	}
 	if len(groups) == 0 {
-		return answer{}, UserError("There are no client groups yet.")
+		return answer{}, UserError("Групп клиентов пока нет.")
 	}
 	delete(b.extending, sender) // see startExtend
 	b.lastSeq++
@@ -111,7 +111,7 @@ func (b *Bot) compose(sender int64, text string) (answer, bool) {
 		return answer{}, false
 	}
 	if strings.TrimSpace(text) == "" { // a photo or sticker
-		return answer{text: "Only text can be sent. Write the message, or send /cancel."}, true
+		return answer{text: "Отправить можно только текст. Напишите сообщение или отправьте /cancel."}, true
 	}
 	d.composing, d.text = false, text
 	const maxPreview = 3500 // leaves room for the rest within the 4096 characters of a message
@@ -120,8 +120,8 @@ func (b *Bot) compose(sender int64, text string) (answer, bool) {
 		preview = string([]rune(preview)[:maxPreview]) + "…"
 	}
 	return answer{
-		text: "To: " + d.names() + "\n\n" + preview,
-		keys: [][]button{{d.button("Publish", "publish"), d.button("Edit", "edit"), d.button("Cancel", "cancel")}},
+		text: "Кому: " + d.names() + "\n\n" + preview,
+		keys: [][]button{{d.button("Отправить", "publish"), d.button("Изменить", "edit"), d.button("Отмена", "cancel")}},
 	}, true
 }
 
@@ -129,12 +129,12 @@ func (b *Bot) compose(sender int64, text string) (answer, bool) {
 func (b *Bot) pressBroadcast(ctx context.Context, sender int64, data string) (answer, error) {
 	// Checked again: the person may have lost the role since the menu was sent.
 	if !slices.Contains(b.opts.AdminIDs, sender) {
-		return answer{}, UserError("This command is for administrators only.")
+		return answer{}, errAdminOnly
 	}
 	seq, action, _ := strings.Cut(data, ":")
 	d := b.activeBroadcast(sender)
 	if d == nil || strconv.Itoa(d.seq) != seq {
-		return answer{}, UserError("This broadcast is over. Send /broadcast to start a new one.")
+		return answer{}, UserError("Эта рассылка уже завершена. Отправьте /broadcast, чтобы начать новую.")
 	}
 	if text, ok := strings.CutPrefix(action, "t"); ok {
 		i, err := strconv.Atoi(text)
@@ -147,15 +147,15 @@ func (b *Bot) pressBroadcast(ctx context.Context, sender int64, data string) (an
 	switch {
 	case action == "cancel":
 		delete(b.broadcasts, sender)
-		return answer{text: "Canceled."}, nil
+		return answer{text: "Рассылка отменена."}, nil
 	case action == "next" || action == "edit":
 		if d.names() == "" {
 			menu := d.menu()
-			menu.text = "Select at least one group first."
+			menu.text = "Сначала выберите хотя бы одну группу."
 			return menu, nil
 		}
 		d.composing, d.text = true, ""
-		return answer{text: "To: " + d.names() + "\n\nNow send me the message, or /cancel."}, nil
+		return answer{text: "Кому: " + d.names() + "\n\nТеперь отправьте мне текст сообщения или /cancel."}, nil
 	case action == "publish" && d.text != "":
 		// Cleared before anything is sent. Otherwise pressing twice would publish twice, and
 		// the next text of the admin could end up in a broadcast.
@@ -175,7 +175,7 @@ func (b *Bot) pressBroadcast(ctx context.Context, sender int64, data string) (an
 			defer b.sending.Done()
 			b.publish(ctx, sender, recipients, d.text)
 		}()
-		return answer{text: fmt.Sprintf("Sending to %d recipients (%s).", len(recipients), d.names())}, nil
+		return answer{text: fmt.Sprintf("Отправляю. Получателей: %d (%s).", len(recipients), d.names())}, nil
 	}
 	return answer{}, errors.New("unexpected broadcast button")
 }
@@ -200,7 +200,7 @@ func (b *Bot) publish(ctx context.Context, admin int64, recipients []int64, text
 			return
 		}
 	}
-	if err := b.SendText(ctx, admin, fmt.Sprintf("Broadcast finished: %d sent, %d failed.", len(recipients)-failed, failed)); err != nil {
+	if err := b.SendText(ctx, admin, fmt.Sprintf("Рассылка завершена. Отправлено: %d, не доставлено: %d.", len(recipients)-failed, failed)); err != nil {
 		b.opts.Logger.Error("report broadcast", "error", err)
 	}
 }

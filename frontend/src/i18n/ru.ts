@@ -91,6 +91,7 @@ export const ru = {
   Reload: 'Обновить',
   'Remove entry from {label}': 'Удалить запись из «{label}»',
   'Remove the surrounding spaces': 'Уберите пробелы в начале и конце',
+  'Do not use < or >': 'Не используйте символы < и >',
   'Required: {label}': 'Обязательное поле: {label}',
   Reset: 'Сбросить',
   Retry: 'Повторить',
@@ -481,10 +482,11 @@ export const ru = {
   'DNS provider': 'DNS-провайдер',
   'DNS record ID': 'ID DNS-записи',
   'DNS zone ID': 'ID DNS-зоны',
-  'Decoy host': 'Основное подключение',
-  'Decoy: {name}': 'Основное: {name}',
+  'Main direct server (while it is not blocked)': 'Основной прямой сервер (пока не заблокирован)',
+  'Main direct server: {name}': 'Основной прямой сервер: {name}',
   Direct: 'Прямой',
-  'Direct host that carries traffic while it is reachable': 'Прямое подключение, через которое идёт трафик, пока оно доступно',
+  'Normal traffic goes directly through this server while it is reachable. It switches to relays only when the server is blocked, and returns afterwards.':
+    'Пока этот сервер доступен, обычный трафик идёт через него напрямую. На релеи он переключается, только если сервер заблокирован, а затем возвращается обратно.',
   'Domain is required': 'Укажите домен',
   'Domain name (recommended) or IP address': 'Доменное имя (рекомендуется) или IP-адрес',
   'Enter a full domain name or an IP address': 'Введите полное доменное имя или IP-адрес',
@@ -569,7 +571,8 @@ export const ru = {
   'gRPC service name': 'Имя сервиса gRPC',
   'A random name keeps scanners from finding the inbound': 'Случайное имя не даёт сканерам обнаружить входящее',
   'mKCP seed': 'Seed mKCP',
-  'Obfuscation password. Clients receive it with the subscription': 'Пароль обфускации. Клиенты получают его вместе с подпиской',
+  'Optional obfuscation password. Leave it empty for nodes with Xray 26.3.27 or later. Clients receive it with the subscription':
+    'Необязательный пароль обфускации. Оставьте поле пустым, если на узле Xray 26.3.27 или новее. Клиенты получают пароль вместе с подпиской',
   'mKCP runs over UDP and works only with Xray clients': 'mKCP работает поверх UDP и только с клиентами на Xray',
   'Sing-box and Clash subscriptions leave this connection out. Xray 26 and later may refuse a seed or header type, and the node then keeps its old configuration. If its Xray is that new, clear the seed and choose the header type none.':
     'В подписки Sing-box и Clash это подключение не попадёт. Xray 26 и новее может отклонить seed или тип заголовка, и тогда узел останется на старой конфигурации. Если на узле такая версия, очистите seed и выберите тип заголовка none.',
@@ -1140,6 +1143,9 @@ export const ru = {
   Exit: 'Выход',
   'Exit node': 'Выходной узел',
   'Exit node is required': 'Выберите выходной узел',
+  'Exit nodes need an address that the entry nodes can reach': 'Выходным узлам нужен адрес, доступный с входных узлов',
+  'Give every exit node an IP address or a domain name, and open its service port for the entry nodes. Nodes without an address cannot be chosen as an exit. Cascades must not lead back to their entry node.':
+    'Укажите для каждого выходного узла IP-адрес или домен и откройте его служебный порт для входных узлов. Узел без адреса нельзя выбрать как выход. Каскады не должны вести обратно к своему входному узлу.',
   'Exit nodes': 'Выходные узлы',
   'Exit pinned': 'Выход закреплён',
   Exits: 'Выходы',

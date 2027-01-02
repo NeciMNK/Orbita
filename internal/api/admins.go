@@ -105,7 +105,8 @@ func checkAdminScope(role auth.Role, nodeIDs []string) error {
 // AddAdmin creates an account from the environment and returns its ID. An empty totpSecret
 // disables the second factor. The account is not stored; see CreateAdmin for those that are.
 func (s *MemoryStore) AddAdmin(username, password string, role auth.Role, totpSecret string) (string, error) {
-	if !validName(username, maxUsernameLength) {
+	// Not validName: a name that older versions accepted must not keep the panel from starting.
+	if !printableName(username, maxUsernameLength) {
 		return "", errors.New("invalid admin username")
 	}
 	if !role.Valid() {
@@ -164,7 +165,7 @@ func (s *MemoryStore) Admins() []AdminInfo {
 func (s *MemoryStore) CreateAdmin(in NewAdmin, actor Actor) (AdminInfo, error) {
 	in.AllowedNodeIDs = sortedSet(in.AllowedNodeIDs)
 	if !validName(in.Username, maxUsernameLength) {
-		return AdminInfo{}, fmt.Errorf("%w: username must be 1-%d printable characters without surrounding spaces", errInvalidAdmin, maxUsernameLength)
+		return AdminInfo{}, fmt.Errorf("%w: username must be 1-%d printable characters without surrounding spaces, < or >", errInvalidAdmin, maxUsernameLength)
 	}
 	if err := checkAdminScope(in.Role, in.AllowedNodeIDs); err != nil {
 		return AdminInfo{}, err

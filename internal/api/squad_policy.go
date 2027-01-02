@@ -355,7 +355,7 @@ func (s *server) readSquad(w http.ResponseWriter, r *http.Request, base Squad) (
 	}
 	if !validName(req.Name, maxUsernameLength) {
 		s.writeError(w, http.StatusBadRequest,
-			fmt.Sprintf("name must be 1-%d printable characters without surrounding spaces", maxUsernameLength))
+			fmt.Sprintf("name must be 1-%d printable characters without surrounding spaces, < or >", maxUsernameLength))
 		return Squad{}, nil, false
 	}
 	presetID, valid := optionalID(req.RoutingPresetID)

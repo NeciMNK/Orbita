@@ -68,15 +68,15 @@ func TestFreeGateModes(t *testing.T) {
 		lacks    string
 	}{
 		{gate: GateNone},
-		{GateAdminApproval, 1, []string{"was sent to the administrator"}, "deposit"},
-		{GateDeposit, 0, []string{"2.00 EUR", "deducted from your first paid purchase"}, "approv"},
-		{GateEither, 1, []string{"was sent to the administrator", "2.00 EUR", "deducted from your first paid purchase"}, "\x00"},
+		{GateAdminApproval, 1, []string{"отправлена администратору"}, "депозит"},
+		{GateDeposit, 0, []string{"2.00 EUR", "зачтена при первой оплате"}, "одобр"},
+		{GateEither, 1, []string{"отправлена администратору", "2.00 EUR", "зачтена при первой оплате"}, "\x00"},
 	} {
 		t.Run(tt.gate, func(t *testing.T) {
 			a := newTestAPI(t)
 			a.setGate(tt.gate)
 			// Nobody is asked to wait or to pay for a plan that does not exist.
-			if text := a.start(42, ""); !strings.Contains(text, "no free plan") || len(a.requests()) != 0 {
+			if text := a.start(42, ""); !strings.Contains(text, "бесплатного тарифа нет") || len(a.requests()) != 0 {
 				t.Errorf("without a plan: %q", text)
 			}
 			a.addPlans("")
@@ -142,7 +142,7 @@ func TestFreeRequestDecisions(t *testing.T) {
 	a.setGate(GateAdminApproval)
 	a.start(42, code)
 	a.start(43, "")
-	if text := a.start(44, code); !strings.Contains(text, "not valid") {
+	if text := a.start(44, code); !strings.Contains(text, "недействителен") {
 		t.Errorf("an invite code was used twice: %q", text)
 	}
 	list := a.requests()
@@ -181,7 +181,7 @@ func TestFreeRequestDecisions(t *testing.T) {
 		}
 	}
 	a.lastAudit("free_request.reject")
-	if text := a.start(43, ""); !strings.Contains(text, "declined") || len(a.requests()) != 2 {
+	if text := a.start(43, ""); !strings.Contains(text, "отклонил") || len(a.requests()) != 2 {
 		t.Errorf("a rejected user can ask again: %q", text)
 	}
 	if got := call[approval](a, "POST", "/billing/free-requests/"+list[0].ID+"/approve", "", http.StatusOK); got.User.TelegramID != 43 {
@@ -195,7 +195,7 @@ func TestFreeRequestDecisions(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.wantError("POST", approve, "", http.StatusConflict)
-	if text := a.start(42, ""); !strings.Contains(text, "already used") {
+	if text := a.start(42, ""); !strings.Contains(text, "уже использовали") {
 		t.Errorf("after the deletion: %q", text)
 	}
 }
@@ -209,7 +209,7 @@ func TestPendingRequestsAreBounded(t *testing.T) {
 		a.store.freeRequests = append(a.store.freeRequests, FreePlanRequest{ID: newUUID(), TelegramID: int64(1000 + i), Status: RequestPending})
 	}
 	a.store.mu.Unlock()
-	if text := a.start(42, ""); !strings.Contains(text, "too many") || len(a.store.FreePlanRequests()) != maxPendingRequests {
+	if text := a.start(42, ""); !strings.Contains(text, "слишком много заявок") || len(a.store.FreePlanRequests()) != maxPendingRequests {
 		t.Errorf("unexpected answer: %q", text)
 	}
 }

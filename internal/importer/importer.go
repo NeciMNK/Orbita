@@ -77,9 +77,9 @@ func Decode(r io.Reader) (Bundle, error) {
 func (u User) validate() string {
 	switch {
 	case u.Username == "" || !utf8.ValidString(u.Username) || utf8.RuneCountInString(u.Username) > maxUsernameLength ||
-		strings.TrimSpace(u.Username) != u.Username ||
+		strings.TrimSpace(u.Username) != u.Username || strings.ContainsAny(u.Username, "<>") ||
 		strings.ContainsFunc(u.Username, func(r rune) bool { return !unicode.IsPrint(r) }):
-		return fmt.Sprintf("username must be 1-%d printable characters without surrounding spaces", maxUsernameLength)
+		return fmt.Sprintf("username must be 1-%d printable characters without surrounding spaces, < or >", maxUsernameLength)
 	case !uuidPattern.MatchString(u.VLESSUUID):
 		return "vless_uuid is not a UUID"
 	case !tokenPattern.MatchString(u.SubToken):

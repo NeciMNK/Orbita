@@ -67,7 +67,7 @@ import { navigate, useHash } from '../hooks/useHash';
 import { canWrite, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
 import type { Translate } from '../i18n';
-import { isFQDN, nameRules } from '../validation';
+import { isFQDN, nameRules, plainNameRules } from '../validation';
 
 // Limits enforced by the API.
 const MAX_CASCADE_EXITS = 16;
@@ -201,7 +201,7 @@ function CascadeModal({ nodes, usedEntries, onClose, onCreated }: CascadeModalPr
       onCancel={onClose}
     >
       <Form<CreateCascadeRequest> form={form} layout="vertical" onFinish={(values) => void submit(values)}>
-        <Form.Item name="name" label={t('Name')} rules={nameRules(t, t('Name'))}>
+        <Form.Item name="name" label={t('Name')} rules={plainNameRules(t, t('Name'))}>
           <Input autoFocus autoComplete="off" />
         </Form.Item>
         <Form.Item
@@ -490,6 +490,14 @@ function CascadesTab({ writable }: { writable: boolean }) {
           </Button>
         }
       >
+        {/* Otherwise an admin would wonder why a new node is missing among the exits. */}
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          title={t('Exit nodes need an address that the entry nodes can reach')}
+          description={t('Give every exit node an IP address or a domain name, and open its service port for the entry nodes. Nodes without an address cannot be chosen as an exit. Cascades must not lead back to their entry node.')}
+        />
         <Table<Cascade>
           rowKey="id"
           columns={cascadeColumns}

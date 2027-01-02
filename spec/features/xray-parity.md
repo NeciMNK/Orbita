@@ -31,7 +31,7 @@ All options live in `transport_params.server`. Options of another transport are 
 
 - Clash also leaves out Trojan without TLS, which it cannot express.
 - mKCP runs over UDP: allowlist relays refuse it, and Nginx cannot front it. `grpc` and `httpupgrade` inbounds keep their own port next to Nginx, too.
-- **mKCP compatibility:** recent Xray versions refuse a config with `kcpSettings.header` or `kcpSettings.seed` (replaced by `finalmask`). Both are therefore left out unless set to something other than the default. The UI warns about it.
+- **mKCP compatibility:** recent Xray versions refuse a config with `kcpSettings.header` or `kcpSettings.seed` (replaced by `finalmask`). Both are therefore left out unless set to something other than the default. The UI warns about it and generates a seed only on request.
 
 ## 4. Sniffing
 

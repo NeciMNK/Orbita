@@ -12,7 +12,7 @@ interface RelayFieldsProps {
   nodes: ClusterNode[];
 }
 
-/** Relay node, decoy host, DNS references and standby domains. Use it inside of a form. */
+/** Relay node, main direct server ("decoy host" in the API), DNS references and standby domains. Use it inside of a form. */
 export function RelayFields({ hosts, nodes }: RelayFieldsProps) {
   const { t } = useI18n();
   const form = Form.useFormInstance();
@@ -44,8 +44,8 @@ export function RelayFields({ hosts, nodes }: RelayFieldsProps) {
         <Col xs={24} sm={12}>
           <Form.Item
             name="decoy_host_id"
-            label={t('Decoy host')}
-            extra={t('Direct host that carries traffic while it is reachable')}
+            label={t('Main direct server (while it is not blocked)')}
+            extra={t('Normal traffic goes directly through this server while it is reachable. It switches to relays only when the server is blocked, and returns afterwards.')}
           >
             <Select
               allowClear

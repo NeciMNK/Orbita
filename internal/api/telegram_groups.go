@@ -49,7 +49,7 @@ func (b *TelegramBackend) StartBroadcast(_ context.Context, adminID int64, group
 // SetReminder implements tgbot.Backend.
 func (b *TelegramBackend) SetReminder(_ context.Context, telegramID int64, days int) error {
 	if err := checkRemindDays(days); err != nil {
-		return tgbot.UserError(fmt.Sprintf("Choose a number of days between 0 and %d.", maxRemindDays))
+		return tgbot.UserError(fmt.Sprintf("Укажите число дней от 0 до %d.", maxRemindDays))
 	}
 	s := b.store
 	s.mu.Lock()
@@ -59,7 +59,7 @@ func (b *TelegramBackend) SetReminder(_ context.Context, telegramID int64, days 
 		return err
 	}
 	if policy := s.policyFor(u.ID); days > 0 && (policy.HideBilling || policy.UnlimitedWhileMember) {
-		return tgbot.UserError("You do not have to pay, so there is nothing to remind you of.")
+		return tgbot.UserError("Вам не нужно платить, поэтому напоминать не о чем.")
 	}
 	u.RemindDaysBefore = &days
 	s.record("user.remind_days", "user", u.ID, telegramActor(telegramID), map[string]any{"days": days})
@@ -91,7 +91,7 @@ func (b *TelegramBackend) AnswerPinOutage(_ context.Context, telegramID int64, r
 		return err
 	}
 	if err := s.answerPinOutage(u, ref, switchNow, telegramActor(telegramID)); errors.Is(err, errPinOver) {
-		return tgbot.UserError("Your server is available again, so nothing needs to be changed.")
+		return tgbot.UserError("Ваш сервер снова доступен, ничего менять не нужно.")
 	} else if err != nil {
 		return err
 	}

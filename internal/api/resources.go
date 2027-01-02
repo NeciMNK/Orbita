@@ -123,7 +123,7 @@ func (s *server) updateSubSettings(w http.ResponseWriter, r *http.Request) {
 		!strings.ContainsFunc(settings.AnnounceText, func(r rune) bool { return r != '\n' && !unicode.IsPrint(r) })
 	problem := ""
 	switch {
-	case !validName(settings.ProfileTitle, maxTitleLength):
+	case !printableName(settings.ProfileTitle, maxTitleLength):
 		problem = fmt.Sprintf("profile_title must be 1-%d printable characters without surrounding spaces", maxTitleLength)
 	case !announceOK:
 		problem = fmt.Sprintf("announce_text must be at most %d printable characters", maxAnnounceLength)
@@ -194,7 +194,7 @@ func (s *server) readPreset(w http.ResponseWriter, r *http.Request) (RoutingPres
 	}
 	if !validName(preset.Name, maxUsernameLength) {
 		s.writeError(w, http.StatusBadRequest,
-			fmt.Sprintf("name must be 1-%d printable characters without surrounding spaces", maxUsernameLength))
+			fmt.Sprintf("name must be 1-%d printable characters without surrounding spaces, < or >", maxUsernameLength))
 		return RoutingPreset{}, false
 	}
 	rules, err := preset.rules().Normalize()
@@ -450,7 +450,7 @@ func (req createHostRequest) host(registry *protocol.Registry) (Host, error) {
 	h.DecoyHostID, decoyOK = optionalID(req.DecoyHostID)
 	switch {
 	case !validName(h.Name, maxUsernameLength):
-		return Host{}, fmt.Errorf("name must be 1-%d printable characters without surrounding spaces", maxUsernameLength)
+		return Host{}, fmt.Errorf("name must be 1-%d printable characters without surrounding spaces, < or >", maxUsernameLength)
 	case h.IsWhitelistRelay && !protocol.IsFQDN(h.Domain):
 		return Host{}, errors.New("domain of an allowlist relay must be a fully qualified domain name, not an IP address")
 	case !domainOK:

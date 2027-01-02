@@ -44,7 +44,7 @@
     - **User buttons:** «Ссылка подписки» (URL to copy), «QR-код» (PNG of the URL, sent as a separate photo), «Выбор сервера ИИ» (lists available countries/nodes, lets user pin/unpin their AI-only exit directly from Telegram!), «Пригласить друга», «В кредит» and «Напоминания» (both hidden when `hide_billing == true`), «Обновить» (reads the account again and edits the card in place), «Помощь».
     - **Admin buttons (for `AdminIDs`):** «Рассылка», «Продлить клиента», «Статус нод».
     - The QR code uses byte mode, versions 1–6, level L (ISO/IEC 18004), so the URL may have at most 134 bytes.
-  - Preserve full outage prompt (`PromptPinOutage`: "Ждать" / "Переключиться на время") when a user's AI-pinned node goes down.
+  - Preserve full outage prompt (`PromptPinOutage`: "Подождать" / "Переключить пока") when a user's AI-pinned node goes down.
 
 ## 6. Full User Editing & Free Plan Settings UX (`internal/api`, `UsersPage.tsx`, `LedgerPage.tsx`)
 

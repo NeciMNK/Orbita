@@ -236,16 +236,16 @@ func TestCommands(t *testing.T) {
 	say(userID, "/start@OrbitaBot")
 	telegram.wantAnswer("42: 👤 tg")
 	say(userID, "/status")
-	telegram.wantAnswer("Status: active")
+	telegram.wantAnswer("Статус: 🟢 активна", "осталось 4 GiB из 5 GiB", "Срок: бессрочно")
 	say(userID, "/credit")
-	telegram.wantAnswer("extended")
+	telegram.wantAnswer("Подписка продлена")
 	say(userID, "/credit")
 	telegram.wantAnswer("42: next credit in 30 days")
 	say(userID, "/unknown")
-	telegram.wantAnswer("Commands:")
+	telegram.wantAnswer("Команды:")
 
 	say(userID, "/extend bob 7")
-	telegram.wantAnswer("administrators only")
+	telegram.wantAnswer("только администраторам")
 	if backend.extended != "" {
 		t.Fatal("a user without admin rights extended somebody")
 	}
@@ -257,15 +257,15 @@ func TestCommands(t *testing.T) {
 		}
 	}
 	say(adminID, "/extend Bob Smith -7")
-	telegram.wantAnswer("Bob Smith: -7 days")
+	telegram.wantAnswer("Bob Smith: -7 дн.")
 	if backend.extended != "1 Bob Smith -7" {
 		t.Errorf("got %q", backend.extended)
 	}
 	// The user from /start above is on the perpetual free plan; the admin and the user see the paid term.
 	say(adminID, "/extend tg 30")
-	telegram.wantAnswer("1: tg: +30 days", "used, unlimited", "Expires: 2030-01-31")
+	telegram.wantAnswer("1: tg: +30 дн.", "использовано 1 GiB, без ограничений", "Срок: до 2030-01-31")
 	say(userID, "/status")
-	telegram.wantAnswer("42: ", "Expires: 2030-01-31")
+	telegram.wantAnswer("42: ", "Срок: до 2030-01-31")
 
 	telegram.mu.Lock()
 	defer telegram.mu.Unlock()
@@ -285,7 +285,7 @@ func TestHiddenBilling(t *testing.T) {
 	}}, baseURL: server.URL})
 	for i, text := range []string{"/help", "/unknown"} {
 		telegram.pending <- messageUpdate(2*i+1, "private", userID, text)
-		if got := <-telegram.sent; !strings.Contains(got, "/invite") || strings.Contains(got, "/credit") || strings.Contains(got, "/remind") || strings.Contains(got, "pay") {
+		if got := <-telegram.sent; !strings.Contains(got, "/invite") || strings.Contains(got, "/credit") || strings.Contains(got, "/remind") || strings.Contains(strings.ToLower(got), "оплат") {
 			t.Errorf("%s of a user who does not pay: %q", text, got)
 		}
 		telegram.pending <- messageUpdate(2*i+2, "private", adminID, text)
@@ -299,7 +299,7 @@ func TestInternalErrorsAreHidden(t *testing.T) {
 	defer server.Close()
 	startBot(t, Options{Backend: &fakeBackend{}, baseURL: server.URL})
 	telegram.pending <- messageUpdate(1, "private", userID, "/invite")
-	telegram.wantAnswer("Something went wrong")
+	telegram.wantAnswer("Что-то пошло не так")
 }
 
 func TestIgnoresGroupsAndPlainText(t *testing.T) {

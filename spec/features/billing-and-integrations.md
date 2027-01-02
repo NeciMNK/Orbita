@@ -40,6 +40,9 @@
 - `/status`: status, remaining traffic, expiry. `/credit`: see section 1. `/invite`: a single-use code, valid 7 days, at most 5 open codes per account.
 - `/extend <user> <days>`: only for the IDs in `ORBITA_TG_ADMIN_IDS`. As with `POST /api/v1/users/{id}/extend`, positive days move a user from the free plan to a paid term that starts now. The plan, speed tier and groups from before a downgrade return, and the traffic limit of the free plan ends. Disabled users stay disabled.
 
+- All texts for users are in Russian, including refusals and reminders.
+- «Как подключить» (`m:guide`, for users with an account): recommended apps for iOS, Android, Windows and macOS and three steps (install the app, add the link or scan the QR code, connect). The screens of the link and the QR code mention it.
+
 ## 4. Import
 
 - Bundle: `{"version": 1, "users": [...]}`. User: `username`, `vless_uuid`, `sub_token`, `status` (default `active`), `expire_at` (null = never), `traffic_limit_bytes`, `traffic_used_bytes`, `is_free_plan`, `is_trusted`, `is_friend`, `is_non_paying`, `grace_days`, `telegram_id` (0 = none). Unknown fields are an error: a misspelled `expire_at` would otherwise create a user who never expires.

@@ -12,7 +12,7 @@ import type { Host, Squad, UpdateUserRequest, User } from '../api/client';
 import { formatBytes } from '../format';
 import { useI18n } from '../i18n';
 import type { Translate } from '../i18n';
-import { isHttpsLink, nameRules } from '../validation';
+import { isHttpsLink, plainNameRules } from '../validation';
 import { HostSelect } from './HostSelect';
 
 // Limits enforced by the API.
@@ -194,7 +194,7 @@ export function UserEditModal({ user, squads, hosts, onClose, onChanged }: UserE
   const general = (
     <Row gutter={16}>
       <Col xs={24} md={12}>
-        <Form.Item name="username" label={t('Username')} rules={nameRules(t, t('Username'))}>
+        <Form.Item name="username" label={t('Username')} rules={plainNameRules(t, t('Username'))}>
           <Input autoComplete="off" />
         </Form.Item>
       </Col>

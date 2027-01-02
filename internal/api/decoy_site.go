@@ -57,7 +57,7 @@ type DecoySite struct {
 }
 
 func (d DecoySite) valid() bool {
-	return validName(d.Filename, maxDecoyNameLength) && d.SizeBytes > 0 && sha256Pattern.MatchString(d.SHA256)
+	return printableName(d.Filename, maxDecoyNameLength) && d.SizeBytes > 0 && sha256Pattern.MatchString(d.SHA256)
 }
 
 // decoyPath returns the path of the archive, or "" if the state is only kept in memory.
@@ -237,7 +237,7 @@ func readDecoyForm(form *multipart.Reader) (filename string, data []byte, err er
 		// Some browsers of the past sent whole paths. FileName only removes those of this system.
 		filename = part.FileName()
 		filename = filename[strings.LastIndexAny(filename, `/\`)+1:]
-		if !validName(filename, maxDecoyNameLength) {
+		if !printableName(filename, maxDecoyNameLength) {
 			return "", nil, fmt.Errorf("the file name must have 1-%d printable characters", maxDecoyNameLength)
 		}
 		lower := strings.ToLower(filename)

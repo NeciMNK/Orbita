@@ -45,7 +45,7 @@ import {
   scalarError,
 } from '../schema/jsonSchema';
 import type { JsonSchema } from '../schema/jsonSchema';
-import { isFQDN, isIPAddress, nameRules, textRule } from '../validation';
+import { isFQDN, isIPAddress, plainNameRules, textRule } from '../validation';
 import { CodeBlock } from './CodeBlock';
 import { PostQuantumFields } from './PostQuantumFields';
 import { RealityTargetField } from './RealityTargetField';
@@ -170,7 +170,9 @@ function generatedFields(schema: JsonSchema, keys: GeneratedKeys, parts: KeyPart
   return fields;
 }
 
-const ALL_PARTS: KeyPart[] = ['port', 'secret', 'path', 'service_name', 'seed', 'reality', 'short_ids', 'spider_x'];
+// What is filled in without being asked for. The mKCP seed is missing on purpose: Xray 26.3.27 and
+// later refuse a config with a seed, so it is generated only if the admin presses its button.
+const DEFAULT_PARTS: KeyPart[] = ['port', 'secret', 'path', 'service_name', 'reality', 'short_ids', 'spider_x'];
 const REALITY_PARTS: KeyPart[] = ['reality', 'short_ids', 'spider_x'];
 
 interface ConnectionWizardModalProps {
@@ -280,7 +282,7 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
     // Replaces the whole object, so that nothing of the previous protocol stays behind.
     form.setFieldValue('inbound', initialInbound(driver.settings_schema));
     setKeys(undefined);
-    void regenerate(ALL_PARTS);
+    void regenerate(DEFAULT_PARTS);
     return () => {
       generation.current++;
     };
@@ -415,7 +417,7 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
           </Form.Item>
         </Col>
       </Row>
-      <Form.Item name="name" label={t('Remark')} extra={t('Shown to users')} rules={nameRules(t, t('Remark'))}>
+      <Form.Item name="name" label={t('Remark')} extra={t('Shown to users')} rules={plainNameRules(t, t('Remark'))}>
         <Input autoFocus autoComplete="off" />
       </Form.Item>
       <Row gutter={16}>
@@ -721,7 +723,7 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
             title={t('mKCP runs over UDP and works only with Xray clients')}
             description={t('Sing-box and Clash subscriptions leave this connection out. Xray 26 and later may refuse a seed or header type, and the node then keeps its old configuration. If its Xray is that new, clear the seed and choose the header type none.')}
           />
-          <Form.Item label={t('mKCP seed')} extra={t('Obfuscation password. Clients receive it with the subscription')}>
+          <Form.Item label={t('mKCP seed')} extra={t('Optional obfuscation password. Leave it empty for nodes with Xray 26.3.27 or later. Clients receive it with the subscription')}>
             <Space.Compact style={{ width: '100%' }}>
               <Form.Item
                 name={['inbound', 'transport_params', 'server', 'seed']}

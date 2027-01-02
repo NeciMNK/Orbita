@@ -1,7 +1,7 @@
 package tgbot
 
 // This file draws the menu of /start and /menu: a home screen with a summary of the account, and
-// the screens behind its buttons. Every screen is the same message, edited in place, so that a chat
+// the screens behind its buttons, among them a guide for people who connect for the first time. Every screen is the same message, edited in place, so that a chat
 // does not fill up with old keyboards. Only the QR code is a message of its own, as a text message
 // cannot become a photo.
 //
@@ -61,6 +61,7 @@ func menuKeys(account *Account, admin bool) [][]button {
 	var keys [][]button
 	if account != nil {
 		keys = append(keys, []button{{"🔗 Ссылка подписки", "m:sub"}, {"📷 QR-код", "m:qr"}},
+			[]button{{"📱 Как подключить", "m:guide"}},
 			[]button{{"🤖 Выбор сервера ИИ", "m:ai"}, {"🎁 Пригласить друга", "m:invite"}})
 		if !account.HideBilling {
 			keys = append(keys, []button{{"💳 В кредит", "m:credit"}, {"🔔 Напоминания", "m:remind"}})
@@ -119,6 +120,8 @@ func (b *Bot) pressMenu(ctx context.Context, sender int64, data string) (answer,
 	switch screen {
 	case "sub", "qr":
 		return linkScreen(account, screen == "qr")
+	case "guide":
+		return guideScreen(), nil
 	case "help":
 		return answer{text: helpText(account.HideBilling), keys: backKeys()}, nil
 	case "credit":
@@ -129,6 +132,34 @@ func (b *Bot) pressMenu(ctx context.Context, sender int64, data string) (answer,
 	return answer{}, errors.New("unexpected menu button")
 }
 
+// guideText explains the first connection. Apps without a link are named by the store only: a
+// wrong address would send beginners to an impostor.
+const guideText = `📱 Как подключить
+
+1. Установите приложение:
+• iPhone и iPad – Happ или v2rayTUN (App Store)
+• Android – Happ, v2rayTUN или Hiddify (Google Play)
+• Windows – Happ, Hiddify или Clash Verge
+• macOS – Happ, Hiddify или Clash Verge
+
+2. Скопируйте ссылку подписки и добавьте её в приложение из буфера обмена. Или отсканируйте QR-код в приложении.
+
+3. Нажмите «Подключить» и разрешите создать VPN-подключение, если телефон или компьютер об этом спросит.
+
+Где скачать:
+Happ: https://www.happ.su/main
+Hiddify: https://github.com/hiddify/hiddify-app/releases
+Clash Verge: https://github.com/clash-verge-rev/clash-verge-rev/releases`
+
+// guideScreen is the guide with the buttons that its second step needs. It contains no link of
+// the user, so that it can be forwarded safely.
+func guideScreen() answer {
+	return answer{text: guideText, keys: append([][]button{{{"🔗 Ссылка подписки", "m:sub"}, {"📷 QR-код", "m:qr"}}}, backKeys()...)}
+}
+
+// guideHint leads from the link to the guide.
+const guideHint = "\n\nНет приложения? Откройте «Как подключить» в меню."
+
 // linkScreen shows the subscription link, as text to copy or as a QR code. The link is a
 // credential, so account must be that of the person who asks.
 func linkScreen(account Account, asQR bool) (answer, error) {
@@ -137,13 +168,13 @@ func linkScreen(account Account, asQR bool) (answer, error) {
 		return answer{}, UserError("Ссылку на подписку можно получить у администратора.")
 	}
 	if !asQR {
-		return answer{text: "Ваша личная ссылка, не передавайте её никому. Нажмите, чтобы скопировать:\n\n" + link, code: link, keys: backKeys()}, nil
+		return answer{text: "Ваша личная ссылка, не передавайте её никому. Нажмите, чтобы скопировать:\n\n" + link + guideHint, code: link, keys: backKeys()}, nil
 	}
 	image, err := qrPNG(link)
 	if err != nil {
 		return answer{}, err
 	}
-	return answer{text: "QR-код вашей личной ссылки, не передавайте его никому. Отсканируйте его в приложении.", photo: image}, nil
+	return answer{text: "QR-код вашей личной ссылки, не передавайте его никому. Отсканируйте его в приложении." + guideHint, photo: image}, nil
 }
 
 // creditScreen asks before it takes the credit, as there is only one per 30 days.
@@ -240,7 +271,7 @@ func (b *Bot) pressExit(ctx context.Context, sender int64, ref string) (answer, 
 // contains; see takeExtend.
 func (b *Bot) startExtend(sender int64) (answer, error) {
 	if !b.isAdmin(sender) {
-		return answer{}, UserError("This command is for administrators only.")
+		return answer{}, errAdminOnly
 	}
 	delete(b.broadcasts, sender) // two questions at once would make the next message ambiguous
 	b.extending[sender] = b.now()
@@ -268,7 +299,7 @@ func (b *Bot) takeExtend(ctx context.Context, sender int64, text string) (answer
 
 func (b *Bot) nodeScreen(ctx context.Context, sender int64) (answer, error) {
 	if !b.isAdmin(sender) {
-		return answer{}, UserError("This command is for administrators only.")
+		return answer{}, errAdminOnly
 	}
 	nodes, err := b.opts.Backend.NodeStatuses(ctx)
 	if err != nil {
@@ -297,15 +328,34 @@ func (b *Bot) nodeScreen(ctx context.Context, sender int64) (answer, error) {
 	}, nil
 }
 
+// statusText returns the name of an account status, or the status itself if it is unknown.
+func statusText(status string) string {
+	switch status {
+	case "active":
+		return "🟢 активна"
+	case "disabled":
+		return "⛔ отключена"
+	case "expired":
+		return "🔴 истекла"
+	case "limited":
+		return "🟠 трафик исчерпан"
+	}
+	return status
+}
+
+// expiryText returns the end of a term; nil means that there is none.
+func expiryText(expireAt *time.Time) string {
+	if expireAt == nil {
+		return "бессрочно"
+	}
+	return "до " + expireAt.UTC().Format(timeFormat)
+}
+
 // homeCard is the summary on the home screen. It contains neither the link, which would stay
 // visible in the chat, nor the connections, which would bury the summary.
 func homeCard(a Account, now time.Time) string {
-	status := map[string]string{
-		"active": "🟢 активна", "disabled": "⛔ отключена", "expired": "🔴 истекла", "limited": "🟠 трафик исчерпан",
-	}[a.Status]
+	status := statusText(a.Status)
 	switch {
-	case status == "":
-		status = a.Status
 	case a.Status != "active" || a.HideBilling: // a grace period or plan is about payments
 	case a.FreePlan:
 		status = "🆓 бесплатный тариф"
@@ -317,11 +367,7 @@ func homeCard(a Account, now time.Time) string {
 	if a.TrafficLimitBytes > 0 {
 		traffic = formatBytes(a.TrafficUsedBytes) + " из " + formatBytes(a.TrafficLimitBytes)
 	}
-	expiry := "бессрочно"
-	if a.ExpireAt != nil {
-		expiry = "до " + a.ExpireAt.UTC().Format(timeFormat)
-	}
-	return fmt.Sprintf("👤 %s\nСтатус: %s\nТрафик: %s\nСрок: %s", a.Username, status, traffic, expiry)
+	return fmt.Sprintf("👤 %s\nСтатус: %s\nТрафик: %s\nСрок: %s", a.Username, status, traffic, expiryText(a.ExpireAt))
 }
 
 // flag returns the emoji of a country, which consists of two regional indicator symbols, or an
