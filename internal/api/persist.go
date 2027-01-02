@@ -110,6 +110,8 @@ type stateDocument struct {
 	TrafficHistory []billing.UserTrafficPeriod `json:"traffic_history"`
 	Alerts         *alerts.Config              `json:"alerts"`
 	EdgeProxy      *edgeproxy.Settings         `json:"edge_proxy"`
+	// TelegramBot is missing in files of older versions.
+	TelegramBot *telegramRecord `json:"telegram_bot,omitempty"`
 	// Paths is missing in files of older versions, which then get those of the environment.
 	Paths *PathSettings `json:"paths"`
 	// DNSProvisioning includes the API token, which API responses leave out.
@@ -203,7 +205,10 @@ type billingRecord struct {
 	Credits        map[string]time.Time `json:"credits"` // by user ID
 	FreePlanClaims []int64              `json:"free_plan_claims"`
 	FreeRequests   []FreePlanRequest    `json:"free_requests"` // oldest first; missing in older files
-	Settings       BillingSettings      `json:"settings"`
+	// PendingPayments and Hosters are missing in older files. Hosters contains credentials.
+	PendingPayments []PendingPayment          `json:"pending_payments,omitempty"`
+	Hosters         []billing.HosterConnector `json:"hosters,omitempty"`
+	Settings        BillingSettings           `json:"settings"`
 	// TrafficPeriod is the month of the current counters. Without it, a panel that was off at
 	// the end of a month would miss the reset.
 	TrafficPeriod string                    `json:"traffic_period"`
@@ -397,6 +402,9 @@ func (s *MemoryStore) restore(doc *stateDocument) error {
 	if err := s.ledger.RestoreServers(doc.Billing.ServerCosts); err != nil {
 		return err
 	}
+	if err := s.ledger.RestoreHosters(doc.Billing.Hosters); err != nil {
+		return err
+	}
 	s.credit.Restore(doc.Billing.Credits)
 	s.freePlans.Restore(doc.Billing.FreePlanClaims)
 	if err := s.traffic.Restore(doc.TrafficHistory); err != nil {
@@ -413,6 +421,20 @@ func (s *MemoryStore) restore(doc *stateDocument) error {
 		}
 	}
 	s.freeRequests = doc.Billing.FreeRequests
+	for _, p := range doc.Billing.PendingPayments {
+		if p.ID == "" || (p.UserID == "") == (p.TelegramID == 0) {
+			return fmt.Errorf("pending payment %q is invalid", p.ID)
+		}
+	}
+	s.pendingPayments = doc.Billing.PendingPayments
+	if doc.TelegramBot != nil {
+		settings, err := doc.TelegramBot.Settings.normalize()
+		if err != nil {
+			return fmt.Errorf("telegram_bot: %w", err)
+		}
+		s.telegram = settings
+		maps.Copy(s.telegramLangs, doc.TelegramBot.UserLanguages)
+	}
 	maps.Copy(s.downgraded, doc.Billing.Downgraded)
 	if doc.Billing.ReferralSettings != nil {
 		referrals, err := doc.Billing.ReferralSettings.Normalize()
@@ -566,6 +588,8 @@ func (s *MemoryStore) collect(doc *stateDocument) {
 	doc.Billing.Credits, doc.Billing.FreePlanClaims = s.credit.Export(), s.freePlans.Export()
 	doc.Billing.Settings, doc.Billing.TrafficPeriod = s.billingSettings, s.trafficPeriod
 	doc.Billing.FreeRequests = append([]FreePlanRequest{}, s.freeRequests...)
+	doc.Billing.PendingPayments, doc.Billing.Hosters = append([]PendingPayment{}, s.pendingPayments...), s.ledger.Hosters()
+	doc.TelegramBot = &telegramRecord{Settings: s.telegram, UserLanguages: maps.Clone(s.telegramLangs)}
 	doc.Billing.Downgraded = maps.Clone(s.downgraded)
 	referrals := s.referrals
 	doc.Billing.ReferralSettings, doc.Billing.ReferralEvents = &referrals, append([]billing.ReferralEvent{}, s.referralEvents...)

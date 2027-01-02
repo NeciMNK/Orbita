@@ -1892,6 +1892,39 @@ paths:
                 $ref: "#/components/schemas/ReferralSettings"
         "400":
           $ref: "#/components/responses/BadRequest"
+  /settings/telegram:
+    get:
+      summary: Get the settings of the Telegram bot
+      description: The token and the admins of the bot are set in the environment and not part of the answer.
+      operationId: getTelegramSettings
+      responses:
+        "200":
+          description: Current settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TelegramSettings"
+    put:
+      summary: Change the settings of the Telegram bot (owner)
+      description: Missing fields stay unchanged. A running bot follows at once.
+      operationId: updateTelegramSettings
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateTelegramSettingsRequest"
+      responses:
+        "200":
+          description: Saved settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TelegramSettings"
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /referrals/stats:
     get:
       summary: Get the results of the referral program (owner and operator)
@@ -2639,6 +2672,191 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /billing/pending-payments:
+    get:
+      summary: List the payments and deposits that wait for a confirmation, oldest first
+      operationId: listPendingPayments
+      responses:
+        "200":
+          description: Pending payments
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PendingPayment"
+    post:
+      summary: Announce a payment that an admin has to confirm (owner and operator)
+      description: |
+        For payment pages without an automatic confirmation. Books nothing yet. The admins of the Telegram
+        bot get a message with buttons to confirm or reject it. At most 1000 payments can be pending.
+      operationId: createPendingPayment
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePendingPaymentRequest"
+      responses:
+        "201":
+          description: Pending payment
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PendingPayment"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          description: The `external_ref` is known already, or too many payments are pending
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /billing/pending-payments/{id}/approve:
+    post:
+      summary: Confirm a pending payment or deposit (owner and operator)
+      description: |
+        Books it like `createPayment` or `createFreeDeposit`. After an error it is still pending.
+      operationId: approvePendingPayment
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          description: Booked payment
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PendingPaymentResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The `external_ref` was booked meanwhile, or the free plan was already used
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /billing/pending-payments/{id}/reject:
+    post:
+      summary: Remove a pending payment or deposit without booking it (owner and operator)
+      operationId: rejectPendingPayment
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          $ref: "#/components/responses/Status"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /billing/hoster-drivers:
+    get:
+      summary: List the drivers for APIs of hosting providers
+      operationId: listHosterDrivers
+      responses:
+        "200":
+          description: Drivers
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/HosterDriver"
+  /billing/hosters:
+    get:
+      summary: List the hoster connectors without their credentials
+      operationId: listHosters
+      responses:
+        "200":
+          description: Connectors in creation order
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/HosterConnector"
+    post:
+      summary: Add a hoster connector (owner and operator)
+      operationId: createHoster
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HosterConnectorRequest"
+      responses:
+        "201":
+          description: Created connector
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HosterConnector"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /billing/hosters/{id}:
+    put:
+      summary: Replace the settings of a hoster connector (owner and operator)
+      description: |
+        Without `api_token`, and for extra headers with the value `***`, the stored credentials are kept.
+        They have to be entered again if the driver or the host of `endpoint_url` changes, so that nobody
+        can have a stored token sent to another server.
+      operationId: updateHoster
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/HosterConnectorRequest"
+      responses:
+        "200":
+          description: Changed connector
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HosterConnector"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      summary: Delete a hoster connector (owner and operator)
+      description: Expenses that were booked stay in the ledger.
+      operationId: deleteHoster
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          $ref: "#/components/responses/Status"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /billing/hosters/{id}/sync:
+    post:
+      summary: Ask a hosting provider now (owner and operator)
+      description: |
+        Updates the balance and the linked server, and books each reported cost once as an expense. The
+        answer is also 200 if the provider fails; `last_status` and `last_error` then say why.
+      operationId: syncHoster
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+        - $ref: "#/components/parameters/ResourceID"
+      responses:
+        "200":
+          description: Result of the sync
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HosterSyncReport"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /billing/free-deposit:
     post:
       summary: Confirm a verification deposit and issue the free plan (owner and operator)
@@ -3976,6 +4194,253 @@ components:
             last_term_months:
               type: integer
               description: Months of the latest payment; 0 before the first one
+    TelegramSettings:
+      type: object
+      required: [enabled_languages, default_language]
+      properties:
+        enabled_languages:
+          type: array
+          minItems: 1
+          description: With a single language, users are not asked
+          items:
+            type: string
+            enum: [ru, en]
+        default_language:
+          type: string
+          enum: [ru, en]
+          description: Language of users who have not chosen one; must be enabled
+    UpdateTelegramSettingsRequest:
+      type: object
+      properties:
+        enabled_languages:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [ru, en]
+        default_language:
+          type: string
+          enum: [ru, en]
+    CreatePendingPaymentRequest:
+      type: object
+      required: [user_id, amount_cents, currency]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        plan_id:
+          type: string
+          description: Empty or left out, it is the plan of the user
+        amount_cents:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 100000000000
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+        days:
+          type: integer
+          minimum: 0
+          maximum: 3650
+          description: 0 means as many as the amount buys
+        note:
+          type: string
+          maxLength: 500
+        external_ref:
+          type: string
+          maxLength: 128
+          description: ID of the payment at its provider; generated if left out
+    PendingPayment:
+      type: object
+      required: [id, user_id, telegram_id, plan_id, amount_cents, currency, days, note, external_ref, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          description: Empty for a verification deposit, whose payer has no account yet
+        telegram_id:
+          type: integer
+          format: int64
+          description: Who pays the verification deposit; 0 for a payment
+        plan_id:
+          type: string
+        amount_cents:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        days:
+          type: integer
+        note:
+          type: string
+          description: For a deposit the Telegram name, which its owner can choose freely
+        external_ref:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+    PendingPaymentResult:
+      type: object
+      required: [entry, user]
+      properties:
+        entry:
+          $ref: "#/components/schemas/LedgerEntry"
+        user:
+          type: object
+          description: As in `User` but without what follows from squads
+          additionalProperties: true
+    HosterDriver:
+      type: object
+      required: [id, name, description]
+      properties:
+        id:
+          type: string
+          enum: [hetzner, digitalocean, vultr, custom_http]
+        name:
+          type: string
+        description:
+          type: string
+    HosterConfig:
+      type: object
+      description: |
+        Except for `api_token` and `default_currency`, the fields only matter for `custom_http`. Paths are
+        separated by dots, and a number selects an item of a list, such as `data.items.0.price`.
+      properties:
+        api_token:
+          type: string
+          maxLength: 4096
+          writeOnly: true
+          description: With `auth_type` `basic` it is `user:password`
+        endpoint_url:
+          type: string
+          description: https:// URL on a public address, without credentials
+        http_method:
+          type: string
+          enum: [GET, POST, ""]
+          description: Empty means GET. POST sends an empty JSON object
+        auth_type:
+          type: string
+          enum: [bearer, header, query, basic, none, ""]
+          description: Empty means bearer
+        auth_header_name:
+          type: string
+          description: For `header`; empty means X-API-Key
+        auth_query_param:
+          type: string
+          description: For `query`; empty means api_key
+        extra_headers:
+          type: object
+          nullable: true
+          maxProperties: 20
+          description: Answers contain `***` instead of the values
+          additionalProperties:
+            type: string
+        balance_path:
+          type: string
+        currency_path:
+          type: string
+        default_currency:
+          type: string
+          description: Used without `currency_path` or if the answer has no currency. For `hetzner` the currency of the account; empty means EUR
+        amount_path:
+          type: string
+          description: Cost of a renewal. Needs `invoice_id_path` or `next_due_path`
+        next_due_path:
+          type: string
+          description: Next payment as YYYY-MM-DD or RFC 3339
+        invoice_id_path:
+          type: string
+          description: Identifies the cost, so that it is booked once
+        amount_unit:
+          type: string
+          enum: [major, minor, ""]
+          description: major is 12.50, minor is 1250. Empty means major
+    HosterConnectorRequest:
+      type: object
+      required: [name, driver, config]
+      properties:
+        name:
+          type: string
+          maxLength: 64
+        driver:
+          type: string
+          enum: [hetzner, digitalocean, vultr, custom_http]
+        enabled:
+          type: boolean
+          description: Whether it is synced in the background
+        linked_server_id:
+          type: string
+          description: ID of a server cost whose next payment follows the provider, or empty
+        sync_interval_hours:
+          type: integer
+          minimum: 0
+          maximum: 720
+          description: 0 means only on request
+        config:
+          $ref: "#/components/schemas/HosterConfig"
+    HosterConnector:
+      allOf:
+        - $ref: "#/components/schemas/HosterConnectorRequest"
+        - type: object
+          required: [id, has_token, last_sync_at, last_status, last_error, last_balance_cents, currency]
+          properties:
+            id:
+              type: string
+              format: uuid
+            has_token:
+              type: boolean
+            last_sync_at:
+              type: string
+              format: date-time
+              nullable: true
+            last_status:
+              type: string
+              enum: [ok, error, ""]
+              description: Empty before the first sync
+            last_error:
+              type: string
+            last_balance_cents:
+              type: integer
+              format: int64
+              nullable: true
+              description: Money left at the provider, negative if something is owed; null if it is not known
+            currency:
+              type: string
+              description: Of the balance; empty before the first successful sync
+    HosterInvoice:
+      type: object
+      required: [external_ref, server_name, amount_cents, next_due_date]
+      properties:
+        external_ref:
+          type: string
+        server_name:
+          type: string
+        amount_cents:
+          type: integer
+          format: int64
+          description: 0 if it is not known
+        next_due_date:
+          type: string
+          description: YYYY-MM-DD or empty
+    HosterSyncReport:
+      type: object
+      required: [connector, invoices, recorded]
+      properties:
+        connector:
+          $ref: "#/components/schemas/HosterConnector"
+        invoices:
+          type: array
+          description: Everything that the provider reports
+          items:
+            $ref: "#/components/schemas/HosterInvoice"
+        recorded:
+          type: array
+          description: New expenses only
+          items:
+            $ref: "#/components/schemas/LedgerEntry"
     ServerTotal:
       type: object
       required: [currency, monthly_cents]

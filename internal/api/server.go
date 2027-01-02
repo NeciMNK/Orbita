@@ -88,6 +88,9 @@ type Options struct {
 	Proxy *netproxy.Manager
 	// Bridge may be nil; the status of the egress bridge is then always off. The caller runs it.
 	Bridge *netproxy.Bridge
+	// HosterClient reaches the APIs of hosting providers. If it is nil, one is used that refuses
+	// internal addresses; only tests need another.
+	HosterClient *http.Client
 	// Backups may be nil; the backup routes then do not exist. The caller runs its schedule
 	// and closes it.
 	Backups *backup.Manager
@@ -213,6 +216,8 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("PUT /api/v1/billing/settings", require(auth.PermWrite, s.updateBillingSettings))
 	mux.Handle("GET /api/v1/settings/referrals", require(auth.PermSettings, s.getReferralSettings))
 	mux.Handle("PUT /api/v1/settings/referrals", require(auth.PermSettings, s.updateReferralSettings))
+	mux.Handle("GET /api/v1/settings/telegram", require(auth.PermRead, s.getTelegramSettings))
+	mux.Handle("PUT /api/v1/settings/telegram", require(auth.PermSettings, s.updateTelegramSettings))
 	// PermWrite and not PermRead, as earnings of users are no business of viewers.
 	mux.Handle("GET /api/v1/referrals/stats", require(auth.PermWrite, s.getReferralStats))
 	mux.Handle("POST /api/v1/billing/payments", require(auth.PermWrite, s.createPayment))
@@ -220,6 +225,16 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("POST /api/v1/billing/free-requests/{id}/approve", require(auth.PermWrite, s.approveFreeRequest))
 	mux.Handle("POST /api/v1/billing/free-requests/{id}/reject", require(auth.PermWrite, s.rejectFreeRequest))
 	mux.Handle("POST /api/v1/billing/free-deposit", require(auth.PermWrite, s.createFreeDeposit))
+	mux.Handle("GET /api/v1/billing/pending-payments", require(auth.PermRead, s.listPendingPayments))
+	mux.Handle("POST /api/v1/billing/pending-payments", require(auth.PermWrite, s.createPendingPayment))
+	mux.Handle("POST /api/v1/billing/pending-payments/{id}/approve", require(auth.PermWrite, s.approvePendingPayment))
+	mux.Handle("POST /api/v1/billing/pending-payments/{id}/reject", require(auth.PermWrite, s.rejectPendingPayment))
+	mux.Handle("GET /api/v1/billing/hoster-drivers", require(auth.PermRead, s.listHosterDrivers))
+	mux.Handle("GET /api/v1/billing/hosters", require(auth.PermRead, s.listHosters))
+	mux.Handle("POST /api/v1/billing/hosters", require(auth.PermWrite, s.createHoster))
+	mux.Handle("PUT /api/v1/billing/hosters/{id}", require(auth.PermWrite, s.updateHoster))
+	mux.Handle("DELETE /api/v1/billing/hosters/{id}", require(auth.PermWrite, s.deleteHoster))
+	mux.Handle("POST /api/v1/billing/hosters/{id}/sync", require(auth.PermWrite, s.syncHoster))
 	mux.Handle("POST /api/v1/billing/downgrade-expired", require(auth.PermWrite, s.downgradeExpired))
 	mux.Handle("GET /api/v1/alerts/config", require(auth.PermRead, s.getAlertConfig))
 	mux.Handle("PUT /api/v1/alerts/config", require(auth.PermAlerts, s.updateAlertConfig))
@@ -582,11 +597,11 @@ func (s *server) requireJSON(w http.ResponseWriter, r *http.Request) bool {
 
 func (s *server) writeStoreError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, errNotFound), errors.Is(err, billing.ErrPlanNotFound), errors.Is(err, billing.ErrServerNotFound), errors.Is(err, webhooks.ErrNotFound),
+	case errors.Is(err, errNotFound), errors.Is(err, billing.ErrPlanNotFound), errors.Is(err, billing.ErrServerNotFound), errors.Is(err, billing.ErrHosterNotFound), errors.Is(err, webhooks.ErrNotFound),
 		errors.Is(err, acme.ErrNotFound), errors.Is(err, backup.ErrNotFound):
 		s.writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, errConflict), errors.Is(err, errOwnAdmin), errors.Is(err, errEnvAdmin), errors.Is(err, billing.ErrNameTaken), errors.Is(err, billing.ErrDuplicateRef),
-		errors.Is(err, billing.ErrFreePlanUsed), errors.Is(err, errDecided), errors.Is(err, webhooks.ErrTooMany),
+		errors.Is(err, billing.ErrFreePlanUsed), errors.Is(err, errDecided), errors.Is(err, errTooManyPending), errors.Is(err, webhooks.ErrTooMany),
 		errors.Is(err, acme.ErrBusy), errors.Is(err, acme.ErrTooMany):
 		s.writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errInvalidReference), errors.Is(err, errCascadeCycle), errors.Is(err, errInvalidAdmin), errors.Is(err, errInvalidUser),

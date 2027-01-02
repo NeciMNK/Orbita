@@ -62,13 +62,14 @@ orbita/
 ├── internal/
 │   ├── api/             # HTTP router, handlers & access policy
 │   ├── auth/            # Password hashing, TOTP, sessions, CSRF, rate limiting & RBAC
-│   ├── billing/         # Plans, ledger, credit, free-plan & referral rules
+│   ├── billing/         # Plans, ledger, credit, free-plan & referral rules, hosting provider APIs
 │   ├── cluster/         # Leader election among masters
 │   ├── config/          # Environment & file configuration
 │   ├── db/              # sqlc-generated PostgreSQL access layer
 │   ├── dns/             # Automatic host names of nodes
 │   ├── homenet/         # Home networks, access rules & tunnel configuration
 │   ├── importer/        # User import that keeps UUIDs & subscription tokens
+│   ├── netguard/        # Address rules against server-side request forgery
 │   ├── nodecontrol/     # Master-side node hub & node-side sync agent
 │   ├── pki/             # Cluster CA & mTLS configuration
 │   ├── ports/           # Cross-package interfaces (DNS, Notifier, Cache, Metrics)

@@ -8,8 +8,10 @@
 // quote.go computes what a term costs including the surcharge of a speed tier,
 // referrals.go holds the levels and rates of the referral program,
 // servers.go keeps the recurring costs of servers, and traffic.go the traffic of past months.
+// hoster_api.go reads balances and costs from hosting providers, and hosters.go books them.
 //
-// Boundaries: the package knows users only by their ID, never changes an account and
-// does not talk to payment providers. It keeps its state in memory; internal/api stores
-// it through the Export and Restore methods. See spec/features/billing-and-integrations.md.
+// Boundaries: the package knows users only by their ID, never changes an account and does not talk
+// to payment providers. Its only network access is reading from hosting providers. It keeps its state
+// in memory; internal/api stores it through the Export and Restore methods. See
+// spec/features/billing-and-integrations.md.
 package billing

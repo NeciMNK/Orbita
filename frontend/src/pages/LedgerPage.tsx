@@ -43,6 +43,7 @@ import type {
 import { ClientPaymentModal } from '../components/ClientPaymentModal';
 import { DeleteButton } from '../components/DeleteButton';
 import { FreePlanCard } from '../components/FreePlanCard';
+import { HosterConnectorsCard } from '../components/HosterConnectorsCard';
 import { LoadError } from '../components/LoadError';
 import { ReferralCard } from '../components/ReferralCard';
 import { ServerCostsCard } from '../components/ServerCostsCard';
@@ -267,6 +268,8 @@ export function LedgerPage() {
   const [confirmingPayment, setConfirmingPayment] = useState(false);
   // Raised by everything that can grant a referral reward.
   const [referralRevision, setReferralRevision] = useState(0);
+  // A sync can move the next payment of a server, so the card above has to load again.
+  const [costRevision, setCostRevision] = useState(0);
 
   const monthlyServers = (currency: string) =>
     ledger.data?.monthly_server_costs.find((item) => item.currency === currency)?.monthly_cents ?? 0;
@@ -399,7 +402,14 @@ export function LedgerPage() {
           />
         </Flex>
       </Card>
-      <ServerCostsCard writable={writable} onChanged={ledger.reload} />
+      <ServerCostsCard key={costRevision} writable={writable} onChanged={ledger.reload} />
+      <HosterConnectorsCard
+        writable={writable}
+        onSynced={() => {
+          ledger.reload();
+          setCostRevision((n) => n + 1);
+        }}
+      />
       <FreePlanCard
         plans={plans}
         tiers={tiers.data ?? []}

@@ -20,20 +20,20 @@ type Reminder struct {
 
 // remind implements "/remind <days>".
 func (b *Bot) remind(ctx context.Context, sender int64, args string) (string, error) {
-	days := 0
+	t, days := b.texts(ctx, sender), 0
 	if !strings.EqualFold(args, "off") {
 		var err error
 		if days, err = strconv.Atoi(args); err != nil {
-			return "", UserError("Формат: /remind <дни>, например /remind 3. Чтобы отключить напоминания, отправьте /remind 0.")
+			return "", UserError(t.RemindFormat)
 		}
 	}
 	if err := b.opts.Backend.SetReminder(ctx, sender, days); err != nil {
 		return "", err
 	}
 	if days == 0 {
-		return "Напоминания об оплате выключены.", nil
+		return t.RemindOff, nil
 	}
-	return fmt.Sprintf("Напомню об оплате за %d дн. до окончания подписки.", days), nil
+	return fmt.Sprintf(t.RemindSet, days), nil
 }
 
 // RunReminders sends due payment reminders until ctx ends. It may run next to Run.
@@ -55,9 +55,7 @@ func (b *Bot) sendReminders(ctx context.Context) {
 		return
 	}
 	for _, r := range due {
-		err := b.SendText(ctx, r.TelegramID, fmt.Sprintf(
-			"Ваша подписка действует до %s. Оплатите её вовремя, чтобы не остаться без доступа.\n\n/status – состояние подписки, /remind – настройка напоминаний.",
-			r.ExpireAt.UTC().Format(timeFormat)))
+		err := b.SendText(ctx, r.TelegramID, fmt.Sprintf(b.texts(ctx, r.TelegramID).ReminderDue, r.ExpireAt.UTC().Format(timeFormat)))
 		if err != nil {
 			b.opts.Logger.Warn("send payment reminder", "telegram_id", r.TelegramID, "error", err)
 			if !permanent(err) {

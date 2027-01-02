@@ -481,6 +481,13 @@ func netAmount(paid int64, net *int64) (int64, error) {
 // verification deposit or referral rewards, as if it had been paid now. The credit stays for a later payment where it would have no effect: if the
 // caller names the days, the currency differs, or the user never expires.
 func (s *MemoryStore) CreatePayment(p Payment, actor Actor) (PaymentResult, error) {
+	s.mu.Lock()
+	defer s.unlock()
+	return s.bookPayment(p, actor)
+}
+
+// bookPayment requires s.mu to be held for writing.
+func (s *MemoryStore) bookPayment(p Payment, actor Actor) (PaymentResult, error) {
 	if !billing.ValidRef(p.ExternalRef) {
 		return PaymentResult{}, fmt.Errorf("%w: external_ref must be 1-128 printable ASCII characters without spaces", billing.ErrInvalid)
 	}
@@ -488,8 +495,6 @@ func (s *MemoryStore) CreatePayment(p Payment, actor Actor) (PaymentResult, erro
 	if err != nil {
 		return PaymentResult{}, err
 	}
-	s.mu.Lock()
-	defer s.unlock()
 	u := s.find(p.UserID)
 	if u == nil {
 		return PaymentResult{}, fmt.Errorf("%w: user_id does not exist", errInvalidReference)

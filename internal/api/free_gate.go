@@ -170,6 +170,7 @@ func (s *MemoryStore) issueFreePlan(telegramID int64, actor Actor, details map[s
 	}
 	s.publishUser(webhooks.EventUserCreated, u, nil)
 	s.settleRequest(u, actor)
+	s.dropPending(func(p PendingPayment) bool { return p.TelegramID == telegramID })
 	return u, nil
 }
 
@@ -197,17 +198,16 @@ func (s *MemoryStore) decide(r *FreePlanRequest, status string, actor Actor) {
 // tells the user how to get the plan. inviteCode is valid or empty. It requires s.mu to be held for
 // writing.
 func (s *MemoryStore) gateFreePlan(telegramID int64, name, inviteCode string) error {
-	settings := s.billingSettings
-	deposit := fmt.Sprintf("проверочный депозит %s. Вся сумма будет зачтена при первой оплате",
-		formatCents(settings.FreePlanDepositCents, settings.FreePlanDepositCurrency))
+	settings, t := s.billingSettings, s.texts(telegramID)
+	deposit := formatCents(settings.FreePlanDepositCents, settings.FreePlanDepositCurrency)
 	if settings.FreePlanGate == GateDeposit {
 		s.claimInvite(inviteCode, telegramID) // the deposit arrives without the code
-		return tgbot.UserError("Чтобы защитить бесплатный тариф от ботов, мы просим внести " + deposit +
-			". Чтобы внести его, обратитесь к администратору, затем снова отправьте /start.")
+		s.expectDeposit(telegramID, name)
+		return tgbot.UserError(fmt.Sprintf(t.GateDeposit, deposit))
 	}
 	orDeposit := ""
 	if settings.takesDeposit() {
-		orDeposit = "\n\nЕсли не хотите ждать, можно внести " + deposit + ". Для этого обратитесь к администратору."
+		orDeposit = fmt.Sprintf(t.GateOrDeposit, deposit)
 	}
 	r := s.request(telegramID)
 	switch {
@@ -219,7 +219,7 @@ func (s *MemoryStore) gateFreePlan(telegramID int64, name, inviteCode string) er
 			}
 		}
 		if pending >= maxPendingRequests {
-			return tgbot.UserError("Сейчас слишком много заявок на рассмотрении. Попробуйте позже." + orDeposit)
+			return tgbot.UserError(t.GateTooMany + orDeposit)
 		}
 		request := FreePlanRequest{
 			ID: newUUID(), TelegramID: telegramID, Note: cleanNote(name), Status: RequestPending, CreatedAt: s.now().UTC(),
@@ -228,12 +228,13 @@ func (s *MemoryStore) gateFreePlan(telegramID int64, name, inviteCode string) er
 		delete(s.invites, inviteCode) // the request has used it up, as an account would
 		s.freeRequests = append(s.freeRequests, request)
 		s.record("free_request.create", "free_request", request.ID, telegramActor(telegramID), map[string]any{"telegram_id": telegramID})
-		return tgbot.UserError("Заявка на бесплатный тариф отправлена администратору. Когда её одобрят, снова отправьте /start." + orDeposit)
+		s.noticePending(request.approval())
+		return tgbot.UserError(t.GateRequested + orDeposit)
 	case r.Status == RequestRejected:
 		// Final for the user, or a bot could ask for ever. An admin can still approve it.
-		return tgbot.UserError("Администратор отклонил вашу заявку на бесплатный тариф." + orDeposit)
+		return tgbot.UserError(t.GateRejected + orDeposit)
 	}
-	return tgbot.UserError("Ваша заявка на бесплатный тариф ждёт решения администратора. Когда её одобрят, снова отправьте /start." + orDeposit)
+	return tgbot.UserError(t.GateWaiting + orDeposit)
 }
 
 // cleanNote makes a Telegram name safe to store and show.
@@ -278,6 +279,11 @@ func (s *MemoryStore) requestByID(id string) (*FreePlanRequest, error) {
 func (s *MemoryStore) ApproveFreeRequest(id string, actor Actor) (User, FreePlanRequest, error) {
 	s.mu.Lock()
 	defer s.unlock()
+	return s.approveRequest(id, actor)
+}
+
+// approveRequest requires s.mu to be held for writing.
+func (s *MemoryStore) approveRequest(id string, actor Actor) (User, FreePlanRequest, error) {
 	r, err := s.requestByID(id)
 	if err != nil {
 		return User{}, FreePlanRequest{}, err
@@ -300,6 +306,11 @@ func (s *MemoryStore) ApproveFreeRequest(id string, actor Actor) (User, FreePlan
 func (s *MemoryStore) RejectFreeRequest(id string, actor Actor) (FreePlanRequest, error) {
 	s.mu.Lock()
 	defer s.unlock()
+	return s.rejectRequest(id, actor)
+}
+
+// rejectRequest requires s.mu to be held for writing.
+func (s *MemoryStore) rejectRequest(id string, actor Actor) (FreePlanRequest, error) {
 	r, err := s.requestByID(id)
 	switch {
 	case err != nil:
@@ -342,6 +353,13 @@ type DepositResult struct {
 // arrived and must not be lost. The amount is not compared with the settings, which may have
 // changed since the user paid.
 func (s *MemoryStore) CreateDeposit(d Deposit, actor Actor) (DepositResult, error) {
+	s.mu.Lock()
+	defer s.unlock()
+	return s.bookDeposit(d, actor)
+}
+
+// bookDeposit requires s.mu to be held for writing.
+func (s *MemoryStore) bookDeposit(d Deposit, actor Actor) (DepositResult, error) {
 	if d.TelegramID <= 0 {
 		return DepositResult{}, fmt.Errorf("%w: telegram_id must be the positive ID of a person", billing.ErrInvalid)
 	}
@@ -349,8 +367,6 @@ func (s *MemoryStore) CreateDeposit(d Deposit, actor Actor) (DepositResult, erro
 	if err != nil {
 		return DepositResult{}, err
 	}
-	s.mu.Lock()
-	defer s.unlock()
 	entry := billing.LedgerEntry{
 		ID: newUUID(), Kind: billing.KindIncome, AmountCents: net, GrossAmountCents: d.AmountCents, Currency: d.Currency,
 		Note: d.Note, CreatedAt: s.now().UTC(), ExternalRef: d.ExternalRef, IsDeposit: true,

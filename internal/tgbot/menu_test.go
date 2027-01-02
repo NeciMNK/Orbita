@@ -83,7 +83,7 @@ func TestHomeCard(t *testing.T) {
 		{"expired free plan", Account{Status: "expired", FreePlan: true, ExpireAt: &earlier}, "Статус: 🔴 истекла"},
 	} {
 		tt.account.Username = "tg"
-		if got := homeCard(tt.account, now); !strings.HasPrefix(got, "👤 tg\n"+tt.want) {
+		if got := homeCard(&russian, tt.account, now); !strings.HasPrefix(got, "👤 tg\n"+tt.want) {
 			t.Errorf("%s: got %s", tt.name, got)
 		}
 	}

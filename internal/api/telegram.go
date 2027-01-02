@@ -71,7 +71,7 @@ func (b *TelegramBackend) sender(telegramID int64) (*User, error) {
 	if u := b.store.userByTelegram(telegramID); u != nil {
 		return u, nil
 	}
-	return nil, tgbot.UserError("У вас пока нет подписки. Отправьте /start, чтобы получить её.")
+	return nil, tgbot.UserError(b.store.texts(telegramID).NoSubscription)
 }
 
 // Start implements tgbot.Backend.
@@ -86,20 +86,20 @@ func (b *TelegramBackend) Start(_ context.Context, telegramID int64, name, code 
 	if code != "" {
 		inv, ok := s.invites[code]
 		if !ok || !s.now().Before(inv.expiresAt) {
-			return tgbot.Account{}, false, tgbot.UserError("Этот код приглашения недействителен. Проверьте его или отправьте /start без кода.")
+			return tgbot.Account{}, false, tgbot.UserError(s.texts(telegramID).InviteInvalid)
 		}
 		details["invited_by"] = inv.inviterID
 	}
 	// Before the gate: nobody should wait or pay for a plan that they cannot get.
 	if _, _, err := s.checkFreePlan(telegramID); err != nil {
-		return tgbot.Account{}, false, freePlanRefusal(err)
+		return tgbot.Account{}, false, freePlanRefusal(s.texts(telegramID), err)
 	}
 	if s.billingSettings.FreePlanGate != GateNone {
 		return tgbot.Account{}, false, s.gateFreePlan(telegramID, name, code)
 	}
 	u, err := s.issueFreePlan(telegramID, telegramActor(telegramID), details)
 	if err != nil {
-		return tgbot.Account{}, false, freePlanRefusal(err)
+		return tgbot.Account{}, false, freePlanRefusal(s.texts(telegramID), err)
 	}
 	delete(s.invites, code)
 	return b.account(u), true, nil
@@ -107,14 +107,14 @@ func (b *TelegramBackend) Start(_ context.Context, telegramID int64, name, code 
 
 // freePlanRefusal explains to a user why there is no free plan for them. Other errors stay as they
 // are, so that the bot logs them.
-func freePlanRefusal(err error) error {
+func freePlanRefusal(t *tgbot.Texts, err error) error {
 	switch {
 	case errors.Is(err, errNoFreePlan):
-		return tgbot.UserError("Сейчас бесплатного тарифа нет. Обратитесь к администратору.")
+		return tgbot.UserError(t.NoFreePlan)
 	case errors.Is(err, errConflict):
-		return tgbot.UserError("Имя вашего аккаунта уже занято. Обратитесь к администратору.")
+		return tgbot.UserError(t.NameTaken)
 	case errors.Is(err, billing.ErrFreePlanUsed):
-		return tgbot.UserError("Вы уже использовали бесплатный тариф. Обратитесь к администратору.")
+		return tgbot.UserError(t.FreePlanUsed)
 	}
 	return err
 }
@@ -140,22 +140,21 @@ func (b *TelegramBackend) Credit(_ context.Context, telegramID int64) (tgbot.Acc
 		return tgbot.Account{}, err
 	}
 	// Refused before asking the policy, so that a useless request costs no credit.
-	policy := s.policyFor(u.ID)
+	policy, t := s.policyFor(u.ID), s.texts(telegramID)
 	switch {
 	case policy.HideBilling:
-		return tgbot.Account{}, tgbot.UserError("Вам не нужно платить, поэтому кредит не нужен.")
+		return tgbot.Account{}, tgbot.UserError(t.CreditNotNeeded)
 	case u.IsFreePlan:
 		// Otherwise credit would prolong the free plan every month.
-		return tgbot.Account{}, tgbot.UserError("На бесплатном тарифе кредит недоступен.")
+		return tgbot.Account{}, tgbot.UserError(t.CreditFreePlan)
 	case u.Status == StatusDisabled:
-		return tgbot.Account{}, tgbot.UserError("Ваш аккаунт отключён. Обратитесь к администратору.")
+		return tgbot.Account{}, tgbot.UserError(t.AccountDisabled)
 	case u.ExpireAt == nil || policy.UnlimitedWhileMember:
-		return tgbot.Account{}, tgbot.UserError("Ваша подписка бессрочная, поэтому кредит не нужен.")
+		return tgbot.Account{}, tgbot.UserError(t.CreditPerpetual)
 	}
 	next, err := s.credit.Grant(u.ID, s.now())
 	if errors.Is(err, billing.ErrCreditCooldown) {
-		return tgbot.Account{}, tgbot.UserError(fmt.Sprintf(
-			"Кредит можно брать один раз в 30 дней. Следующий будет доступен %s.", next.UTC().Format("2006-01-02 15:04 UTC")))
+		return tgbot.Account{}, tgbot.UserError(fmt.Sprintf(t.CreditCooldown, next.UTC().Format("2006-01-02 15:04 UTC")))
 	} else if err != nil {
 		return tgbot.Account{}, err
 	}
@@ -170,7 +169,7 @@ func (b *TelegramBackend) Extend(_ context.Context, adminID int64, username stri
 	defer s.unlock()
 	i := slices.IndexFunc(s.users, func(u *User) bool { return u.Username == username })
 	if i < 0 {
-		return tgbot.Account{}, tgbot.UserError("Клиента с таким именем нет.")
+		return tgbot.Account{}, tgbot.UserError(s.texts(adminID).ClientUnknown)
 	}
 	s.grantDays(s.users[i], days, telegramActor(adminID)) // ends a free plan, like the REST API
 	return b.account(s.users[i]), nil
@@ -194,8 +193,7 @@ func (b *TelegramBackend) Invite(_ context.Context, telegramID int64) (string, t
 		}
 	}
 	if open >= maxOpenInvites {
-		return "", time.Time{}, tgbot.UserError(fmt.Sprintf(
-			"Неиспользованных кодов приглашения: %d. Подождите, пока один из них используют или он истечёт.", maxOpenInvites))
+		return "", time.Time{}, tgbot.UserError(fmt.Sprintf(s.texts(telegramID).InviteTooMany, maxOpenInvites))
 	}
 	var random [16]byte // 128 bits, so codes cannot be guessed
 	_, _ = rand.Read(random[:])

@@ -257,6 +257,11 @@ func (l *Ledger) DeleteServer(id string) (ServerCost, error) {
 	}
 	removed := l.servers[i]
 	l.servers = slices.Delete(l.servers, i, i+1)
+	for j := range l.hosters {
+		if l.hosters[j].LinkedServerID == id {
+			l.hosters[j].LinkedServerID = ""
+		}
+	}
 	return removed, nil
 }
 

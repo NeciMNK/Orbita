@@ -862,6 +862,15 @@ export interface PaymentResult {
   applied_credit_cents: number;
 }
 
+export type BotLanguage = 'ru' | 'en';
+
+export interface TelegramSettings {
+  /** With a single language, users are not asked. */
+  enabled_languages: BotLanguage[];
+  /** Of users who have not chosen one. */
+  default_language: BotLanguage;
+}
+
 export type FreeRequestStatus = 'pending' | 'approved' | 'rejected';
 
 /** A Telegram user who asks for the free plan. */
@@ -939,6 +948,75 @@ export interface PayServerRequest {
   /** Replaces the calculated price. */
   paid_amount_cents?: number;
   note?: string;
+}
+
+export type HosterDriverID = 'hetzner' | 'digitalocean' | 'vultr' | 'custom_http';
+
+export interface HosterDriver {
+  id: HosterDriverID;
+  name: string;
+  description: string;
+}
+
+/** Except for the token and the default currency, the fields are only used by custom_http. */
+export interface HosterConfig {
+  /** Write-only. Left out, the stored one is kept. */
+  api_token?: string;
+  endpoint_url: string;
+  http_method: 'GET' | 'POST' | '';
+  auth_type: 'bearer' | 'header' | 'query' | 'basic' | 'none' | '';
+  auth_header_name: string;
+  auth_query_param: string;
+  /** Values are read as "***"; sending that back keeps the stored value. */
+  extra_headers: Record<string, string>;
+  /** Paths are dot-separated, such as data.items.0.price. */
+  balance_path: string;
+  currency_path: string;
+  default_currency: string;
+  amount_path: string;
+  next_due_path: string;
+  invoice_id_path: string;
+  amount_unit: 'major' | 'minor' | '';
+}
+
+export interface HosterConnectorRequest {
+  name: string;
+  driver: HosterDriverID;
+  enabled: boolean;
+  /** Server whose next payment follows the provider; may be empty. */
+  linked_server_id: string;
+  /** 0 means only on request. */
+  sync_interval_hours: number;
+  config: Partial<HosterConfig>;
+}
+
+/** An account at a hosting provider. */
+export interface HosterConnector extends Omit<HosterConnectorRequest, 'config'> {
+  id: string;
+  config: Omit<HosterConfig, 'api_token'>;
+  has_token: boolean;
+  last_sync_at: string | null;
+  /** Empty before the first sync. */
+  last_status: 'ok' | 'error' | '';
+  last_error: string;
+  /** Null if the provider does not report it. */
+  last_balance_cents: number | null;
+  currency: string;
+}
+
+export interface HosterInvoice {
+  external_ref: string;
+  server_name: string;
+  /** 0 means unknown. */
+  amount_cents: number;
+  next_due_date: string;
+}
+
+export interface HosterSyncReport {
+  connector: HosterConnector;
+  invoices: HosterInvoice[];
+  /** New expenses only; costs that were booked before are not repeated. */
+  recorded: LedgerEntry[];
 }
 
 export interface LedgerTotal {
@@ -1890,6 +1968,42 @@ export function deleteServerCost(id: string): Promise<StatusResponse> {
 /** Books a payment for a server as an expense and moves its next payment. */
 export function payServerCost(id: string, body: PayServerRequest): Promise<{ server: ServerCost; entry: LedgerEntry }> {
   return post(`/ledger/servers/${encodeURIComponent(id)}/pay`, body);
+}
+
+export function listHosterDrivers(signal?: AbortSignal): Promise<HosterDriver[]> {
+  return get<HosterDriver[]>('/billing/hoster-drivers', signal);
+}
+
+export function listHosters(signal?: AbortSignal): Promise<HosterConnector[]> {
+  return get<HosterConnector[]>('/billing/hosters', signal);
+}
+
+export function createHoster(body: HosterConnectorRequest): Promise<HosterConnector> {
+  return post<HosterConnector>('/billing/hosters', body);
+}
+
+/** Replaces the settings. The token is kept if it is left out and the host stays the same. */
+export function updateHoster(id: string, body: HosterConnectorRequest): Promise<HosterConnector> {
+  return put<HosterConnector>(`/billing/hosters/${encodeURIComponent(id)}`, body);
+}
+
+/** Deletes a connector. Its expenses stay in the ledger. */
+export function deleteHoster(id: string): Promise<StatusResponse> {
+  return remove(`/billing/hosters/${encodeURIComponent(id)}`);
+}
+
+/** Asks the provider now. A failure of the provider is reported in last_status, not as an error. */
+export function syncHoster(id: string): Promise<HosterSyncReport> {
+  return post<HosterSyncReport>(`/billing/hosters/${encodeURIComponent(id)}/sync`, {});
+}
+
+export function getTelegramSettings(signal?: AbortSignal): Promise<TelegramSettings> {
+  return get<TelegramSettings>('/settings/telegram', signal);
+}
+
+/** Owner only. A running bot follows at once. */
+export function updateTelegramSettings(body: TelegramSettings): Promise<TelegramSettings> {
+  return put<TelegramSettings>('/settings/telegram', body);
 }
 
 export function getBillingSettings(signal?: AbortSignal): Promise<BillingSettings> {

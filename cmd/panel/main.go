@@ -36,6 +36,7 @@ import (
 	"github.com/NeciMNK/orbita/internal/api"
 	"github.com/NeciMNK/orbita/internal/auth"
 	"github.com/NeciMNK/orbita/internal/backup"
+	"github.com/NeciMNK/orbita/internal/billing"
 	"github.com/NeciMNK/orbita/internal/cluster"
 	"github.com/NeciMNK/orbita/internal/config"
 	"github.com/NeciMNK/orbita/internal/dns"
@@ -326,6 +327,9 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return wlrelay.NewCloudflare(apiToken, outbound.Client(0))
 	}
 
+	// Not through the outbound proxy, which would hide from the client which address it reaches.
+	hosterClient := billing.NewHosterClient()
+
 	var bot *tgbot.Bot
 	if cfg.TGBotToken != "" {
 		if cfg.SubPublicURL == "" {
@@ -338,6 +342,11 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		}); err != nil {
 			return fmt.Errorf("ORBITA_TG_BOT_TOKEN: %w", err)
 		}
+		store.OnTelegramSettings(func(t api.TelegramSettings) {
+			if err := bot.SetLanguages(t.EnabledLanguages, t.DefaultLanguage); err != nil { // validated by the store
+				logger.Error("set the languages of the Telegram bot", "error", err)
+			}
+		})
 	}
 
 	listener, err := listenPlain(cfg.PanelListenAddr, logger)
@@ -378,6 +387,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			Metrics:         metrics,
 			Restart:         restart,
 			SubPublicURL:    cfg.SubPublicURL,
+			HosterClient:    hosterClient,
 		}))),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -445,6 +455,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		go bot.Run(ctx) // holds no resources and ends with ctx
 		// Without this, the reminders that users choose in the menu would never be sent.
 		go bot.RunReminders(ctx)
+		go store.RunPendingNotices(ctx, bot, logger)
 		logger.Info("Telegram bot started", "admins", len(cfg.TGAdminIDs), "proxy", cfg.TGProxy != nil)
 	}
 	// Started only now, so that a panel which fails to start orders no certificates.
@@ -454,6 +465,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 			return store.PanelEdgeFiles(cfg.NginxHTTPSPort, certificates.List())
 		}, edgeInterval, logger)
 	}
+	go store.RunHosterSync(ctx, hosterClient, logger)
 	go backups.Run(ctx)
 	go updates.Run(ctx) // only looks for releases; installing one takes an owner
 	go func() { serveErr <- subServer.Serve(subListener) }()

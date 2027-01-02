@@ -64,7 +64,7 @@ func TestTextsAreRussian(t *testing.T) {
 		}
 		check("composed", a)
 	}
-	check("outage", pinQuestion("n1", "ref"))
+	check("outage", pinQuestion(TextsFor("ru"), "n1", "ref"))
 	for _, choice := range []string{"wait", "switch"} {
 		a, err := b.pressPin(ctx, userID, choice+":ref")
 		if err != nil {

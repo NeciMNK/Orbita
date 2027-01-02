@@ -30,6 +30,7 @@ import (
 	"github.com/NeciMNK/orbita/internal/routing"
 	"github.com/NeciMNK/orbita/internal/shaper"
 	"github.com/NeciMNK/orbita/internal/subserver"
+	"github.com/NeciMNK/orbita/internal/tgbot"
 	"github.com/NeciMNK/orbita/internal/webhooks"
 )
 
@@ -319,12 +320,17 @@ type MemoryStore struct {
 	// rollTraffic runs for the first time.
 	trafficPeriod   string
 	billingSettings BillingSettings
-	freeRequests    []FreePlanRequest         // in creation order; see free_gate.go
-	referrals       billing.ReferralSettings  // replaced as a whole, so copies may share it
-	referralEvents  []billing.ReferralEvent   // oldest first, bounded; entries never change
-	downgraded      map[string]downgradedUser // by user ID; see downgrade
-	alertConfig     alerts.Config             // replaced as a whole, so copies may share it
-	invites         map[string]invite         // by code
+	freeRequests    []FreePlanRequest           // in creation order; see free_gate.go
+	pendingPayments []PendingPayment            // in creation order; see pending_payments.go
+	onPending       func(tgbot.PendingApproval) // nil until RunPendingNotices; called with mu held, must not block
+	telegram        TelegramSettings            // replaced as a whole, so copies may share it; see telegram_settings.go
+	onTelegram      func(TelegramSettings)      // nil until OnTelegramSettings; called with mu held, must not use the store
+	telegramLangs   map[int64]string            // chosen language by Telegram ID
+	referrals       billing.ReferralSettings    // replaced as a whole, so copies may share it
+	referralEvents  []billing.ReferralEvent     // oldest first, bounded; entries never change
+	downgraded      map[string]downgradedUser   // by user ID; see downgrade
+	alertConfig     alerts.Config               // replaced as a whole, so copies may share it
+	invites         map[string]invite           // by code
 
 	publish   EventSink            // nil until OnEvent is called
 	announced map[string]announced // by user ID; see WatchLifecycle
@@ -350,6 +356,8 @@ func NewMemoryStore() *MemoryStore {
 		}.withDefaults().withAllFormats(),
 		billingSettings: BillingSettings{FreePlanGate: GateNone},
 		referrals:       billing.DefaultReferralSettings(),
+		telegram:        defaultTelegramSettings(),
+		telegramLangs:   make(map[int64]string),
 
 		pinSwitches:   make(map[string]string),
 		downgraded:    make(map[string]downgradedUser),

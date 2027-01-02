@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf16"
 )
@@ -156,7 +157,11 @@ type ReferralBackend interface {
 type Options struct {
 	Token    string  // required; a credential, never log it
 	Backend  Backend // required
-	AdminIDs []int64 // Telegram IDs that may extend users, send broadcasts and see the nodes
+	AdminIDs []int64 // Telegram IDs that may extend users, send broadcasts, decide about payments and see the nodes
+	// EnabledLanguages are the languages that users can choose from, and DefaultLanguage is that of
+	// everybody else; see NormalizeLanguages. They can be changed later with SetLanguages.
+	EnabledLanguages []string
+	DefaultLanguage  string
 	// Proxy carries all requests to Telegram, for servers from which the Bot API is not
 	// reachable. The schemes http, https, socks5 and socks5h are supported. It may
 	// contain credentials, never log it.
@@ -184,6 +189,10 @@ type Bot struct {
 	extending map[int64]time.Time
 	lastSeq   int
 	sending   sync.WaitGroup // broadcasts being sent
+
+	langs atomic.Pointer[languages] // never nil after New
+	// commandsStale asks Run to register the commands again, as their texts or their number changed.
+	commandsStale atomic.Bool
 }
 
 // New returns a bot. It does not contact Telegram yet.
@@ -215,22 +224,34 @@ func New(opts Options) (*Bot, error) {
 			Proxy: http.ProxyURL(opts.Proxy), TLSHandshakeTimeout: sendTimeout, IdleConnTimeout: 90 * time.Second,
 		}
 	}
-	return &Bot{opts: opts, now: time.Now, broadcasts: make(map[int64]*broadcast), extending: make(map[int64]time.Time), client: &http.Client{
+	b := &Bot{opts: opts, now: time.Now, broadcasts: make(map[int64]*broadcast), extending: make(map[int64]time.Time), client: &http.Client{
 		Transport: transport,
 		// The API does not redirect, and the URL contains the token.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}, nil
+	}}
+	return b, b.SetLanguages(opts.EnabledLanguages, opts.DefaultLanguage)
+}
+
+// person is a Telegram account. All names are chosen by its owner.
+type person struct {
+	ID        int64  `json:"id"`
+	IsBot     bool   `json:"is_bot"`
+	Username  string `json:"username"` // may be empty
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+}
+
+// name returns the handle, or else the full name.
+func (p person) name() string {
+	if p.Username != "" {
+		return "@" + p.Username
+	}
+	return strings.TrimSpace(p.FirstName + " " + p.LastName)
 }
 
 // message is the part of a Telegram message that the bot uses.
 type message struct {
-	From *struct {
-		ID        int64  `json:"id"`
-		IsBot     bool   `json:"is_bot"`
-		Username  string `json:"username"` // may be empty
-		FirstName string `json:"first_name"`
-		LastName  string `json:"last_name"`
-	} `json:"from"`
+	From *person `json:"from"`
 	Chat struct {
 		ID   int64  `json:"id"`
 		Type string `json:"type"`
@@ -238,28 +259,24 @@ type message struct {
 	Text string `json:"text"`
 }
 
-// senderName returns the handle of the sender, or else the name. Both are chosen by the sender.
-func (m *message) senderName() string {
-	if m.From.Username != "" {
-		return "@" + m.From.Username
-	}
-	return strings.TrimSpace(m.From.FirstName + " " + m.From.LastName)
+// senderName returns how the sender calls themselves.
+func (m *message) senderName() string { return m.From.name() }
+
+// callbackMessage is the message of a pressed button.
+type callbackMessage struct {
+	ID   int64 `json:"message_id"`
+	Chat struct {
+		ID   int64  `json:"id"`
+		Type string `json:"type"`
+	} `json:"chat"`
 }
 
 // callback is a pressed button.
 type callback struct {
-	ID   string `json:"id"`
-	From struct {
-		ID int64 `json:"id"`
-	} `json:"from"`
-	Message *struct {
-		ID   int64 `json:"message_id"`
-		Chat struct {
-			ID   int64  `json:"id"`
-			Type string `json:"type"`
-		} `json:"chat"`
-	} `json:"message"`
-	Data string `json:"data"`
+	ID      string           `json:"id"`
+	From    person           `json:"from"`
+	Message *callbackMessage `json:"message"`
+	Data    string           `json:"data"`
 }
 
 type update struct {
@@ -347,33 +364,50 @@ func (b *Bot) deleteMessage(ctx context.Context, chatID, messageID int64) error 
 	return b.call(ctx, "deleteMessage", map[string]any{"chat_id": chatID, "message_id": messageID}, nil)
 }
 
-// registerCommands sets the Telegram side-menu quick command list for users and admins.
+// command is an entry of the side menu of Telegram.
+type command struct {
+	Command     string `json:"command"`
+	Description string `json:"description"`
+}
+
+// commands returns the side menu for a person, or the one of everybody else for the ID 0.
+func (b *Bot) commands(t *Texts, telegramID int64) []command {
+	out := []command{{"menu", t.CmdMenu}, {"status", t.CmdStatus}, {"invite", t.CmdInvite}, {"remind", t.CmdRemind}, {"help", t.CmdHelp}}
+	if b.multilingual() {
+		out = append(out, command{"lang", t.CmdLang})
+	}
+	if b.isAdmin(telegramID) {
+		out = append(out, command{"broadcast", t.CmdBroadcast}, command{"traffic", t.CmdTraffic}, command{"extend", t.CmdExtend})
+		if _, ok := b.opts.Backend.(PaymentApprovalBackend); ok {
+			out = append(out, command{"pending", t.CmdPending})
+		}
+		out = append(out, command{"cancel", t.CmdCancel})
+	}
+	return out
+}
+
+// registerCommands sets the side menu for everybody and for each admin.
 func (b *Bot) registerCommands(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
-	userCmds := []map[string]string{
-		{"command": "menu", "description": "Открыть главное меню"},
-		{"command": "status", "description": "Статус и трафик"},
-		{"command": "invite", "description": "Пригласить друга"},
-		{"command": "remind", "description": "Напоминания об оплате"},
-		{"command": "help", "description": "Помощь и инструкция"},
-	}
-	if err := b.call(ctx, "setMyCommands", map[string]any{"commands": userCmds}, nil); err != nil {
+	t := TextsFor(b.langs.Load().def)
+	if err := b.call(ctx, "setMyCommands", map[string]any{"commands": b.commands(t, 0)}, nil); err != nil {
 		b.opts.Logger.Warn("register Telegram user commands", "error", err)
 	}
-	adminCmds := append(slices.Clone(userCmds),
-		map[string]string{"command": "broadcast", "description": "Рассылка (группам или клиенту)"},
-		map[string]string{"command": "traffic", "description": "Трафик клиентов"},
-		map[string]string{"command": "extend", "description": "Продлить клиента"},
-		map[string]string{"command": "cancel", "description": "Отменить текущее действие"},
-	)
 	for _, adminID := range b.opts.AdminIDs {
-		if err := b.call(ctx, "setMyCommands", map[string]any{
-			"commands": adminCmds,
-			"scope":    map[string]any{"type": "chat", "chat_id": adminID},
-		}, nil); err != nil {
-			b.opts.Logger.Warn("register Telegram admin commands", "admin_id", adminID, "error", err)
-		}
+		b.registerChatCommands(ctx, adminID)
+	}
+}
+
+// registerChatCommands sets the side menu of one person in their language.
+func (b *Bot) registerChatCommands(ctx context.Context, telegramID int64) {
+	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
+	defer cancel()
+	if err := b.call(ctx, "setMyCommands", map[string]any{
+		"commands": b.commands(b.texts(ctx, telegramID), telegramID),
+		"scope":    map[string]any{"type": "chat", "chat_id": telegramID},
+	}, nil); err != nil {
+		b.opts.Logger.Warn("register Telegram commands of a chat", "telegram_id", telegramID, "error", err)
 	}
 }
 
@@ -387,10 +421,12 @@ func (b *Bot) SendText(ctx context.Context, telegramID int64, text string) error
 // pauses, so a temporary outage of Telegram or the proxy needs no restart.
 func (b *Bot) Run(ctx context.Context) {
 	defer b.sending.Wait() // ends soon, as ctx has ended as well
-	b.registerCommands(ctx)
 	var offset int64
 	backoff := minBackoff
 	for ctx.Err() == nil {
+		if b.commandsStale.Swap(false) { // also at the start
+			b.registerCommands(ctx)
+		}
 		updates, err := b.poll(ctx, offset)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -466,23 +502,31 @@ func (b *Bot) press(ctx context.Context, c *callback) {
 	var out answer
 	var err error
 	var back [][]button // for an error, so that it does not end the menu
+	t := b.texts(ctx, c.From.ID)
 	switch kind, rest, _ := strings.Cut(c.Data, ":"); kind {
 	case "bc":
 		out, err = b.pressBroadcast(ctx, c.From.ID, rest)
-		back = backKeys()
+		back = backKeys(t)
 	case "pin":
 		out, err = b.pressPin(ctx, c.From.ID, rest)
 	case "m":
 		out, err = b.pressMenu(ctx, c.From.ID, rest)
-		back = backKeys()
+		back = backKeys(t)
 	case "ai":
 		out, err = b.pressExit(ctx, c.From.ID, rest)
-		back = backKeys()
+		back = backKeys(t)
+	case "lang":
+		out, err = b.pressLanguage(ctx, c.From.ID, c.From.name(), rest)
+	case "pay":
+		out, err = b.pressApproval(ctx, c.From.ID, rest)
+		if b.isAdmin(c.From.ID) {
+			back = afterDecision(t)
+		}
 	default:
 		return
 	}
 	if err != nil {
-		out = answer{text: b.explain("button", c.From.ID, err), keys: back}
+		out = answer{text: b.explain(ctx, "button", c.From.ID, err), keys: back}
 	}
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
@@ -501,7 +545,7 @@ func (b *Bot) press(ctx context.Context, c *callback) {
 			return
 		}
 		// Without the photo, the text with the link is still useful; explain logs the reason.
-		out = answer{text: b.explain("photo", c.From.ID, err) + "\n\n" + out.text, code: out.code, keys: back}
+		out = answer{text: b.explain(ctx, "photo", c.From.ID, err) + "\n\n" + out.text, code: out.code, keys: back}
 	}
 	params := out.params(c.Message.Chat.ID)
 	params["message_id"] = c.Message.ID
@@ -510,31 +554,23 @@ func (b *Bot) press(ctx context.Context, c *callback) {
 	}
 }
 
-// errAdminOnly answers everybody else who tries an admin action.
-const errAdminOnly = UserError("Эта команда доступна только администраторам.")
-
 // helpText explains how to use the subscription and contact support, with a brief command summary.
 // Users who do not pay do not see anything about payments; the backend refuses those commands too.
-func helpText(hideBilling bool) string {
-	lines := []string{
-		"❓ Помощь",
-		"",
-		"• Как подключиться: нажмите «📱 Как подключить» — там пошаговая инструкция и ссылки на приложения.",
-		"• Если VPN не подключается или пропал доступ: обновите подписку в приложении (кнопка обновления рядом с профилем).",
-		"• По любым вопросам напишите администратору или в поддержку.",
-		"",
-		"Команды: /menu (меню), /status (трафик и срок), /invite (пригласить друга)",
-	}
+func (b *Bot) helpText(t *Texts, hideBilling bool) string {
+	out := t.Help
 	if !hideBilling {
-		lines = append(lines, "Уведомления и отсрочка: /remind (напоминания), /credit (продлить в кредит)")
+		out += "\n" + t.HelpBilling
 	}
-	return strings.Join(lines, "\n")
+	if b.multilingual() {
+		out += "\n" + t.HelpLang
+	}
+	return out
 }
 
-func helpScreen(hideBilling bool) answer {
+func (b *Bot) helpScreen(t *Texts, hideBilling bool) answer {
 	return answer{
-		text: helpText(hideBilling),
-		keys: append([][]button{{{"📱 Как подключить", "m:guide"}, {"🔗 Подписка", "m:sub"}}}, backKeys()...),
+		text: b.helpText(t, hideBilling),
+		keys: append([][]button{{{t.BtnGuide, "m:guide"}, {t.BtnSub, "m:sub"}}}, backKeys(t)...),
 	}
 }
 
@@ -545,6 +581,7 @@ func (b *Bot) reply(ctx context.Context, sender int64, name, text string) answer
 	args = strings.TrimSpace(args)
 	var out string
 	var err error
+	t := b.texts(ctx, sender)
 	switch strings.ToLower(command) {
 	case "/broadcast":
 		var menu answer
@@ -560,10 +597,10 @@ func (b *Bot) reply(ctx context.Context, sender int64, name, text string) answer
 		delete(b.broadcasts, sender)
 		delete(b.extending, sender)
 		if menu, merr := b.menu(ctx, sender); merr == nil {
-			menu.text = "Отменено.\n\n" + menu.text
+			menu.text = t.Canceled + "\n\n" + menu.text
 			return menu
 		}
-		return answer{text: "Отменено.", keys: backKeys()}
+		return answer{text: t.Canceled, keys: backKeys(t)}
 	case "/remind":
 		if args == "" {
 			var account Account
@@ -576,7 +613,17 @@ func (b *Bot) reply(ctx context.Context, sender int64, name, text string) answer
 		} else {
 			out, err = b.remind(ctx, sender, args)
 		}
+	case "/pending":
+		var scr answer
+		if scr, err = b.pendingScreen(ctx, sender); err == nil {
+			return scr
+		}
+	case "/lang":
+		return b.langCommand(t)
 	case "/start":
+		if _, settled := b.language(ctx, sender); !settled {
+			return b.languageScreen(t, true, args)
+		}
 		var welcome answer
 		if welcome, err = b.start(ctx, sender, name, args); err == nil {
 			return welcome
@@ -589,12 +636,12 @@ func (b *Bot) reply(ctx context.Context, sender int64, name, text string) answer
 	case "/status":
 		var account Account
 		if account, err = b.opts.Backend.Status(ctx, sender); err == nil {
-			out = describe(account)
+			out = describe(t, account)
 		}
 	case "/credit":
 		var account Account
 		if account, err = b.opts.Backend.Credit(ctx, sender); err == nil {
-			out = "Подписка продлена. Пожалуйста, оплатите её позже.\n\n" + describe(account)
+			out = t.CreditDone + "\n\n" + describe(t, account)
 		}
 	case "/invite":
 		out, err = b.invite(ctx, sender)
@@ -603,22 +650,22 @@ func (b *Bot) reply(ctx context.Context, sender int64, name, text string) answer
 	default:
 		// Without an account, or if it cannot be read, the full list does no harm.
 		account, _ := b.opts.Backend.Status(ctx, sender)
-		return helpScreen(account.HideBilling)
+		return b.helpScreen(t, account.HideBilling)
 	}
 	if err != nil {
-		out = b.explain(command, sender, err)
+		out = b.explain(ctx, command, sender, err)
 	}
 	return answer{text: out}
 }
 
 // explain returns the text for a failed action. Only refusals are shown as they are.
-func (b *Bot) explain(action string, sender int64, err error) string {
+func (b *Bot) explain(ctx context.Context, action string, sender int64, err error) string {
 	var refusal UserError
 	if errors.As(err, &refusal) {
 		return refusal.Error()
 	}
 	b.opts.Logger.Error("Telegram command failed", "command", action, "telegram_id", sender, "error", err)
-	return "Что-то пошло не так. Попробуйте ещё раз позже."
+	return b.texts(ctx, sender).Failed
 }
 
 // invite creates an invite code and returns the message to pass on, below the state of the referral
@@ -638,7 +685,7 @@ func (b *Bot) invite(ctx context.Context, sender int64) (string, error) {
 	if summary != "" {
 		summary += "\n\n"
 	}
-	return summary + fmt.Sprintf("Код приглашения для одного человека, действует до %s. Его нужно отправить мне так:\n\n/start %s",
+	return summary + fmt.Sprintf(b.texts(ctx, sender).InviteCode,
 		expiresAt.UTC().Format(timeFormat), code), nil
 }
 
@@ -665,20 +712,21 @@ func (b *Bot) referralText(ctx context.Context, sender int64) string {
 	if account, err := b.opts.Backend.Status(ctx, sender); err != nil || account.HideBilling {
 		return ""
 	}
+	t := b.texts(ctx, sender)
 	level := s.LevelName
 	if level == "" {
-		level = "базовый"
+		level = t.RefBaseLevel
 	}
 	lines := []string{
-		"🎁 Реферальная программа", "", "Ваш уровень: " + level, fmt.Sprintf("Приглашено друзей: %d", s.Referrals),
-		"Бонус за друга: " + formatMoney(s.SignupBonusCents, s.Currency), fmt.Sprintf("Процент от оплат друзей: %d%%", s.RevenueSharePct),
+		t.RefTitle, "", fmt.Sprintf(t.RefLevel, level), fmt.Sprintf(t.RefFriends, s.Referrals),
+		fmt.Sprintf(t.RefBonus, formatMoney(s.SignupBonusCents, s.Currency)), fmt.Sprintf(t.RefShare, s.RevenueSharePct),
 	}
 	if s.MaxDepth > 1 && s.EffectiveSubReferralPct > 0 {
-		lines = append(lines, fmt.Sprintf("+ %d%% от дохода их рефералов (до %d ур.)", s.EffectiveSubReferralPct, s.MaxDepth))
+		lines = append(lines, fmt.Sprintf(t.RefSubShare, s.EffectiveSubReferralPct, s.MaxDepth))
 	}
-	lines = append(lines, "Всего заработано: "+formatMoney(s.EarnedCents, s.Currency))
+	lines = append(lines, fmt.Sprintf(t.RefEarned, formatMoney(s.EarnedCents, s.Currency)))
 	if s.NextLevelName != "" {
-		lines = append(lines, fmt.Sprintf("До уровня «%s» осталось пригласить: %d", s.NextLevelName, s.NextLevelIn))
+		lines = append(lines, fmt.Sprintf(t.RefNext, s.NextLevelName, s.NextLevelIn))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -693,46 +741,47 @@ func (b *Bot) start(ctx context.Context, sender int64, name, code string) (answe
 	if err != nil {
 		return answer{}, err
 	}
-	out := b.home(account, sender)
+	t := b.texts(ctx, sender)
+	out, greeting := b.home(t, account, sender), t.WelcomeBack
 	if created {
-		out.text = "👋 Добро пожаловать! Ваш бесплатный тариф активен.\n\n" + out.text
-	} else {
-		out.text = "👋 С возвращением!\n\n" + out.text
+		greeting = t.WelcomeNew
 	}
+	out.text = greeting + "\n\n" + out.text
 	return out, nil
 }
 
 // extend implements the admin command "/extend <user> <days>".
 func (b *Bot) extend(ctx context.Context, sender int64, args string) (string, error) {
 	// Checked before the arguments, so that others learn nothing about users.
-	if !slices.Contains(b.opts.AdminIDs, sender) {
-		return "", errAdminOnly
+	t := b.texts(ctx, sender)
+	if !b.isAdmin(sender) {
+		return "", UserError(t.AdminOnly)
 	}
 	// The number is the last word, because names may contain spaces.
 	i := strings.LastIndexByte(args, ' ')
 	if i < 0 {
-		return "", UserError("Формат: /extend <имя клиента> <дни>, например /extend ivan 30")
+		return "", UserError(t.ExtendFormat)
 	}
 	username := strings.TrimSpace(args[:i])
 	days, err := strconv.Atoi(args[i+1:])
 	if err != nil || days == 0 || days < -maxExtendDays || days > maxExtendDays {
-		return "", UserError(fmt.Sprintf("Число дней должно быть от -%d до %d и не равно нулю.", maxExtendDays, maxExtendDays))
+		return "", UserError(fmt.Sprintf(t.ExtendRange, maxExtendDays, maxExtendDays))
 	}
 	account, err := b.opts.Backend.Extend(ctx, sender, username, days)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s: %+d дн.\n\n%s", account.Username, days, describe(account)), nil
+	return fmt.Sprintf(t.Extended, account.Username, days, describe(t, account)), nil
 }
 
 // describe formats status, traffic and expiry. It never contains the link, so it is safe
 // to show an admin the account of somebody else.
-func describe(a Account) string {
-	traffic := "использовано " + formatBytes(a.TrafficUsedBytes) + ", без ограничений"
+func describe(t *Texts, a Account) string {
+	traffic := fmt.Sprintf(t.TrafficUsedNoLimit, formatBytes(a.TrafficUsedBytes))
 	if a.TrafficLimitBytes > 0 {
-		traffic = fmt.Sprintf("осталось %s из %s", formatBytes(max(0, a.TrafficLimitBytes-a.TrafficUsedBytes)), formatBytes(a.TrafficLimitBytes))
+		traffic = fmt.Sprintf(t.TrafficLeft, formatBytes(max(0, a.TrafficLimitBytes-a.TrafficUsedBytes)), formatBytes(a.TrafficLimitBytes))
 	}
-	return fmt.Sprintf("Статус: %s\nТрафик: %s\nСрок: %s", statusText(a.Status), traffic, expiryText(a.ExpireAt))
+	return fmt.Sprintf(t.Describe, statusText(t, a.Status), traffic, t.Expiry(a.ExpireAt))
 }
 
 // formatBytes uses binary units, like the web UI.
@@ -767,7 +816,7 @@ func permanent(err error) bool {
 }
 
 // unchanged reports whether Telegram refused an edit because the message already looks like that,
-// for example after the button "Обновить".
+// for example after the refresh button.
 func unchanged(err error) bool {
 	var refusal *apiError
 	return errors.As(err, &refusal) && strings.Contains(refusal.description, "message is not modified")

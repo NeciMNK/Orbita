@@ -92,12 +92,12 @@ func (b *TelegramBackend) setAIExit(telegramID int64, ref string, nodes []nodeco
 		return err
 	}
 	if u.Status == StatusDisabled {
-		return tgbot.UserError("Ваш аккаунт отключён. Обратитесь к администратору.")
+		return tgbot.UserError(s.texts(telegramID).AccountDisabled)
 	}
 	i, actor := s.userPin(u.ID), telegramActor(telegramID)
 	if i >= 0 && !s.fixedExits[i].AIOnly {
 		// There can be only one pin per user, and this one was not made here.
-		return tgbot.UserError("Администратор закрепил за вами сервер для всего трафика, поэтому выбирать не из чего.")
+		return tgbot.UserError(s.texts(telegramID).AIFixedByAdmin)
 	}
 	if ref == "" {
 		if i < 0 {
@@ -113,7 +113,7 @@ func (b *TelegramBackend) setAIExit(telegramID int64, ref string, nodes []nodeco
 	n := slices.IndexFunc(nodes, func(n nodecontrol.Node) bool { return pinRef(n.ID) == ref })
 	// Checked again: the button may be old, or the user may have lost access since.
 	if n < 0 || nodes[n].Status != nodecontrol.StatusOnline || !b.aiExitAllowed(u, nodes[n], known) {
-		return tgbot.UserError("Этот сервер больше недоступен. Выберите другой.")
+		return tgbot.UserError(s.texts(telegramID).AIExitGone)
 	}
 	if i >= 0 && s.fixedExits[i].ExitNodeID == nodes[n].ID {
 		return nil

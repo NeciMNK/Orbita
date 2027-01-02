@@ -233,6 +233,10 @@ func (s *MemoryStore) DeleteUser(id string, actor Actor) error {
 	delete(s.pinSwitches, id)
 	delete(s.downgraded, id)
 	delete(s.announced, id)
+	delete(s.telegramLangs, u.TelegramID)
+	s.dropPending(func(p PendingPayment) bool {
+		return p.UserID == id || p.TelegramID != 0 && p.TelegramID == u.TelegramID
+	})
 	for _, other := range s.users {
 		if other.ReferredByUserID == id {
 			other.ReferredByUserID = "" // nobody is left to reward

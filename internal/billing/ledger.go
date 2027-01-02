@@ -170,11 +170,12 @@ type Ledger struct {
 	// mu guards the fields below. It is a leaf lock: no method calls other code while
 	// holding it, so callers may hold their own lock.
 	mu      sync.RWMutex
-	plans   []Plan           // in creation order
-	entries []LedgerEntry    // in the order of booking
-	totals  map[string]Total // by currency
-	refs    map[string]int   // index in entries by ExternalRef
-	servers []ServerCost     // in creation order; see servers.go
+	plans   []Plan            // in creation order
+	entries []LedgerEntry     // in the order of booking
+	totals  map[string]Total  // by currency
+	refs    map[string]int    // index in entries by ExternalRef
+	servers []ServerCost      // in creation order; see servers.go
+	hosters []HosterConnector // in creation order, with credentials; see hosters.go
 }
 
 // AddPlan stores a valid plan with a unique name. The caller assigns the ID.
