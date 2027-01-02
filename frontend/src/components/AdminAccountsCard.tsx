@@ -23,7 +23,7 @@ const MIN_PASSWORD_LENGTH = 12; // enforced by the API
 const ROLES: Record<Role, { label: MessageKey; color: string; hint: MessageKey }> = {
   owner: { label: 'owner', color: 'gold', hint: 'Full access, including admins and panel settings' },
   operator: { label: 'operator', color: 'blue', hint: 'Manages users, nodes and hosts' },
-  node_admin: { label: 'node_admin', color: 'purple', hint: 'Manages only the selected nodes and the hosts on them' },
+  node_admin: { label: 'node_admin', color: 'purple', hint: 'Manages only the selected nodes and the hosts on them, and can add own nodes' },
   viewer: { label: 'viewer', color: 'default', hint: 'Can only look' },
 };
 

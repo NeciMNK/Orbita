@@ -32,6 +32,7 @@ import (
 	"github.com/NeciMNK/orbita/internal/backup"
 	"github.com/NeciMNK/orbita/internal/billing"
 	"github.com/NeciMNK/orbita/internal/cluster"
+	"github.com/NeciMNK/orbita/internal/dns"
 	"github.com/NeciMNK/orbita/internal/importer"
 	"github.com/NeciMNK/orbita/internal/netproxy"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
@@ -58,6 +59,9 @@ type Options struct {
 	Store    *MemoryStore
 	// DNS may be nil; relay IP swaps then fail with 503.
 	DNS ports.DNSProvider
+	// NodeDNS creates the client that publishes the names of nodes, for the token in the settings. If
+	// it is nil, publishing fails like with a provider that is down.
+	NodeDNS dns.ProviderFactory
 	// Health may be nil; the list of host health is then empty.
 	Health HostHealthSource
 	// Nodes may be nil; the node and topology routes then do not exist.
@@ -130,6 +134,7 @@ type server struct {
 	totpAttempts *auth.RateLimiter
 	scanner      *sniscan.Scanner
 	swapMu       sync.Mutex // keeps DNS updates and their audit entries in order
+	nodeDNSMu    sync.Mutex // held from choosing the name of a node until the node exists
 	mastersMu    sync.Mutex // keeps the coordinator and the stored masters equal
 	started      time.Time  // for the uptime
 }
@@ -250,6 +255,19 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("GET /api/v1/settings/edge-proxy", require(auth.PermRead, s.getEdgeProxy))
 	mux.Handle("PUT /api/v1/settings/edge-proxy", require(auth.PermSettings, s.updateEdgeProxy))
 	mux.Handle("GET /api/v1/settings/edge-proxy/preview", require(auth.PermRead, s.previewEdgeProxy))
+	mux.Handle("GET /api/v1/settings/dns-provisioning", require(auth.PermRead, s.getDNSProvisioning))
+	// Reserved for owners, as it stores a credential for the DNS account.
+	mux.Handle("PUT /api/v1/settings/dns-provisioning", require(auth.PermSettings, s.updateDNSProvisioning))
+	// PermWrite and not PermRead, because viewers have no use for it.
+	mux.Handle("GET /api/v1/settings/decoy-site", scoped(auth.PermWrite, s.getDecoySite))
+	// Reserved for owners, as the files are published on all nodes. Agents download the archive
+	// from the node listener instead; see NewAgentHandler.
+	mux.Handle("POST /api/v1/settings/decoy-site", require(auth.PermSettings, s.uploadDecoySite))
+	mux.Handle("DELETE /api/v1/settings/decoy-site", require(auth.PermSettings, s.deleteDecoySite))
+	// Only IDs and names, which node admins need for access policies.
+	mux.Handle("GET /api/v1/access-directory", scoped(auth.PermWrite, s.getAccessDirectory))
+	// Changes nothing and tells limited admins no more than the next free number.
+	mux.Handle("POST /api/v1/dns/next-subdomain", scoped(auth.PermWrite, s.nextSubdomain))
 	// The tools change nothing, but only those who may create hosts need them, and the scanner
 	// opens connections in the name of the server.
 	mux.Handle("POST /api/v1/tools/generate-keys", scoped(auth.PermWrite, s.generateKeys))
@@ -274,7 +292,7 @@ func NewHandler(opts Options) http.Handler {
 		mux.Handle("PUT /api/v1/nodes/{id}/warp", scoped(auth.PermWrite, s.nodeRoute(s.updateWarp)))
 		mux.Handle("PUT /api/v1/nodes/{id}/access-policy", scoped(auth.PermWrite, s.nodeRoute(s.updateNodeAccess)))
 		mux.Handle("GET /api/v1/nodes", scoped(auth.PermRead, s.listNodes))
-		mux.Handle("POST /api/v1/nodes", require(auth.PermWrite, s.createNode))
+		mux.Handle("POST /api/v1/nodes", scoped(auth.PermWrite, s.createNode))
 		mux.Handle("POST /api/v1/nodes/join-tokens", scoped(auth.PermWrite, s.createJoinToken))
 		mux.Handle("POST /api/v1/nodes/{id}/restore-bundle", require(auth.PermRestoreNode, s.createRestoreBundle))
 		mux.Handle("POST /api/v1/nodes/{id}/probe-peer", scoped(auth.PermWrite, s.nodeRoute(s.probePeer)))

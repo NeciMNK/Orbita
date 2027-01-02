@@ -667,6 +667,59 @@ export const ru = {
   'Some hosts cannot be served by Nginx': 'Nginx не может обслуживать некоторые подключения',
   'Edge Proxy settings saved': 'Настройки Edge Proxy сохранены',
 
+  // ----- Decoy site archive -----
+  'Decoy site archive': 'Архив сайта-прикрытия',
+  'the decoy site': 'сайт-прикрытие',
+  'The uploaded site is deployed automatically to all new and connected nodes whose agent manages Nginx, within about a minute. Visitors who open the server in a browser see it. If nothing is uploaded, this step is skipped and nodes show the built-in page.':
+    'Загруженный сайт автоматически разворачивается на всех новых и подключённых узлах, где агент управляет Nginx, примерно за минуту. Его видят посетители, открывшие сервер в браузере. Если архив не загружен, этот шаг пропускается и узлы показывают встроенную страницу.',
+  'A .tar.gz, .tgz or .zip archive of at most {max} with index.html at the top, not in a subfolder. Links and absolute paths are not allowed.':
+    'Архив .tar.gz, .tgz или .zip размером не более {max}. Файл index.html должен лежать в корне архива, а не во вложенной папке. Ссылки и абсолютные пути запрещены.',
+  'Upload archive': 'Загрузить архив',
+  'Replace archive': 'Заменить архив',
+  'No decoy site is uploaded': 'Сайт-прикрытие не загружен',
+  'The archive is larger than {max}': 'Архив больше {max}',
+  'Decoy site uploaded': 'Сайт-прикрытие загружен',
+  'Nodes keep the site that is already deployed. New nodes show the built-in page.':
+    'На узлах останется уже развёрнутый сайт. Новые узлы покажут встроенную страницу.',
+  'Archive': 'Архив',
+  'Uploaded at': 'Загружен',
+
+  // ----- Automatic subdomains -----
+  'API token is stored. Leave empty to keep it.': 'API-токен сохранён. Оставьте поле пустым, чтобы не менять его.',
+  'Assign a subdomain automatically': 'Автовыпуск поддомена',
+  'Assign by default': 'Выдавать по умолчанию',
+  'Automatic subdomains': 'Автовыпуск поддоменов',
+  'Base domain': 'Базовый домен',
+  'Base domain is required': 'Укажите базовый домен',
+  'DNS records created: {records}': 'Созданы DNS-записи: {records}',
+  'DNS settings saved': 'Настройки DNS сохранены',
+  'Domain of the node': 'Домен узла',
+  'Enter an IPv6 address': 'Введите IPv6-адрес',
+  'For the DNS record. Without an address, create the record yourself.':
+    'Для DNS-записи. Без адреса запись нужно будет создать вручную.',
+  'IPv4 address': 'IPv4-адрес',
+  'IPv6 address': 'IPv6-адрес',
+  'Must contain {n} exactly once': 'Должен содержать {n} ровно один раз',
+  'Needs permission to edit DNS records of the zone. It is stored on the server and never shown again.':
+    'Нужно право на изменение DNS-записей зоны. Хранится на сервере и больше не показывается.',
+  'New nodes get the next free name of their country, such as de-node-1, de-node-2. With a DNS provider, their records are created too.':
+    'Новые узлы получают следующее свободное имя своей страны, например de-node-1, de-node-2. Если указан DNS-провайдер, создаются и DNS-записи.',
+  'New nodes with a country get a name unless you switch it off for the node.':
+    'Новые узлы с указанной страной получают имя, если не отключить это для узла.',
+  'Next name: {name}': 'Следующее имя: {name}',
+  'None (names only)': 'Нет (только имена)',
+  'Proxy through Cloudflare': 'Проксировать через Cloudflare',
+  'Saving without a provider removes the stored API token.': 'При сохранении без провайдера API-токен удаляется.',
+  'Subdomain template': 'Шаблон поддомена',
+  'The node {name} is registered. Only its command is still missing.':
+    'Узел {name} добавлен. Осталось создать команду подключения.',
+  'The node {name} with the domain {domain} is registered. Only its command is still missing.':
+    'Узел {name} с доменом {domain} добавлен. Осталось создать команду подключения.',
+  'Usually off: the proxy passes only HTTP, so most VPN protocols stop working.':
+    'Обычно выключено: прокси пропускает только HTTP, и большинство VPN-протоколов перестаёт работать.',
+  'the DNS settings': 'настройки DNS',
+  '{cc} is the country code, {n} the smallest free number': '{cc} — код страны, {n} — наименьший свободный номер',
+
   // ----- Xray config -----
   'Inbounds of the node': 'Входящие узла',
   'Choose a node': 'Выберите узел',
@@ -1209,7 +1262,8 @@ export const ru = {
     'Пусто — все узлы. Если узлы выбраны, администратор видит только их и подключения на них.',
   'Full access, including admins and panel settings': 'Полный доступ, включая администраторов и настройки панели',
   'Leave empty to keep the current password': 'Оставьте пустым, чтобы не менять пароль',
-  'Manages only the selected nodes and the hosts on them': 'Управляет только выбранными узлами и подключениями на них',
+  'Manages only the selected nodes and the hosts on them, and can add own nodes':
+    'Управляет только выбранными узлами и подключениями на них, может добавлять свои узлы',
   'Manages users, nodes and hosts': 'Управляет клиентами, узлами и подключениями',
   'Saving logs the admin out everywhere.': 'После сохранения администратору придётся войти заново на всех устройствах.',
   'Select at least one node': 'Выберите хотя бы один узел',
@@ -1225,10 +1279,9 @@ export const ru = {
   'Clear all': 'Очистить всё',
   'Empty means no limit': 'Пусто — без ограничений',
   Everyone: 'Все',
+  'users and squads': 'клиенты и группы',
   'It is enough to be selected or to be in a selected squad': 'Достаточно быть в списке клиентов или состоять в выбранной группе',
   'Nobody is selected, so nobody can connect': 'Никто не выбран, поэтому никто не сможет подключиться',
-  'Only admins without a node limit can select users and squads':
-    'Выбирать клиентов и группы могут только администраторы без ограничения по узлам',
   'Only selected': 'Только выбранные',
   'Select all': 'Выбрать всё',
   'Who may connect': 'Кто может подключаться',

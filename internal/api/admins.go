@@ -248,6 +248,41 @@ func (s *MemoryStore) UpdateAdmin(id string, change AdminChange, actor Actor) (A
 	return s.adminInfo(a), nil
 }
 
+// nodeOwner returns the account of a node admin who may get another node. It requires s.mu to be held.
+func (s *MemoryStore) nodeOwner(adminID string) (*admin, error) {
+	i := slices.IndexFunc(s.admins, func(a *admin) bool { return a.id == adminID })
+	switch {
+	case i < 0:
+		return nil, fmt.Errorf("admin %w", errNotFound)
+	case s.admins[i].role != auth.RoleNodeAdmin || s.admins[i].disabled:
+		return nil, fmt.Errorf("%w: only an active node_admin can get nodes of their own", errInvalidAdmin)
+	case len(s.admins[i].allowedNodeIDs) >= maxAdminNodes:
+		return nil, fmt.Errorf("%w: the account already has %d nodes", errInvalidAdmin, maxAdminNodes)
+	}
+	return s.admins[i], nil
+}
+
+// CheckNodeOwner reports whether GrantNode would succeed, to be asked before the node is created.
+func (s *MemoryStore) CheckNodeOwner(adminID string) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, err := s.nodeOwner(adminID)
+	return err
+}
+
+// GrantNode adds a node to those of a node admin. The caller must update the sessions.
+func (s *MemoryStore) GrantNode(adminID, nodeID string, actor Actor) error {
+	s.mu.Lock()
+	defer s.unlock()
+	a, err := s.nodeOwner(adminID)
+	if err != nil {
+		return err
+	}
+	a.allowedNodeIDs = sortedSet(append(slices.Clone(a.allowedNodeIDs), nodeID))
+	s.record("admin.grant_node", "admin", a.id, actor, map[string]any{"username": a.username, "node_id": nodeID})
+	return nil
+}
+
 // DeleteAdmin removes a stored account together with its second factor. The caller must end the
 // sessions.
 func (s *MemoryStore) DeleteAdmin(id string, actor Actor) error {

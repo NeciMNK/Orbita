@@ -28,6 +28,7 @@ Phase 2 carries the protocol as JSON over HTTPS (TLS 1.3, mTLS) instead of gRPC,
 | --- | --- | --- |
 | `POST /node/v1/sync` | `HeartbeatReport{agent_version, applied_config_version, cpu_percent, ram_percent, load_score, online_users, xray_running, config_error}` | `DesiredState{config_version, xray_config?, user_limits?[{user_id, upload_bps, download_bps}]}` |
 | `POST /node/v1/traffic` | `TrafficReport{node_id, boot_id, report_seq, users[{user, uplink_bytes, downlink_bytes}]}` | `TrafficAck{duplicate}` |
+| `GET /api/v1/agent/decoy-site` | none | The archive of the decoy site; see `spec/features/decoy-site-and-node-owners.md` |
 
 - The client certificate identifies the node. A `node_id` that differs from it is answered with 403.
 - `xray_config` is absent if the node already applied `config_version` or if the master has no config for it. The agent then keeps its current config.

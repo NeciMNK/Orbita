@@ -22,6 +22,7 @@ import (
 	"github.com/NeciMNK/orbita/internal/access"
 	"github.com/NeciMNK/orbita/internal/alerts"
 	"github.com/NeciMNK/orbita/internal/billing"
+	"github.com/NeciMNK/orbita/internal/dns"
 	"github.com/NeciMNK/orbita/internal/edgeproxy"
 	"github.com/NeciMNK/orbita/internal/homenet"
 	"github.com/NeciMNK/orbita/internal/ports"
@@ -249,6 +250,9 @@ type MemoryStore struct {
 	persist  *persistence  // nil without OpenState; never changed afterwards
 	revision atomic.Uint64 // counts the changes of everything in the state file
 
+	// decoyMu keeps the archive of the decoy site and its description equal. It is taken before mu.
+	decoyMu sync.RWMutex
+
 	mu      sync.RWMutex // guards all fields below
 	touched bool         // whether the current holder of mu has changed something; see touch
 	admins  []*admin
@@ -282,6 +286,9 @@ type MemoryStore struct {
 	edgeProxy     edgeproxy.Settings // replaced as a whole, so copies may share it
 	edgeNodes     map[string]bool    // nodes that are served by Nginx; see SetEdgeNodes
 	edgeUpstreams edgeUpstreams      // never changed after SetEdgeUpstreams
+
+	dnsSettings dns.Settings // contains the API token; see dns_provisioning.go
+	decoySite   *DecoySite   // describes the uploaded archive, or nil; replaced as a whole
 
 	masters       []masterRecord // without this panel, in creation order; see masters.go
 	localPriority *int           // priority of this panel set in the UI; nil means as configured
@@ -332,6 +339,7 @@ func NewMemoryStore() *MemoryStore {
 		downgraded:    make(map[string]downgradedUser),
 		alertConfig:   alerts.DefaultConfig(),
 		edgeProxy:     edgeproxy.DefaultSettings(),
+		dnsSettings:   dns.DefaultSettings(),
 		edgeUpstreams: edgeUpstreams{panel: "127.0.0.1:8080", subscription: "127.0.0.1:8081"},
 		serviceLinks:  make(map[string]routing.ServiceLink),
 		warp:          make(map[string]routing.WarpConfig),

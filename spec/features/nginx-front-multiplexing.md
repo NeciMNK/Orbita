@@ -27,7 +27,7 @@ Automatically configure and manage Nginx as a unified front-end multiplexer on e
     - **XHTTP (`xhttp`):** `location ^~ <xhttp_path>` proxies with `proxy_http_version 1.1` / HTTP/2, `proxy_buffering off`, `proxy_request_buffering off`, `client_max_body_size 0`.
     - **Subscription server:** proxies to `http://127.0.0.1:8081` (only `/sub/` exposed; `/api/` blocked with `404`).
     - **Panel UI/API:** proxies to `http://127.0.0.1:8080` (with SSE/WebSocket support, `proxy_buffering off`).
-    - **Default `/` on VPN domains:** serves a clean minimal decoy HTML page (or `404`), never leaking Orbita headers or backend errors.
+    - **Default `/` on VPN domains:** serves the uploaded decoy site (see `decoy-site-and-node-owners.md`), or else a clean minimal decoy HTML page (or `404`), never leaking Orbita headers or backend errors.
 
 ### 3.3 Loopback Binding & Public Port `443`/`80` Advertising
 - When Nginx front-end multiplexing is enabled (`EdgeProxyConfig.Enabled = true`):

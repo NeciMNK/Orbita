@@ -38,6 +38,7 @@ import (
 	"github.com/NeciMNK/orbita/internal/backup"
 	"github.com/NeciMNK/orbita/internal/cluster"
 	"github.com/NeciMNK/orbita/internal/config"
+	"github.com/NeciMNK/orbita/internal/dns"
 	"github.com/NeciMNK/orbita/internal/edgeproxy"
 	"github.com/NeciMNK/orbita/internal/netproxy"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
@@ -308,13 +309,18 @@ func run(ctx context.Context, logger *slog.Logger) error {
 
 	// Assigned only on success, so that the interface stays nil without a token. The API
 	// then answers relay IP swaps with 503.
-	var dns ports.DNSProvider
+	var relayDNS ports.DNSProvider
 	if cfg.CloudflareAPIToken != "" {
 		cloudflare, err := wlrelay.NewCloudflare(cfg.CloudflareAPIToken, outbound.Client(0)) // sets its own timeout
 		if err != nil {
 			return fmt.Errorf("ORBITA_CLOUDFLARE_API_TOKEN: %w", err)
 		}
-		dns = cloudflare
+		relayDNS = cloudflare
+	}
+
+	// The token for the names of nodes is set in the panel, so there is a client per use.
+	nodeDNS := func(apiToken string) (dns.Provider, error) {
+		return wlrelay.NewCloudflare(apiToken, outbound.Client(0))
 	}
 
 	var bot *tgbot.Bot
@@ -345,7 +351,8 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		Handler: withUI(ui, api.NewHandler(api.Options{
 			Registry:        registry,
 			Store:           store,
-			DNS:             dns,
+			DNS:             relayDNS,
+			NodeDNS:         nodeDNS,
 			Logger:          logger,
 			Version:         version,
 			TrustedProxies:  cfg.TrustedProxies,
@@ -396,7 +403,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		// Without endpoints no node could ever join, so do not open the port.
 		logger.Warn("MASTER_ENDPOINTS is not set: the node listener is off and nodes cannot join")
 	} else {
-		nodeServer, nodeListener, err := listenNodes(cfg, ca, hub, logger)
+		nodeServer, nodeListener, err := listenNodes(cfg, ca, api.NewAgentHandler(store, hub, logger), logger)
 		if err != nil {
 			_ = listener.Close()
 			_ = subListener.Close()
@@ -524,7 +531,7 @@ func listenPlain(addr string, logger *slog.Logger) (net.Listener, error) {
 // listenNodes opens the mTLS listener for agents. The server key exists only in
 // memory: each start issues a new certificate, which nodes accept because they
 // trust the CA and not a particular certificate.
-func listenNodes(cfg config.Config, ca *pki.CA, hub *nodecontrol.Hub, logger *slog.Logger) (*http.Server, net.Listener, error) {
+func listenNodes(cfg config.Config, ca *pki.CA, handler http.Handler, logger *slog.Logger) (*http.Server, net.Listener, error) {
 	// Certify the names of all masters: this panel cannot tell which of the
 	// endpoints is its own.
 	hosts := make([]string, 0, len(cfg.MasterEndpoints))
@@ -552,7 +559,7 @@ func listenNodes(cfg config.Config, ca *pki.CA, hub *nodecontrol.Hub, logger *sl
 		return nil, nil, err
 	}
 	return &http.Server{
-		Handler:           hub.Handler(logger),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

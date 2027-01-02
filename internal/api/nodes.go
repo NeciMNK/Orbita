@@ -15,6 +15,8 @@ import (
 
 	nodedeploy "github.com/NeciMNK/orbita/deploy/node"
 	"github.com/NeciMNK/orbita/internal/access"
+	"github.com/NeciMNK/orbita/internal/auth"
+	"github.com/NeciMNK/orbita/internal/dns"
 	"github.com/NeciMNK/orbita/internal/nodecontrol"
 )
 
@@ -30,24 +32,49 @@ func (s *server) listNodes(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, scopedNodes(scope(r), s.Nodes.Nodes()))
 }
 
+// createNode adds a node. A node admin may do so as well and then owns the node. Other admins who
+// are limited to some nodes may not: their list was chosen by an owner and does not grow.
 func (s *server) createNode(w http.ResponseWriter, r *http.Request) {
-	var spec nodecontrol.NodeSpec
-	if !s.readJSON(w, r, &spec) {
+	session := scope(r)
+	if session.Scoped() && session.Role != auth.RoleNodeAdmin {
+		s.denyScope(w)
 		return
 	}
-	if err := s.Store.CheckAccessPolicy(spec.AccessPolicy, access.Policy{}); err != nil {
+	var req createNodeRequest
+	if !s.readJSON(w, r, &req) {
+		return
+	}
+	if session.Scoped() {
+		// Before the node exists, because nobody but an owner could see a node without a grant.
+		if err := s.Store.CheckNodeOwner(session.AdminID); err != nil {
+			s.writeStoreError(w, err)
+			return
+		}
+	}
+	if err := s.Store.CheckAccessPolicy(req.AccessPolicy, access.Policy{}); err != nil {
 		s.writeStoreError(w, err)
 		return
 	}
-	node, err := s.Nodes.RegisterNode(spec)
+	node, assigned, err := s.registerNode(r.Context(), req)
 	if err != nil {
 		s.writeNodeError(w, err)
 		return
 	}
-	s.Store.recordNode("node.create", node.ID, s.actor(r), map[string]any{"name": node.Name})
+	if session.Scoped() {
+		// The account first and then the sessions, like in updateAdmin: a login in between is
+		// refused by sameLogin and cannot keep the old list.
+		if err := s.Store.GrantNode(session.AdminID, node.ID, s.actor(r)); err != nil {
+			// Only possible if an owner changed the account just now. The node stays for the owner.
+			s.Logger.Error("a new node could not be given to its creator", "node_id", node.ID, "error", err)
+			s.writeStoreError(w, err)
+			return
+		}
+		s.sessions.AllowNode(session.AdminID, node.ID)
+	}
+	s.Store.recordNode("node.create", node.ID, s.actor(r), map[string]any{"name": node.Name, "domain": node.Domain})
 	// The first config of the node should already contain its routing.
 	s.Routing.Reconcile()
-	s.writeJSON(w, http.StatusCreated, node)
+	s.writeJSON(w, http.StatusCreated, createdNode{Node: node, DNS: assigned})
 }
 
 // joinTokenResponse is the JoinToken schema of api/openapi.yaml.
@@ -66,7 +93,8 @@ func (s *server) createJoinToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	nodeID := strings.ToLower(req.NodeID)
-	// An empty ID asks for a new node, which a limited admin cannot have either.
+	// An empty ID asks for a node that is created by the join. Nobody would own it, so a node admin
+	// has to create the node first.
 	if !scope(r).AllowsNode(nodeID) {
 		s.denyScope(w)
 		return
@@ -235,7 +263,9 @@ func (s *server) writeNodeError(w http.ResponseWriter, err error) {
 		status = http.StatusUnauthorized
 	case errors.Is(err, nodecontrol.ErrNotFound):
 		status = http.StatusNotFound
-	case errors.Is(err, nodecontrol.ErrNameTaken), errors.Is(err, nodecontrol.ErrTooManyTokens),
+	case errors.Is(err, errDNSRejected):
+		status = http.StatusBadGateway
+	case errors.Is(err, dns.ErrNoBaseDomain), errors.Is(err, nodecontrol.ErrNameTaken), errors.Is(err, nodecontrol.ErrTooManyTokens),
 		errors.Is(err, nodecontrol.ErrCannotProbe):
 		status = http.StatusConflict
 	case errors.Is(err, nodecontrol.ErrNoEndpoints):

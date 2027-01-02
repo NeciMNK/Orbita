@@ -66,6 +66,7 @@ orbita/
 │   ├── cluster/         # Leader election among masters
 │   ├── config/          # Environment & file configuration
 │   ├── db/              # sqlc-generated PostgreSQL access layer
+│   ├── dns/             # Automatic host names of nodes
 │   ├── homenet/         # Home networks, access rules & tunnel configuration
 │   ├── importer/        # User import that keeps UUIDs & subscription tokens
 │   ├── nodecontrol/     # Master-side node hub & node-side sync agent
@@ -110,6 +111,10 @@ The panel creates one `owner` account at startup, configured by environment vari
 | `XRAY_BIN` | agent, panel | Path of the `xray` executable, default `xray`. The panel needs it only for the auto egress bridge |
 
 Joined nodes, their configs and traffic totals survive a restart of the panel; open join tokens do not.
+
+With "Automatic subdomains" under "Panel settings", new nodes get the next free name of their country, for example `de-node-1.example.com`. With a Cloudflare API token and zone ID, the panel also creates the A and AAAA records. An existing record with that name is overwritten, so use a template that no other servers follow. The token is stored in `state.json` and its backups. See [`spec/features/dns-auto-provisioning.md`](spec/features/dns-auto-provisioning.md).
+
+An owner can upload a web site as `.tar.gz` or `.zip` under "Panel settings" → "Decoy site archive". Nodes that were installed with `--nginx` deploy it to `/var/www/orbita-decoy` within about a minute. Nodes installed by an older version first need `-/var/www` at the end of `ReadWritePaths` in `/etc/systemd/system/orbita-agent.service.d/nginx.conf`, then `systemctl daemon-reload` and a restart of `orbita-agent`. The archive is not part of the backups. See [`spec/features/decoy-site-and-node-owners.md`](spec/features/decoy-site-and-node-owners.md).
 
 If a server is lost, choose "Restore Bundle" on the "Nodes" page (owners only) and run the command on the replacement. It takes over the ID, settings and config of the node. The bundle contains no private keys; the command contains a single-use token that is valid for one hour.
 

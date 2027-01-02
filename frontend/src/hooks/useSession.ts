@@ -30,6 +30,11 @@ export function canWrite(session: Session): boolean {
   return canWriteNodes(session) && !isScoped(session);
 }
 
+/** Whether the admin may add nodes. A node_admin then owns them; other lists of nodes do not grow. */
+export function canAddNodes(session: Session): boolean {
+  return canWrite(session) || session.role === 'node_admin';
+}
+
 /** Whether the admin may change the nodes and hosts that the API lists, which are only the own ones. */
 export function canWriteNodes(session: Session): boolean {
   return session.role !== 'viewer';

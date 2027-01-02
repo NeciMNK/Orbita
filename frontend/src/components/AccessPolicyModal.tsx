@@ -1,21 +1,15 @@
 // Dialog for who may use a node or a host, and the tag that shows it in tables.
 //
 // Data flow: the caller passes the current policy and the request that saves it. Users and squads
-// are only loaded while the dialog is open.
-//
-// Boundary: an admin who is limited to some nodes may save a policy, but the API does not show them
-// users and squads. They can therefore only switch the mode, and the stored lists are sent back.
+// are only loaded while the dialog is open. They come from the access directory, which contains only
+// names and is therefore also open to admins who are limited to some nodes.
 import { Alert, App, Form, Modal, Radio, Select, Tag } from 'antd';
 import { useState } from 'react';
-import { errorMessage, listSquads, listUsers } from '../api/client';
-import type { AccessPolicy, Squad, User } from '../api/client';
+import { errorMessage, getAccessDirectory } from '../api/client';
+import type { AccessPolicy } from '../api/client';
 import { useApi } from '../hooks/useApi';
-import { isScoped, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
 import { LoadError } from './LoadError';
-
-const noUsers = async (): Promise<User[]> => [];
-const noSquads = async (): Promise<Squad[]> => [];
 
 interface AccessPolicyModalProps {
   /** Name of the node or host. */
@@ -30,9 +24,7 @@ interface AccessPolicyModalProps {
 export function AccessPolicyModal({ name, policy, save, onClose, onSaved }: AccessPolicyModalProps) {
   const { t } = useI18n();
   const { message } = App.useApp();
-  const scoped = isScoped(useSession());
-  const users = useApi(scoped ? noUsers : listUsers);
-  const squads = useApi(scoped ? noSquads : listSquads);
+  const directory = useApi(getAccessDirectory);
   const [form] = Form.useForm<AccessPolicy>();
   const [saving, setSaving] = useState(false);
   const mode = Form.useWatch('mode', form) ?? policy.mode;
@@ -61,8 +53,7 @@ export function AccessPolicyModal({ name, policy, save, onClose, onSaved }: Acce
       onOk={() => form.submit()}
       onCancel={onClose}
     >
-      <LoadError what={t('users')} error={users.error} onRetry={users.reload} />
-      <LoadError what={t('squads')} error={squads.error} onRetry={squads.reload} />
+      <LoadError what={t('users and squads')} error={directory.error} onRetry={directory.reload} />
       <Form<AccessPolicy> form={form} layout="vertical" initialValues={policy} onFinish={(values) => void submit(values)}>
         <Form.Item name="mode" label={t('Who may connect')}>
           <Radio.Group
@@ -77,10 +68,10 @@ export function AccessPolicyModal({ name, policy, save, onClose, onSaved }: Acce
           <Select
             mode="multiple"
             allowClear
-            loading={users.loading}
-            disabled={scoped || !users.data}
+            loading={directory.loading}
+            disabled={!directory.data}
             showSearch={{ optionFilterProp: 'label' }}
-            options={users.data?.map(({ id, username }) => ({ value: id, label: username }))}
+            options={directory.data?.users.map(({ id, username }) => ({ value: id, label: username }))}
           />
         </Form.Item>
         <Form.Item
@@ -92,15 +83,12 @@ export function AccessPolicyModal({ name, policy, save, onClose, onSaved }: Acce
           <Select
             mode="multiple"
             allowClear
-            loading={squads.loading}
-            disabled={scoped || !squads.data}
+            loading={directory.loading}
+            disabled={!directory.data}
             showSearch={{ optionFilterProp: 'label' }}
-            options={squads.data?.map(({ id, name: label }) => ({ value: id, label }))}
+            options={directory.data?.squads.map(({ id, name: label }) => ({ value: id, label }))}
           />
         </Form.Item>
-        {restricted && scoped && (
-          <Alert type="info" showIcon title={t('Only admins without a node limit can select users and squads')} />
-        )}
         {restricted && userIds.length + squadIds.length === 0 && (
           <Alert type="warning" showIcon title={t('Nobody is selected, so nobody can connect')} style={{ marginTop: 8 }} />
         )}

@@ -196,7 +196,7 @@ var countryPattern = regexp.MustCompile(`^[A-Z]{2}$`)
 
 // normalize validates the spec and fills in defaults.
 func (s NodeSpec) normalize() (NodeSpec, error) {
-	s.CountryCode = strings.ToUpper(s.CountryCode)
+	s.CountryCode, s.Domain = strings.ToUpper(s.CountryCode), strings.ToLower(s.Domain)
 	if s.Role == "" {
 		s.Role = RoleDirect
 	}
@@ -212,6 +212,8 @@ func (s NodeSpec) normalize() (NodeSpec, error) {
 		return s, fmt.Errorf("%w: role must be direct, wl_relay or gaming", ErrInvalid)
 	case s.Address != "" && !addressOK:
 		return s, fmt.Errorf("%w: address must be a host name or an IP address", ErrInvalid)
+	case s.Domain != "" && !protocol.IsFQDN(s.Domain):
+		return s, fmt.Errorf("%w: domain must be a fully qualified domain name", ErrInvalid)
 	case s.DailyEgressAlertGB < 0 || s.DailyEgressAlertGB > maxEgressAlertGB:
 		return s, fmt.Errorf("%w: daily_egress_alert_gb must be between 0 and %d", ErrInvalid, maxEgressAlertGB)
 	}
@@ -249,6 +251,39 @@ func (n *nodeState) setConfig(config json.RawMessage, edge *edgeproxy.Files) {
 	}
 	n.version++
 	n.config, n.edge = config, edge
+}
+
+// CheckNode returns the normalized spec, or the error with which RegisterNode would refuse it. It
+// lets a caller prepare something outside of the panel, such as DNS records, only for valid nodes.
+func (h *Hub) CheckNode(spec NodeSpec) (NodeSpec, error) {
+	spec, err := spec.normalize()
+	if err != nil {
+		return NodeSpec{}, err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.nameTaken(spec.Name) {
+		return NodeSpec{}, ErrNameTaken
+	}
+	return spec, nil
+}
+
+// HostNames returns the domains and addresses of all nodes and of those that open join tokens will
+// create. It may contain IP addresses, duplicates and empty strings.
+func (h *Hub) HostNames() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	names := make([]string, 0, 2*(len(h.nodes)+len(h.tokens)))
+	for _, n := range h.nodes {
+		names = append(names, n.spec.Domain, n.spec.Address)
+	}
+	now := h.now()
+	for _, t := range h.tokens {
+		if now.Before(t.expiresAt) { // the spec is empty if the token is for an existing node
+			names = append(names, t.spec.Domain, t.spec.Address)
+		}
+	}
+	return names
 }
 
 // RegisterNode adds a node before its server exists. It stays offline until it

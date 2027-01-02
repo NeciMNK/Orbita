@@ -4,8 +4,9 @@
 // an mTLS certificate and stores it in ORBITA_DATA_DIR. Without arguments the
 // agent connects outbound to the masters, runs Xray with the config they send,
 // and reports health and traffic (spec/node-protocol.md). With ORBITA_NGINX_ENABLED it also
-// manages Nginx as the public front end of the node (see internal/edgeproxy). Where it is
-// allowed to, it enforces the speed limits of users (limits.go).
+// manages Nginx as the public front end of the node (see internal/edgeproxy) and keeps the decoy
+// site up to date (decoy.go). Where it is allowed to, it enforces the speed limits of users
+// (limits.go).
 package main
 
 import (
@@ -128,6 +129,14 @@ func run(ctx context.Context, logger *slog.Logger, cfg config.Config) error {
 	agent, err := nodecontrol.NewAgent(options)
 	if err != nil {
 		return err
+	}
+	// Without Nginx, nobody would serve the decoy site, and the service may not write its directory.
+	if cfg.NginxEnabled {
+		stopDecoy, err := startDecoy(ctx, logger, cfg, identity)
+		if err != nil {
+			return err
+		}
+		defer stopDecoy()
 	}
 	logger.Info("agent started", "version", version, "node_id", identity.NodeID, "name", identity.NodeName)
 	stopLimits := startLimits(ctx, logger, cfg, limits, stats.Online)

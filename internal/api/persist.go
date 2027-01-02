@@ -14,7 +14,8 @@ package api
 //
 // Admin accounts from the environment are not part of the file, since they are created at each
 // start; those created in the panel are, and so are all second factors, by username.
-// Certificates and the proxy setting have files of their own, which are authoritative; their
+// The archive of the decoy site is a file of its own, which the document only describes; see
+// decoy_site.go. Certificates and the proxy setting have files of their own, which are authoritative; their
 // public parts are only copied into the document, so that a backup is complete.
 
 import (
@@ -39,6 +40,7 @@ import (
 	"github.com/NeciMNK/orbita/internal/auth"
 	"github.com/NeciMNK/orbita/internal/backup"
 	"github.com/NeciMNK/orbita/internal/billing"
+	"github.com/NeciMNK/orbita/internal/dns"
 	"github.com/NeciMNK/orbita/internal/edgeproxy"
 	"github.com/NeciMNK/orbita/internal/homenet"
 	"github.com/NeciMNK/orbita/internal/netproxy"
@@ -108,6 +110,10 @@ type stateDocument struct {
 	TrafficHistory []billing.UserTrafficPeriod `json:"traffic_history"`
 	Alerts         *alerts.Config              `json:"alerts"`
 	EdgeProxy      *edgeproxy.Settings         `json:"edge_proxy"`
+	// DNSProvisioning includes the API token, which API responses leave out.
+	DNSProvisioning *dns.Settings `json:"dns_provisioning"`
+	// DecoySite describes the archive next to this file, which is no part of backups.
+	DecoySite *DecoySite `json:"decoy_site,omitempty"`
 
 	Nodes        []nodecontrol.NodeRecord `json:"nodes"`
 	Certificates []acme.Certificate       `json:"certificates"` // for information, see above
@@ -273,7 +279,7 @@ func (s *MemoryStore) OpenState(opts StateOptions) error {
 	// Loading counts as changes too, but the file already contains them.
 	s.persist, p.saved, s.touched = p, s.revision.Load(), false
 	s.seedDefaultSquads()
-	return nil
+	return s.checkDecoySite()
 }
 
 // CheckState reports whether OpenState could load a document. It is a check for backups.
@@ -415,6 +421,19 @@ func (s *MemoryStore) restore(doc *stateDocument) error {
 			s.edgeProxy.NodeOverrides[n.ID] = false
 		}
 	}
+	if doc.DNSProvisioning != nil { // missing in files of older versions
+		settings, err := doc.DNSProvisioning.Normalize()
+		if err != nil {
+			return fmt.Errorf("dns_provisioning: %w", err)
+		}
+		s.dnsSettings = settings
+	}
+	if doc.DecoySite != nil {
+		if !doc.DecoySite.valid() {
+			return errors.New("decoy_site is invalid")
+		}
+		s.decoySite = doc.DecoySite
+	}
 	for _, inv := range doc.Invites {
 		s.invites[inv.Code] = invite{inviterID: inv.InviterID, expiresAt: inv.ExpiresAt}
 	}
@@ -515,8 +534,9 @@ func (s *MemoryStore) collect(doc *stateDocument) {
 	doc.Billing.Settings, doc.Billing.TrafficPeriod = s.billingSettings, s.trafficPeriod
 	doc.Billing.FreeRequests = append([]FreePlanRequest{}, s.freeRequests...)
 	doc.Billing.Downgraded = maps.Clone(s.downgraded)
-	config, edge := s.alertConfig, s.edgeProxy
-	doc.EdgeProxy = &edge
+	config, edge, names := s.alertConfig, s.edgeProxy, s.dnsSettings
+	doc.EdgeProxy, doc.DNSProvisioning = &edge, &names
+	doc.DecoySite = s.decoySite // never changed, only replaced
 	doc.TrafficHistory, doc.Alerts = s.traffic.Export(), &config
 	doc.Invites = make([]inviteRecord, 0, len(s.invites))
 	for code, inv := range s.invites {

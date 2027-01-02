@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NeciMNK/orbita/internal/dns"
 	"github.com/NeciMNK/orbita/internal/ports"
 	"github.com/NeciMNK/orbita/internal/protocol"
 )
@@ -25,6 +26,8 @@ const (
 	cloudflareAPI        = "https://api.cloudflare.com/client/v4"
 	cloudflareTimeout    = 10 * time.Second
 	maxCloudflareMessage = 1 << 20
+	// automaticTTL is the only TTL that Cloudflare stores for proxied records.
+	automaticTTL = 1
 )
 
 // cloudflareIDPattern describes zone and record IDs. IDs become part of the URL path, so
@@ -73,7 +76,34 @@ func checkPublicIPv4(ip netip.Addr) error {
 	return nil
 }
 
-// Cloudflare manages A records through the Cloudflare API v4. It is safe for concurrent
+// nonPublicIPv6 lists the special-purpose ranges inside of 2000::/3, the only block from which
+// public addresses are assigned.
+var nonPublicIPv6 = []netip.Prefix{
+	netip.MustParsePrefix("2001::/23"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("3fff::/20"),
+}
+
+var publicIPv6 = netip.MustParsePrefix("2000::/3")
+
+// CheckPublicIP refuses every address that must not be published in an A or AAAA record. The
+// error texts are written to follow a field name.
+func CheckPublicIP(ip netip.Addr) error {
+	if !ip.Is6() || ip.Is4In6() {
+		return checkPublicIPv4(ip)
+	}
+	public := publicIPv6.Contains(ip) && ip.Zone() == ""
+	for _, prefix := range nonPublicIPv6 {
+		public = public && !prefix.Contains(ip)
+	}
+	if !public {
+		return errors.New("must be a public unicast address")
+	}
+	return nil
+}
+
+// Cloudflare manages address records through the Cloudflare API v4. It is safe for concurrent
 // use.
 type Cloudflare struct {
 	token   string // credential, must not appear in errors
@@ -81,7 +111,10 @@ type Cloudflare struct {
 	client  *http.Client
 }
 
-var _ ports.DNSProvider = (*Cloudflare)(nil)
+var (
+	_ ports.DNSProvider = (*Cloudflare)(nil)
+	_ dns.Provider      = (*Cloudflare)(nil)
+)
 
 // NewCloudflare returns a provider for an API token, which should be limited to editing
 // the DNS records of the relay zones. The base client supplies the transport, normally that
@@ -186,19 +219,24 @@ func (c *Cloudflare) findRecord(ctx context.Context, collection string, record p
 		return record.RecordID, nil
 	}
 
+	return c.findByName(ctx, collection, "A", record.Name)
+}
+
+// findByName returns the ID of the single record with the type and name, or "" if there is none.
+func (c *Cloudflare) findByName(ctx context.Context, collection, recordType, name string) (string, error) {
 	var found []cloudflareRecord
-	query := url.Values{"type": {"A"}, "name": {record.Name}}
+	query := url.Values{"type": {recordType}, "name": {name}}
 	if err := c.call(ctx, http.MethodGet, collection+"?"+query.Encode(), nil, &found); err != nil {
 		return "", err
 	}
 	id := ""
 	for _, r := range found {
-		if !matches(r) {
+		if r.Type != recordType || !strings.EqualFold(r.Name, name) {
 			continue
 		}
 		if id != "" {
-			// Changing one of several would leave the blocked address in rotation.
-			return "", errors.New("cloudflare: several A records have this name, keep only one")
+			// Changing one of several would leave the other, outdated address in rotation.
+			return "", fmt.Errorf("cloudflare: several %s records have this name, keep only one", recordType)
 		}
 		if !cloudflareIDPattern.MatchString(r.ID) {
 			return "", errors.New("cloudflare: unexpected record ID in the response")
@@ -206,6 +244,49 @@ func (c *Cloudflare) findRecord(ctx context.Context, collection string, record p
 		id = r.ID
 	}
 	return id, nil
+}
+
+// UpsertAddress implements dns.Provider for the names of nodes. Unlike relays, they may have IPv6
+// addresses, and an owner may choose to proxy them.
+func (c *Cloudflare) UpsertAddress(ctx context.Context, record dns.AddressRecord) error {
+	// The zone ID becomes part of the URL path, so a crafted one could reach another endpoint.
+	if !cloudflareIDPattern.MatchString(record.ZoneID) {
+		return errors.New("cloudflare: the zone ID must be 32 lower-case hexadecimal digits")
+	}
+	if !protocol.IsFQDN(record.Name) {
+		return errors.New("cloudflare: the record name must be a fully qualified domain name")
+	}
+	if err := CheckPublicIP(record.IP); err != nil {
+		return fmt.Errorf("cloudflare: the IP address %w", err)
+	}
+	wanted := cloudflareRecord{
+		Type: "A", Name: record.Name, Content: record.IP.String(), TTL: ports.RelayRecordTTL, Proxied: record.Proxied,
+	}
+	if record.IP.Is6() {
+		wanted.Type = "AAAA"
+	}
+	if record.Proxied {
+		wanted.TTL = automaticTTL
+	}
+	collection := "/zones/" + record.ZoneID + "/dns_records"
+	id, err := c.findByName(ctx, collection, wanted.Type, record.Name)
+	if err != nil {
+		return err
+	}
+	method, path := http.MethodPost, collection
+	if id != "" {
+		method, path = http.MethodPatch, collection+"/"+id // keeps comments and tags
+	}
+	var saved cloudflareRecord
+	if err := c.call(ctx, method, path, wanted, &saved); err != nil {
+		return err
+	}
+	// Compared as addresses, because IPv6 has several spellings. The proxy setting matters most:
+	// no VPN client could connect through an unexpected proxy.
+	if ip, err := netip.ParseAddr(saved.Content); err != nil || ip != record.IP || saved.Proxied != record.Proxied {
+		return fmt.Errorf("cloudflare: the record was saved with other values (proxied=%t)", saved.Proxied)
+	}
+	return nil
 }
 
 // maxListedRecords is the page size of ReplaceARecords. More addresses than this under one

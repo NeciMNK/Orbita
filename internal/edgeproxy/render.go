@@ -526,16 +526,41 @@ server {
 		b.WriteString("    location ^~ /api/ {\n        return 404;\n    }\n")
 	}
 	if !root {
-		if !slices.ContainsFunc(routes, func(r HTTPRoute) bool { return r.Path == "/" }) {
-			// Other paths answer 404 like on any small site; a page for all of them would stand out.
-			fmt.Fprintf(b, "    location = / {\n        default_type text/html;\n        return 200 %s;\n    }\n", page)
-		}
-		b.WriteString("    location / {\n        return 404;\n    }\n")
+		writeDecoy(b, page, !slices.ContainsFunc(routes, func(r HTTPRoute) bool { return r.Path == "/" }))
 	}
 	if len(routes) > 0 {
 		writeHiddenErrors(b)
 	}
 	b.WriteString("}\n")
+}
+
+// writeDecoy writes what visitors see who know no path of a route: the site in DefaultDecoyDir, or
+// page as long as the site has no start page. Nginx looks for the files with each request, so a new
+// site needs no other configuration. home tells whether "/" is free.
+func writeDecoy(b *strings.Builder, page string, home bool) {
+	if home {
+		fmt.Fprintf(b, `    location = / {
+        root %s;
+        try_files /index.html @orbita_page;
+    }
+    location @orbita_page {
+        default_type text/html;
+        return 200 %s;
+    }
+`, DefaultDecoyDir, page)
+	}
+	// The first location hides the marker of DecoySync, which would give the server away, and
+	// files such as .git that got into an archive by mistake. In the second one, "$uri/" would make
+	// Nginx redirect to its internal port. Without a site, all other paths answer 404 like on any
+	// small site; a page for all of them would stand out.
+	fmt.Fprintf(b, `    location ~ /\. {
+        return 404;
+    }
+    location / {
+        root %s;
+        try_files $uri $uri/index.html =404;
+    }
+`, DefaultDecoyDir)
 }
 
 // writeHiddenErrors writes the target of the error_page directives in writeLocation.

@@ -396,6 +396,8 @@ export interface NodeSpec {
   name: string;
   /** Host name or IP address; may be empty. */
   address?: string;
+  /** Public host name; may be empty. */
+  domain?: string;
   /** ISO 3166-1 alpha-2; may be empty. */
   country_code?: string;
   role?: NodeRole;
@@ -426,6 +428,58 @@ export interface ClusterNode extends Required<NodeSpec> {
 }
 
 /** Either node_id of an existing node or the properties of a new one. */
+export interface CreateNodeRequest extends NodeSpec {
+  /** true assigns the next free name, false never does; if missing, the DNS settings decide. */
+  auto_dns?: boolean;
+  ip?: string;
+  ipv6?: string;
+}
+
+export interface CreatedNode extends ClusterNode {
+  /** Present if a name was assigned. The warning says why records are missing, else it is empty. */
+  dns?: { fqdn: string; records: string[]; warning: string };
+}
+
+export interface DNSProvisioning {
+  enabled: boolean;
+  /** Empty only assigns names. */
+  provider: '' | 'cloudflare';
+  base_domain: string;
+  zone_id: string;
+  /** The token itself is never returned. */
+  api_token_set: boolean;
+  subdomain_template: string;
+  proxied: boolean;
+}
+
+export interface UpdateDNSProvisioningRequest extends Omit<DNSProvisioning, 'api_token_set'> {
+  /** Missing keeps the stored token, empty removes it. */
+  api_token?: string;
+}
+
+/** The uploaded archive of the decoy site. Without one, all values are empty. */
+export interface DecoySite {
+  configured: boolean;
+  filename: string;
+  size_bytes: number;
+  sha256: string;
+  uploaded_at: string | null;
+}
+
+/** Users and squads with nothing but their names, also for admins who may not see the accounts. */
+export interface AccessDirectory {
+  users: { id: string; username: string }[];
+  squads: { id: string; name: string }[];
+}
+
+export interface NextSubdomain {
+  fqdn: string;
+  label: string;
+  number: number;
+  /** Whether new nodes get a name by default. */
+  enabled: boolean;
+}
+
 export interface CreateJoinTokenRequest extends Partial<NodeSpec> {
   node_id?: string;
   ttl_minutes?: number;
@@ -1543,8 +1597,43 @@ export function listNodes(signal?: AbortSignal): Promise<ClusterNode[]> {
   return get<ClusterNode[]>('/nodes', signal);
 }
 
-export function createNode(body: NodeSpec): Promise<ClusterNode> {
-  return post<ClusterNode>('/nodes', body);
+export function createNode(body: CreateNodeRequest): Promise<CreatedNode> {
+  return post<CreatedNode>('/nodes', body);
+}
+
+/** Previews the next free name of a country without reserving it. */
+export function nextSubdomain(countryCode: string): Promise<NextSubdomain> {
+  return post<NextSubdomain>('/dns/next-subdomain', { country_code: countryCode });
+}
+
+export function getDNSProvisioning(signal?: AbortSignal): Promise<DNSProvisioning> {
+  return get<DNSProvisioning>('/settings/dns-provisioning', signal);
+}
+
+/** Replaces the settings. Owners only. */
+export function updateDNSProvisioning(body: UpdateDNSProvisioningRequest): Promise<DNSProvisioning> {
+  return put<DNSProvisioning>('/settings/dns-provisioning', body);
+}
+
+export function getDecoySite(signal?: AbortSignal): Promise<DecoySite> {
+  return get<DecoySite>('/settings/decoy-site', signal);
+}
+
+/** Replaces the archive. Nodes deploy it by themselves. Owners only. */
+export function uploadDecoySite(file: File): Promise<DecoySite> {
+  const body = new FormData();
+  body.append('file', file);
+  // Without a Content-Type, because only the browser knows the boundary of the form.
+  return request<DecoySite>('/settings/decoy-site', { method: 'POST', headers: { 'X-CSRF-Token': csrfToken() }, body });
+}
+
+/** Deletes the archive. Nodes keep what they have deployed. Owners only. */
+export function deleteDecoySite(): Promise<StatusResponse> {
+  return remove('/settings/decoy-site');
+}
+
+export function getAccessDirectory(signal?: AbortSignal): Promise<AccessDirectory> {
+  return get<AccessDirectory>('/access-directory', signal);
 }
 
 export function updateNodeAccess(id: string, body: AccessPolicy): Promise<ClusterNode> {

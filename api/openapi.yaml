@@ -6,7 +6,8 @@ info:
     Every operation except `getHealth`, `login`, `joinNode`, `getInstallScript`, `joinMaster` and
     `masterHeartbeat` requires a session cookie and answers 401 without one. The role must permit the operation, else the answer
     is 403: `viewer` may only read and sees neither the audit log nor webhooks,
-    `operator` may do everything except for the operations marked "(owner)".
+    `operator` may do everything except for the operations marked "(owner)". `downloadDecoySite` is
+    the exception: it exists only on the mTLS listener for nodes.
 
     Requests other than GET must repeat the value of the CSRF cookie in the
     `X-CSRF-Token` header, else the answer is 403.
@@ -931,7 +932,13 @@ paths:
                 items:
                   $ref: "#/components/schemas/Node"
     post:
-      summary: Register a node before its server exists (owner and operator)
+      summary: Register a node before its server exists (owner, operator and node_admin)
+      description: |
+        A `node_admin` owns the new node: it is added to the `allowed_node_ids` of the account and of
+        its open sessions. Other admins with a list of nodes get 403.
+
+        With `auto_dns`, or by default if the DNS settings are enabled, the node gets the next free
+        name of its country. See `spec/features/dns-auto-provisioning.md`.
       operationId: createNode
       parameters:
         - $ref: "#/components/parameters/CSRFToken"
@@ -940,16 +947,24 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/NodeSpec"
+              $ref: "#/components/schemas/CreateNodeRequest"
       responses:
         "201":
           description: Registered node
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Node"
+                $ref: "#/components/schemas/CreatedNode"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "409":
-          description: The name is taken
+          description: The name is taken, or `auto_dns` is true without a configured `base_domain`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: The DNS provider refused the records of an `auto_dns` request; no node was created
           content:
             application/json:
               schema:
@@ -980,7 +995,8 @@ paths:
           $ref: "#/components/responses/NotFound"
   /nodes/join-tokens:
     post:
-      summary: Create a single-use join token (owner and operator)
+      summary: Create a single-use join token (owner, operator and node_admin)
+      description: A `node_admin` must name one of their own nodes in `node_id`.
       operationId: createJoinToken
       parameters:
         - $ref: "#/components/parameters/CSRFToken"
@@ -1797,6 +1813,201 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           description: The settings cannot be rendered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /settings/dns-provisioning:
+    get:
+      summary: Get the settings for automatic names of nodes
+      operationId: getDNSProvisioning
+      responses:
+        "200":
+          description: Settings without the API token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DNSProvisioning"
+    put:
+      summary: Replace the settings for automatic names of nodes (owner)
+      operationId: updateDNSProvisioning
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateDNSProvisioningRequest"
+      responses:
+        "200":
+          description: Saved settings without the API token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DNSProvisioning"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /settings/decoy-site:
+    get:
+      summary: Get the uploaded decoy site (owner, operator and node_admin)
+      operationId: getDecoySite
+      responses:
+        "200":
+          description: Description of the archive
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DecoySite"
+    post:
+      summary: Upload the decoy site (owner)
+      description: |
+        Replaces an earlier archive. Nodes whose agent manages Nginx deploy it within about a minute.
+        The start page is `index.html` at the top of the archive. Archives with links, absolute
+        paths or `..` are refused. See `spec/features/decoy-site-and-node-owners.md`.
+      operationId: uploadDecoySite
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: A .tar.gz, .tgz or .zip archive of at most 20 MiB
+      responses:
+        "200":
+          description: Description of the stored archive
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DecoySite"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "413":
+          description: The archive is too large
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "415":
+          description: The request is no multipart/form-data
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: The panel has no data directory
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      summary: Delete the decoy site (owner)
+      description: Nodes keep the site that they have deployed.
+      operationId: deleteDecoySite
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      responses:
+        "200":
+          $ref: "#/components/responses/Status"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /agent/decoy-site:
+    get:
+      summary: Download the decoy site (agents only, on the node listener)
+      description: |
+        Served by `NODE_LISTEN_ADDR` and not by the REST API. The client certificate of the node
+        replaces the session.
+      operationId: downloadDecoySite
+      security: []
+      servers:
+        - url: https://{master}/api/v1
+          variables:
+            master:
+              default: master.example.com:8443
+              description: One of MASTER_ENDPOINTS
+      parameters:
+        - name: If-None-Match
+          in: header
+          description: The quoted SHA-256 of the deployed archive
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The archive
+          headers:
+            X-Orbita-Decoy-SHA256:
+              description: Lower-case hexadecimal SHA-256 of the archive
+              schema:
+                type: string
+            X-Orbita-Decoy-Filename:
+              description: Original file name, percent-encoded
+              schema:
+                type: string
+            ETag:
+              description: The quoted SHA-256
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "204":
+          description: No decoy site is configured
+        "304":
+          description: The archive named in If-None-Match is the current one
+        "401":
+          description: No client certificate
+        "403":
+          description: The certificate is not accepted
+  /access-directory:
+    get:
+      summary: List users and squads by name (owner, operator and node_admin)
+      description: For choosing who may use a node or host. Contains nothing but IDs and names.
+      operationId: getAccessDirectory
+      responses:
+        "200":
+          description: All users and squads
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessDirectory"
+  /dns/next-subdomain:
+    post:
+      summary: Preview the next free name of a country (owner, operator and node_admin)
+      description: Nothing is reserved.
+      operationId: nextSubdomain
+      parameters:
+        - $ref: "#/components/parameters/CSRFToken"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [country_code]
+              properties:
+                country_code:
+                  type: string
+                  description: ISO 3166-1 alpha-2
+      responses:
+        "200":
+          description: Next free name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NextSubdomain"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          description: No `base_domain` is configured
           content:
             application/json:
               schema:
@@ -2884,7 +3095,7 @@ components:
     AdminRole:
       type: string
       enum: [owner, operator, node_admin, viewer]
-      description: A `node_admin` manages only the nodes in `allowed_node_ids` and the hosts on them
+      description: A `node_admin` manages only the nodes in `allowed_node_ids` and the hosts on them, and may add own nodes
     AllowedNodeIDs:
       type: array
       maxItems: 1000
@@ -3809,6 +4020,8 @@ components:
         address:
           type: string
           description: Host name or IP address. IPv6 may be written with or without brackets and is stored without them
+        domain:
+          $ref: "#/components/schemas/NodeDomain"
         country_code:
           type: string
           description: ISO 3166-1 alpha-2
@@ -3818,6 +4031,157 @@ components:
           $ref: "#/components/schemas/DailyEgressAlertGB"
         access_policy:
           $ref: "#/components/schemas/AccessPolicy"
+    NodeDomain:
+      type: string
+      description: Public host name of the node, or empty. Other nodes connect to `address`, not to this name
+    CreateNodeRequest:
+      allOf:
+        - $ref: "#/components/schemas/NodeSpec"
+        - type: object
+          properties:
+            auto_dns:
+              type: boolean
+              description: |
+                `true` assigns the next free name and fails if its records cannot be written, `false`
+                never assigns one. If missing, a name is assigned if the DNS settings are enabled, a
+                `country_code` is given, and neither `domain` nor a host name in `address` is.
+            ip:
+              type: string
+              format: ipv4
+              description: For the A record. Also becomes the `address` if that is empty
+            ipv6:
+              type: string
+              format: ipv6
+              description: For the AAAA record. Also becomes the `address` if that and `ip` are empty
+    CreatedNode:
+      allOf:
+        - $ref: "#/components/schemas/Node"
+        - type: object
+          properties:
+            dns:
+              type: object
+              description: Present if a name was assigned
+              required: [fqdn, records, warning]
+              properties:
+                fqdn:
+                  type: string
+                records:
+                  type: array
+                  description: Types of the written records
+                  items:
+                    type: string
+                    enum: [A, AAAA]
+                warning:
+                  type: string
+                  description: Why records are missing, else empty
+    DNSProvisioningBase:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          default: false
+          description: Assign names also to nodes whose creator does not ask for one. Needs `base_domain`
+        provider:
+          type: string
+          enum: ["", cloudflare]
+          default: ""
+          description: Empty only assigns names
+        base_domain:
+          type: string
+          description: Domain below which names are assigned
+        zone_id:
+          type: string
+          description: Cloudflare zone of the domain, 32 lower-case hexadecimal digits or empty
+        subdomain_template:
+          type: string
+          default: "{cc}-node-{n}"
+          description: "`{cc}` is the country code, `{n}` the smallest free number. Must contain `{n}` exactly once"
+        proxied:
+          type: boolean
+          default: false
+          description: Send traffic through the HTTP proxy of the provider, which breaks most VPN protocols
+    DNSProvisioning:
+      allOf:
+        - $ref: "#/components/schemas/DNSProvisioningBase"
+        - type: object
+          required: [enabled, provider, base_domain, zone_id, api_token_set, subdomain_template, proxied]
+          properties:
+            api_token_set:
+              type: boolean
+              description: The token itself is never returned
+    UpdateDNSProvisioningRequest:
+      allOf:
+        - $ref: "#/components/schemas/DNSProvisioningBase"
+        - type: object
+          properties:
+            api_token:
+              type: string
+              writeOnly: true
+              maxLength: 512
+              description: Missing keeps the stored token, empty removes it
+    NextSubdomain:
+      type: object
+      required: [fqdn, label, number, enabled]
+      properties:
+        enabled:
+          type: boolean
+          description: Whether new nodes get a name by default
+        fqdn:
+          type: string
+        label:
+          type: string
+          description: "`fqdn` without the base domain"
+        number:
+          type: integer
+          minimum: 1
+    DecoySite:
+      type: object
+      required: [configured, filename, size_bytes, sha256, uploaded_at]
+      properties:
+        configured:
+          type: boolean
+        filename:
+          type: string
+          description: As uploaded; empty if not configured
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+        sha256:
+          type: string
+          description: Lower-case hexadecimal; empty if not configured
+        uploaded_at:
+          type: [string, "null"]
+          format: date-time
+    AccessDirectory:
+      type: object
+      additionalProperties: false
+      required: [users, squads]
+      properties:
+        users:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, username]
+            properties:
+              id:
+                type: string
+                format: uuid
+              username:
+                type: string
+        squads:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name]
+            properties:
+              id:
+                type: string
+                format: uuid
+              name:
+                type: string
     DailyEgressAlertGB:
       type: integer
       minimum: 0
@@ -3828,7 +4192,7 @@ components:
         that triggers an alert; 0 means never
     Node:
       type: object
-      required: [id, name, address, country_code, role, daily_egress_alert_gb, access_policy, status, enrolled, cpu_percent, ram_percent, load_score, online_users, desired_config_version, applied_config_version, config_error, agent_version, uplink_bytes, downlink_bytes, last_seen_at, created_at, remote_ip]
+      required: [id, name, address, domain, country_code, role, daily_egress_alert_gb, access_policy, status, enrolled, cpu_percent, ram_percent, load_score, online_users, desired_config_version, applied_config_version, config_error, agent_version, uplink_bytes, downlink_bytes, last_seen_at, created_at, remote_ip]
       properties:
         id:
           type: string
@@ -3837,6 +4201,8 @@ components:
           type: string
         address:
           type: string
+        domain:
+          $ref: "#/components/schemas/NodeDomain"
         country_code:
           type: string
         role:
@@ -3902,6 +4268,8 @@ components:
           maxLength: 64
         address:
           type: string
+        domain:
+          $ref: "#/components/schemas/NodeDomain"
         country_code:
           type: string
         role:

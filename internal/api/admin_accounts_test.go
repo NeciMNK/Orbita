@@ -234,7 +234,9 @@ func TestAdminNodeScope(t *testing.T) {
 		c.want("GET", "/nodes/"+a.other+"/warp", "", no)
 		c.want("PUT", "/nodes/"+a.other+"/warp", `{"enabled":false}`, no)
 		c.want("POST", "/nodes/"+a.other+"/probe-peer", `{}`, no)
-		c.want("POST", "/nodes", `{"name":"new"}`, no)
+		if role != "node_admin" { // who may do so, see TestNodeAdminCreatesNode
+			c.want("POST", "/nodes", `{"name":"new"}`, no)
+		}
 		c.want("POST", "/nodes/join-tokens", fmt.Sprintf(`{"node_id":%q}`, a.other), no)
 		c.want("POST", "/nodes/join-tokens", `{"name":"new"}`, no)
 
@@ -251,7 +253,7 @@ func TestAdminNodeScope(t *testing.T) {
 		for _, route := range []string{
 			"GET /users", "POST /users", "PUT /users/" + unknownID, "DELETE /users/" + unknownID, "GET /squads", "POST /squads",
 			"GET /sub-settings", "PUT /sub-settings", "GET /admins", "POST /admins", "GET /audit-logs", "GET /settings/edge-proxy",
-			"PUT /settings/edge-proxy", "PUT /billing/settings", "GET /ledger", "GET /cascades", "POST /fixed-exits", "PUT /ai-domains",
+			"PUT /settings/edge-proxy", "POST /settings/decoy-site", "DELETE /settings/decoy-site", "PUT /billing/settings", "GET /ledger", "GET /cascades", "POST /fixed-exits", "PUT /ai-domains",
 			"PUT /alerts/config", "GET /topology", "GET /home-networks", "GET /system/metrics", "POST /traffic/reset-monthly",
 			"POST /nodes/" + a.mine + "/restore-bundle",
 		} {

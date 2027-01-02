@@ -177,6 +177,21 @@ func (s *SessionStore) DeleteAdmin(adminID, exceptToken string) {
 	}
 }
 
+// AllowNode adds a node to all sessions of an admin who is limited to nodes, so that a node that
+// they have just created is usable without a new login. Sessions without a limit stay as they are:
+// adding a node would limit them to it.
+func (s *SessionStore) AllowNode(adminID, nodeID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, session := range s.sessions {
+		if session.AdminID == adminID && session.Scoped() && !session.AllowsNode(nodeID) {
+			// A new slice, because requests in progress read the old one without the lock.
+			session.AllowedNodeIDs = append(slices.Clone(session.AllowedNodeIDs), nodeID)
+			s.sessions[key] = session
+		}
+	}
+}
+
 // randomToken returns 256 random bits in URL- and cookie-safe form.
 func randomToken() string {
 	var b [32]byte

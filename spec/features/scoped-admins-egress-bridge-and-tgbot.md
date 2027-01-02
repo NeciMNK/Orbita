@@ -10,6 +10,7 @@
 - **Roles:** `owner`, `operator`, `node_admin`, `viewer`.
 - **Node-Scoped Access (`allowed_node_ids`):**
   - When `allowed_node_ids` is non-empty (e.g., a friend who owns one server in the cluster), that admin can ONLY view, edit, and manage the nodes in `allowed_node_ids` and the hosts/inbounds bound to those nodes. Attempts to modify other nodes, global settings, or other admins return `403 Forbidden`.
+  - A `node_admin` may add nodes, which then belong to the account; see `decoy-site-and-node-owners.md`.
 
 ## 2. Per-Node & Per-Host Client Access Policy (`internal/api`, `internal/subserver`)
 

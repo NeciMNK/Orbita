@@ -10,6 +10,8 @@ import { AccountCard } from '../components/AccountCard';
 import { AlertRoutingCard } from '../components/AlertRoutingCard';
 import { BackupsCard } from '../components/BackupsCard';
 import { BalancersOverview } from '../components/BalancersOverview';
+import { DNSProvisioningCard } from '../components/DNSProvisioningCard';
+import { DecoySiteCard } from '../components/DecoySiteCard';
 import { EdgeProxyCard } from '../components/EdgeProxyCard';
 import { FreePlanCard } from '../components/FreePlanCard';
 import { ImportMigrationCard } from '../components/ImportMigrationCard';
@@ -35,6 +37,8 @@ function PanelSection() {
       <UpdatesCard />
       <PanelProxyCard />
       <EdgeProxyCard />
+      <DecoySiteCard />
+      <DNSProvisioningCard />
     </Flex>
   );
 }

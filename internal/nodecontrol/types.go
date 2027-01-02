@@ -70,8 +70,12 @@ const (
 
 // NodeSpec holds the properties of a node that an admin chooses.
 type NodeSpec struct {
-	Name        string   `json:"name"`
-	Address     string   `json:"address"`      // host name or IP address, may be empty
+	Name    string `json:"name"`
+	Address string `json:"address"` // host name or IP address, may be empty
+	// Domain is the public host name of the node, typed or assigned by internal/dns. It may be
+	// empty. Other nodes keep using Address, so that a missing DNS record cannot cut a cascade. It
+	// is not part of the node certificate.
+	Domain      string   `json:"domain"`
 	CountryCode string   `json:"country_code"` // ISO 3166-1 alpha-2, may be empty
 	Role        NodeRole `json:"role"`         // empty means RoleDirect
 	// DailyEgressAlertGB is the daily outgoing traffic of a relay node above which the

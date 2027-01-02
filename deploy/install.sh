@@ -702,6 +702,8 @@ setup_nginx() { # systemd service
   systemctl enable --quiet nginx
   systemctl restart nginx || die "nginx did not start, see: journalctl -u nginx"
 
+  # The agent replaces /var/www/orbita-decoy as a whole, so it needs the parent directory.
+  install -d -m 0755 /var/www
   install -d -m 0755 "/etc/systemd/system/$1.service.d"
   cat >"/etc/systemd/system/$1.service.d/nginx.conf" <<'EOF'
 # Written by the Orbita installer: lets the service manage Nginx.
@@ -716,7 +718,7 @@ After=nginx.service
 [Service]
 AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_KILL CAP_DAC_OVERRIDE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_KILL CAP_DAC_OVERRIDE
-ReadWritePaths=/etc/nginx/conf.d /etc/nginx/streams-enabled /run /var/log/nginx -/var/lib/nginx
+ReadWritePaths=/etc/nginx/conf.d /etc/nginx/streams-enabled /run /var/log/nginx -/var/lib/nginx -/var/www
 EOF
 }
 

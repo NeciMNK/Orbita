@@ -1,18 +1,21 @@
 // Nodes page: the table of all nodes, their access policies, the "Add node" flow and the restore
-// bundle for a lost node. Both flows only create a join token; the node appears once its server has
-// run the command.
+// bundle for a lost node. Both flows create a join token; the node appears once its server has run the
+// command. In two cases the node is registered first and the token is made for the existing node: with
+// an automatic subdomain, because its name has to be reserved and published, and for a node_admin, who
+// becomes the owner of the node by registering it.
 import { LockOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Alert, App, Button, Card, Descriptions, Flex, Form, Input, Modal, Popconfirm, Progress, Select, Space, Table, Tag, Tooltip, Typography } from 'antd';
 import type { TableProps } from 'antd';
 import { useState } from 'react';
-import { createJoinToken, createRestoreBundle, errorMessage, listNodes, updateNodeAccess } from '../api/client';
-import type { ClusterNode, CreateJoinTokenRequest, JoinToken, NodeRestoreBundle, NodeRole } from '../api/client';
+import { createJoinToken, createNode, createRestoreBundle, errorMessage, listNodes, updateNodeAccess } from '../api/client';
+import type { ClusterNode, CreatedNode, CreateJoinTokenRequest, JoinToken, NodeRestoreBundle, NodeRole } from '../api/client';
 import { AccessPolicyModal, AccessTag } from '../components/AccessPolicyModal';
+import { AutoDNSFields } from '../components/AutoDNSFields';
 import { LoadError } from '../components/LoadError';
 import { NodeStatusDot, ROLE_LABELS } from '../components/NodeStatusDot';
 import { formatNodeAddress, formatPercent } from '../format';
 import { useApi } from '../hooks/useApi';
-import { canWrite, canWriteNodes, isOwner, useSession } from '../hooks/useSession';
+import { canAddNodes, canWriteNodes, isOwner, isScoped, useSession } from '../hooks/useSession';
 import { useI18n } from '../i18n';
 import type { MessageKey } from '../i18n';
 
@@ -33,6 +36,10 @@ interface JoinForm {
   country_code?: string;
   role: NodeRole;
   ttl_minutes: number;
+  /** Only present if the DNS settings allow automatic names. */
+  auto_dns?: boolean;
+  ip?: string;
+  ipv6?: string;
 }
 
 interface JoinModalProps {
@@ -47,19 +54,32 @@ function JoinModal({ node, onClose }: JoinModalProps) {
   const [form] = Form.useForm<JoinForm>();
   const [saving, setSaving] = useState(false);
   const [token, setToken] = useState<JoinToken | null>(null);
+  // Kept if the token fails after the node was registered, so that another try does not add it again.
+  const [created, setCreated] = useState<CreatedNode | null>(null);
+  const autoDNS = Form.useWatch('auto_dns', form) ?? false;
+  const scoped = isScoped(useSession());
 
   const submit = async (values: JoinForm) => {
-    const body: CreateJoinTokenRequest = node
-      ? { node_id: node.id, ttl_minutes: values.ttl_minutes }
-      : {
-          name: values.name,
-          address: values.address?.trim() ?? '',
-          country_code: values.country_code?.trim().toUpperCase() ?? '',
-          role: values.role,
-          ttl_minutes: values.ttl_minutes,
-        };
     setSaving(true);
     try {
+      let target: ClusterNode | undefined = node ?? created ?? undefined;
+      const spec = {
+        name: values.name,
+        country_code: values.country_code?.trim().toUpperCase() ?? '',
+        role: values.role,
+      };
+      if (!target && (values.auto_dns || scoped)) {
+        const added = await createNode(
+          values.auto_dns
+            ? { ...spec, auto_dns: true, ip: values.ip?.trim() ?? '', ipv6: values.ipv6?.trim() ?? '' }
+            : { ...spec, auto_dns: false, address: values.address?.trim() ?? '' },
+        );
+        setCreated(added);
+        target = added;
+      }
+      const body: CreateJoinTokenRequest = target
+        ? { node_id: target.id, ttl_minutes: values.ttl_minutes }
+        : { ...spec, address: values.address?.trim() ?? '', ttl_minutes: values.ttl_minutes };
       setToken(await createJoinToken(body));
     } catch (error) {
       message.error(errorMessage(error));
@@ -84,6 +104,20 @@ function JoinModal({ node, onClose }: JoinModalProps) {
         maskClosable={false}
       >
         <Flex vertical gap="middle">
+          {created?.dns && (
+            <Alert
+              type={created.dns.warning ? 'warning' : 'success'}
+              showIcon
+              title={
+                <>
+                  {t('Domain of the node')}: <Typography.Text copyable>{created.dns.fqdn}</Typography.Text>
+                </>
+              }
+              description={
+                created.dns.warning || t('DNS records created: {records}', { records: created.dns.records.join(', ') })
+              }
+            />
+          )}
           <Typography.Text>
             {t('It installs the agent and Xray on a Linux server with systemd and connects it to this cluster. The node then appears in the table.')}
           </Typography.Text>
@@ -124,6 +158,15 @@ function JoinModal({ node, onClose }: JoinModalProps) {
           <Typography.Paragraph type="secondary">
             {t('Use this after reinstalling the server. The previous certificate of the node stops working once the new one is in use.')}
           </Typography.Paragraph>
+        ) : created ? (
+          <Typography.Paragraph type="secondary">
+            {created.domain
+              ? t('The node {name} with the domain {domain} is registered. Only its command is still missing.', {
+                  name: created.name,
+                  domain: created.domain,
+                })
+              : t('The node {name} is registered. Only its command is still missing.', { name: created.name })}
+          </Typography.Paragraph>
         ) : (
           <>
             <Form.Item
@@ -143,13 +186,16 @@ function JoinModal({ node, onClose }: JoinModalProps) {
             <Form.Item
               name="country_code"
               label={t('Country')}
-              rules={[{ pattern: /^[A-Za-z]{2}$/, message: t('Enter a two-letter code') }]}
+              rules={[{ required: autoDNS, pattern: /^[A-Za-z]{2}$/, message: t('Enter a two-letter code') }]}
             >
               <Input autoComplete="off" maxLength={2} placeholder="NL" />
             </Form.Item>
-            <Form.Item name="address" label={t('Address')} extra={t('Optional host name or IP address')}>
-              <Input autoComplete="off" placeholder="nl-1.example.com" />
-            </Form.Item>
+            <AutoDNSFields />
+            {!autoDNS && (
+              <Form.Item name="address" label={t('Address')} extra={t('Optional host name or IP address')}>
+                <Input autoComplete="off" placeholder="nl-1.example.com" />
+              </Form.Item>
+            )}
           </>
         )}
         <Form.Item name="ttl_minutes" label={t('Command valid for')}>
@@ -290,6 +336,10 @@ export function NodesPage() {
       render: (name: string, node) => (
         <Flex vertical>
           {name}
+          {/* An address that is the same name would only repeat it. */}
+          {node.domain && node.domain !== node.address && (
+            <Typography.Text copyable>{node.domain}</Typography.Text>
+          )}
           {formatNodeAddress(node) && <Typography.Text type="secondary">{formatNodeAddress(node)}</Typography.Text>}
         </Flex>
       ),
@@ -369,8 +419,7 @@ export function NodesPage() {
             <Button
               type="primary"
               icon={<PlusOutlined />}
-              // An admin who is limited to some nodes cannot add others.
-              disabled={!canWrite(session)}
+              disabled={!canAddNodes(session)}
               onClick={() => setJoining({})}
             >
               {t('Add node')}
