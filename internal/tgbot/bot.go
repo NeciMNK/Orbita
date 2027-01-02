@@ -310,7 +310,6 @@ func (b *Bot) registerCommands(ctx context.Context) {
 	defer cancel()
 	userCmds := []map[string]string{
 		{"command": "menu", "description": "Открыть главное меню"},
-		{"command": "start", "description": "Карточка подписки"},
 		{"command": "status", "description": "Статус и трафик"},
 		{"command": "invite", "description": "Пригласить друга"},
 		{"command": "remind", "description": "Напоминания об оплате"},
@@ -574,7 +573,9 @@ func (b *Bot) start(ctx context.Context, sender int64, name, code string) (answe
 	}
 	out := b.home(account, sender)
 	if created {
-		out.text = "Добро пожаловать! Ваш бесплатный тариф активен.\n\n" + out.text
+		out.text = "👋 Добро пожаловать! Ваш бесплатный тариф активен.\n\n" + out.text
+	} else {
+		out.text = "👋 С возвращением!\n\n" + out.text
 	}
 	return out, nil
 }
