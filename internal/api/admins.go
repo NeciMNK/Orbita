@@ -64,7 +64,7 @@ type AdminInfo struct {
 	ID             string    `json:"id"`
 	Username       string    `json:"username"`
 	Role           auth.Role `json:"role"`
-	AllowedNodeIDs []string  `json:"allowed_node_ids"` // empty means all, except for a node_admin
+	AllowedNodeIDs []string  `json:"allowed_node_ids"` // empty means all, but none for a node_admin
 	Disabled       bool      `json:"disabled"`
 	TOTPEnabled    bool      `json:"totp_enabled"`
 	Source         string    `json:"source"` // "env" or "store"
@@ -87,7 +87,8 @@ type AdminChange struct {
 	Disabled       *bool
 }
 
-// checkAdminScope reports whether a role and a list of nodes fit together.
+// checkAdminScope reports whether a role and a list of nodes fit together. The list of a node_admin
+// may be empty: auth.Session.Scoped then allows no node until they add their first own one.
 func checkAdminScope(role auth.Role, nodeIDs []string) error {
 	switch {
 	case !role.Valid():
@@ -95,8 +96,6 @@ func checkAdminScope(role auth.Role, nodeIDs []string) error {
 	case role == auth.RoleOwner && len(nodeIDs) > 0:
 		// An owner can create other owners, so a limit would only look like one.
 		return fmt.Errorf("%w: an owner cannot be limited to nodes", errInvalidAdmin)
-	case role == auth.RoleNodeAdmin && len(nodeIDs) == 0:
-		return fmt.Errorf("%w: a node_admin needs at least one node in allowed_node_ids", errInvalidAdmin)
 	case len(nodeIDs) > maxAdminNodes || slices.ContainsFunc(nodeIDs, func(id string) bool { return !uuidPattern.MatchString(id) }):
 		return fmt.Errorf("%w: allowed_node_ids must contain at most %d UUIDs", errInvalidAdmin, maxAdminNodes)
 	}
@@ -318,7 +317,7 @@ func (s *MemoryStore) restoreAdmins(records []adminRecord) error {
 		if r.ID == "" || r.Username == "" || seen["id:"+r.ID] || seen["name:"+r.Username] {
 			return fmt.Errorf("admin %q has an empty or duplicate id or username", r.Username)
 		}
-		// A list that got lost would turn a limited account into an unlimited one.
+		// The state file may have been edited by hand, so it has to follow the rules of the API.
 		if err := checkAdminScope(r.Role, r.AllowedNodeIDs); err != nil {
 			return fmt.Errorf("admin %q: %w", r.Username, err)
 		}

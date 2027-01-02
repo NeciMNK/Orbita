@@ -107,6 +107,67 @@ func TestNodeAdminCreatesNode(t *testing.T) {
 	}
 }
 
+// TestNodeAdminWithoutNodes covers a server owner who starts with no node at all. The empty list must
+// mean "none" everywhere and never "all".
+func TestNodeAdminWithoutNodes(t *testing.T) {
+	const ok, no = http.StatusOK, http.StatusForbidden
+	for name, list := range map[string]string{"empty": `,"allowed_node_ids":[]`, "omitted": ""} {
+		t.Run(name, func(t *testing.T) {
+			// A panel of its own per case, as the number of logins per address is limited.
+			a := newScopedAPI(t)
+			dir := t.TempDir()
+			if err := a.store.OpenState(StateOptions{Dir: dir, Nodes: a.hub}); err != nil {
+				t.Fatal(err)
+			}
+			a.owner = a.login("owner")
+			body := fmt.Sprintf(`{"username":%q,"password":%q,"role":"node_admin"%s}`, name, testPassword, list)
+			account := decode[AdminInfo](t, a.owner.want("POST", "/admins", body, http.StatusCreated))
+			if account.AllowedNodeIDs == nil || len(account.AllowedNodeIDs) != 0 {
+				t.Errorf("%s: unexpected nodes %v", name, account.AllowedNodeIDs)
+			}
+
+			// An update may take away the last node.
+			path := "/admins/" + account.ID
+			a.owner.want("PUT", path, fmt.Sprintf(`{"allowed_node_ids":[%q]}`, a.mine), ok)
+			if got := decode[AdminInfo](t, a.owner.want("PUT", path, `{"allowed_node_ids":[]}`, ok)); len(got.AllowedNodeIDs) != 0 {
+				t.Errorf("%s: nodes are left after the update: %v", name, got.AllowedNodeIDs)
+			}
+
+			c := a.login(name)
+			for _, list := range []string{"/nodes", "/hosts"} {
+				if got := strings.TrimSpace(c.want("GET", list, "", ok).Body.String()); got != "[]" {
+					t.Errorf("%s: GET %s returned %s, want []", name, list, got)
+				}
+			}
+			c.want("GET", "/nodes/"+a.other+"/warp", "", no)
+			c.want("PUT", "/nodes/"+a.other+"/access-policy", `{"mode":"all"}`, no)
+			c.want("PUT", "/hosts/"+a.otherHost+"/access-policy", `{"mode":"all"}`, no)
+			c.want("POST", "/nodes/join-tokens", fmt.Sprintf(`{"node_id":%q}`, a.other), no)
+			c.want("POST", "/nodes/join-tokens", `{"name":"nobody's"}`, no)
+			c.want("GET", "/users", "", no)
+
+			own := decode[nodecontrol.Node](t, c.want("POST", "/nodes", fmt.Sprintf(`{"name":"own-%s"}`, name), http.StatusCreated))
+			for session, c := range map[string]*client{"open": c, "new": a.login(name)} {
+				nodes := decode[[]nodecontrol.Node](t, c.want("GET", "/nodes", "", ok))
+				me := decode[sessionInfo](t, c.want("GET", "/auth/me", "", ok))
+				if len(nodes) != 1 || nodes[0].ID != own.ID || !slices.Equal(me.AllowedNodeIDs, []string{own.ID}) {
+					t.Errorf("%s, %s session: sees %+v and may use %v, want only %s", name, session, nodes, me.AllowedNodeIDs, own.ID)
+				}
+				c.want("GET", "/nodes/"+own.ID+"/warp", "", ok)
+				c.want("GET", "/nodes/"+a.other+"/warp", "", no)
+			}
+
+			reopened := NewMemoryStore()
+			if err := reopened.OpenState(StateOptions{Dir: dir}); err != nil {
+				t.Fatal(err)
+			}
+			if stored, _ := reopened.adminByUsername(name); !slices.Equal(stored.allowedNodeIDs, []string{own.ID}) {
+				t.Errorf("%s: after a restart: %v, want %s", name, stored.allowedNodeIDs, own.ID)
+			}
+		})
+	}
+}
+
 func TestGrantNodeLimits(t *testing.T) {
 	store := NewMemoryStore()
 	add := func(name string, role auth.Role, nodes ...string) string {

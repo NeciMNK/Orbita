@@ -1265,12 +1265,13 @@ export const ru = {
   'Manages only the selected nodes and the hosts on them, and can add own nodes':
     'Управляет только выбранными узлами и подключениями на них, может добавлять свои узлы',
   'Manages users, nodes and hosts': 'Управляет клиентами, узлами и подключениями',
+  'Only own nodes, none yet': 'Только свои узлы, пока нет',
+  'Optional. Leave it empty to let the admin sign in and add their own servers. They see no other nodes.':
+    'Необязательно. Оставьте пустым, чтобы администратор мог войти и добавить свои серверы. Чужих узлов он не увидит.',
   'Saving logs the admin out everywhere.': 'После сохранения администратору придётся войти заново на всех устройствах.',
-  'Select at least one node': 'Выберите хотя бы один узел',
   'Set by the environment of the panel. It can only be changed on the server.':
     'Задана переменными окружения панели. Изменить её можно только на сервере.',
   'The admin is logged out at once.': 'Администратор сразу потеряет доступ.',
-  'The admin sees and manages nothing else': 'Больше ничего администратор не видит и не меняет',
   'the admin accounts': 'учётные записи администраторов',
 
   // ----- Access policies and bound connections -----

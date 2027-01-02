@@ -3101,7 +3101,8 @@ components:
       maxItems: 1000
       description: |
         If not empty, the admin sees and manages only these nodes and the hosts on them; all other
-        routes answer 403. Required for a `node_admin`, refused for an `owner`.
+        routes answer 403. Empty or omitted on creation, it means all nodes for an `operator` or
+        `viewer`, but none for a `node_admin`, who can still add their own. Refused for an `owner`.
       items:
         type: string
         format: uuid

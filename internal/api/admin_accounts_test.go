@@ -53,7 +53,6 @@ func TestAdminCRUD(t *testing.T) {
 		"unknown role":   `{"username":"b","password":"long enough pw","role":"root"}`,
 		"no role":        `{"username":"b","password":"long enough pw"}`,
 		"no name":        `{"password":"long enough pw","role":"viewer"}`,
-		"no nodes":       `{"username":"b","password":"long enough pw","role":"node_admin"}`,
 		"limited owner":  `{"username":"b","password":"long enough pw","role":"owner","allowed_node_ids":["` + unknownID + `"]}`,
 		"no UUID":        `{"username":"b","password":"long enough pw","role":"viewer","allowed_node_ids":["x"]}`,
 	} {
@@ -163,9 +162,9 @@ func TestPersistAdmins(t *testing.T) {
 	if got, _ := open("friend").adminByUsername("friend"); got.role != auth.RoleOwner {
 		t.Errorf("the fallback owner is hidden: %+v", got)
 	}
-	// A limited account without its list must not become an unlimited one.
-	if CheckState([]byte(strings.Replace(string(data), `"allowed_node_ids":["`+node+`"]`, `"allowed_node_ids":[]`, -1))) == nil {
-		t.Error("a node admin without nodes was accepted")
+	// A node admin without nodes is valid; TestNodeAdminWithoutNodes checks that they stay limited.
+	if err := CheckState([]byte(strings.Replace(string(data), `"allowed_node_ids":["`+node+`"]`, `"allowed_node_ids":[]`, -1))); err != nil {
+		t.Errorf("a node admin without nodes was refused: %v", err)
 	}
 }
 

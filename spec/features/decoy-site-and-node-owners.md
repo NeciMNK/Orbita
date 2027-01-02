@@ -46,6 +46,7 @@ Every HTTPS server without a route for `/` serves `/var/www/orbita-decoy`: `/` i
 
 ## 3. Node admins
 
+- An owner may create or edit a `node_admin` with an empty `allowed_node_ids`. The empty list means no node, never all: `GET /api/v1/nodes` returns `[]` and every existing node answers 403, until the admin adds their first own server.
 - `POST /api/v1/nodes` is open to `node_admin`. The new node is added to `allowed_node_ids` of the account in `state.json` and to all its open sessions before the answer is sent. Automatic names and the decoy site work as for other nodes.
 - Other roles with a list of nodes still get 403: an owner chose the list, and it does not grow.
 - A join token without `node_id` stays forbidden, since nobody would own the node that it creates. The UI registers the node first.

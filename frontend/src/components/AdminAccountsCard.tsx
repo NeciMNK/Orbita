@@ -120,10 +120,9 @@ function AdminModal({ admin, own, nodes, onClose, onSaved }: AdminModalProps) {
             label={t('Allowed nodes')}
             extra={
               role === 'node_admin'
-                ? t('The admin sees and manages nothing else')
+                ? t('Optional. Leave it empty to let the admin sign in and add their own servers. They see no other nodes.')
                 : t('Empty means all nodes. With a selection, the admin sees only these nodes and their hosts.')
             }
-            rules={[{ required: role === 'node_admin', type: 'array', message: t('Select at least one node') }]}
           >
             <Select
               mode="multiple"
@@ -176,10 +175,11 @@ export function AdminAccountsCard() {
     {
       title: t('Allowed nodes'),
       dataIndex: 'allowed_node_ids',
-      render: (ids: string[]) => (
+      render: (ids: string[], admin) => (
         <Flex wrap gap={4} style={{ maxWidth: 320 }}>
           {ids.length === 0
-            ? t('All nodes')
+            ? // An empty list is no limit for other roles, but no access for a node_admin.
+              t(admin.role === 'node_admin' ? 'Only own nodes, none yet' : 'All nodes')
             : ids.map((id) => <Tag key={id}>{nodes.data?.find((node) => node.id === id)?.name ?? id}</Tag>)}
         </Flex>
       ),
