@@ -83,8 +83,8 @@ func TestPerpetualFreePlanViaTelegram(t *testing.T) {
 	if got, err := b.Status(ctx, 42); err != nil || got.Status != string(StatusActive) {
 		t.Errorf("after 20 years: %+v, %v", got, err)
 	}
-	if got, err := b.Extend(ctx, 1, account.Username, 7); err != nil || got.ExpireAt != nil {
-		t.Errorf("an extension gave the plan an end: %+v, %v", got, err)
+	if got, err := b.Extend(ctx, 1, account.Username, -7); err != nil || got.ExpireAt != nil {
+		t.Errorf("a negative extension gave the plan an end: %+v, %v", got, err)
 	}
 	// Saving the free plan card replaces the plan, which must not turn its tier into a paid one.
 	if err := a.store.DeletePlan(free.ID, Actor{}); err != nil {
@@ -95,6 +95,90 @@ func TestPerpetualFreePlanViaTelegram(t *testing.T) {
 	}
 	if u := a.user(id); u.IsFreePlan || u.SpeedTierID != "" || u.ExpireAt == nil || !u.ExpireAt.Equal(now.AddDate(0, 0, 30)) {
 		t.Errorf("unexpected user after the payment: %+v", u)
+	}
+}
+
+// TestExtendFreePlanStartsPaidTerm grants paid days to users on the perpetual free plan through both
+// admin interfaces.
+func TestExtendFreePlanStartsPaidTerm(t *testing.T) {
+	ctx := context.Background()
+	for name, extend := range map[string]func(a *testAPI, u UserInfo){
+		"api": func(a *testAPI, u UserInfo) {
+			call[User](a, "POST", "/users/"+u.ID+"/extend", `{"days":30}`, http.StatusOK)
+		},
+		"telegram": func(a *testAPI, u UserInfo) {
+			got, err := NewTelegramBackend(a.store, "").Extend(ctx, 1, u.Username, 30)
+			if err != nil || got.ExpireAt == nil || !got.ExpireAt.Equal(*inDays(30)) {
+				a.t.Errorf("got %+v, %v", got, err)
+			}
+		},
+	} {
+		// check extends a free user and compares everything that the grant decides.
+		check := func(t *testing.T, a *testAPI, id, planID, tierID string, limit int64, status UserStatus) {
+			t.Helper()
+			if u := a.user(id); !u.IsFreePlan || u.ExpireAt != nil {
+				t.Fatalf("not on the perpetual free plan: %+v", u)
+			}
+			extend(a, a.user(id))
+			if u := a.user(id); u.IsFreePlan || u.ExpireAt == nil || !u.ExpireAt.Equal(*inDays(30)) || u.Status != status ||
+				u.PlanID != planID || u.SpeedTierID != tierID || u.TrafficLimitBytes != limit {
+				t.Errorf("unexpected user after the grant: %+v", u)
+			}
+			log := a.store.AuditLog()
+			if last := log[len(log)-1]; last.Action != "user.extend" || last.Payload["days"] != 30 {
+				t.Errorf("unexpected audit entry: %+v", last)
+			}
+		}
+		// start issues the free plan to a new user.
+		start := func(t *testing.T) (a *testAPI, id, freeID string) {
+			t.Helper()
+			a = newTestAPI(t)
+			free, _ := a.addPlans(a.addTier("slow"))
+			if _, _, err := NewTelegramBackend(a.store, "").Start(ctx, 42, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			return a, a.store.ListUsers()[0].ID, free.ID
+		}
+		t.Run(name+"/new user", func(t *testing.T) {
+			a, id, _ := start(t)
+			check(t, a, id, "", "", 0, StatusActive)
+		})
+		t.Run(name+"/free plan deleted", func(t *testing.T) {
+			a, id, freeID := start(t)
+			if err := a.store.DeletePlan(freeID, Actor{}); err != nil {
+				t.Fatal(err)
+			}
+			check(t, a, id, "", "", 0, StatusActive)
+		})
+		t.Run(name+"/own limit stays", func(t *testing.T) {
+			a, id, _ := start(t)
+			limit := int64(500)
+			if _, err := a.store.UpdateUser(id, UserEdit{TrafficLimitBytes: &limit}, Actor{}); err != nil {
+				t.Fatal(err)
+			}
+			check(t, a, id, "", "", limit, StatusActive)
+		})
+		t.Run(name+"/disabled stays disabled", func(t *testing.T) {
+			a, id, _ := start(t)
+			status := StatusDisabled
+			if _, err := a.store.UpdateUser(id, UserEdit{Status: &status}, Actor{}); err != nil {
+				t.Fatal(err)
+			}
+			check(t, a, id, "", "", 0, StatusDisabled)
+		})
+		t.Run(name+"/downgraded user", func(t *testing.T) {
+			a := newTestAPI(t)
+			fast := a.addTier("fast")
+			_, paid := a.addPlans(a.addTier("slow"))
+			id := a.addUser("alice", StatusActive, inDays(-1))
+			if _, _, err := a.store.UpdateUserBilling(id, UserBilling{PlanID: &paid.ID, SpeedTierID: &fast}, Actor{}); err != nil {
+				t.Fatal(err)
+			}
+			if n, err := a.store.DowngradeExpired(Actor{}); err != nil || n != 1 {
+				t.Fatalf("got %d, %v", n, err)
+			}
+			check(t, a, id, paid.ID, fast, paid.TrafficLimitBytes, StatusActive)
+		})
 	}
 }
 

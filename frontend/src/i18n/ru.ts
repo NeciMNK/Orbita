@@ -439,6 +439,7 @@ export const ru = {
   'Free plan': 'Бесплатный тариф',
   Friend: 'Друг',
   'Grace {days}d': 'Отсрочка {days} дн.',
+  'Grant paid subscription (+days)': 'Выдать платную подписку (+дни)',
   'Non-Paying': 'Не платит',
   'Number of days to add. A negative number shortens the subscription.':
     'Сколько дней добавить. Отрицательное число сокращает подписку.',

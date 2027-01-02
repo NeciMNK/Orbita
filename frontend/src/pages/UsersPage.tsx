@@ -490,11 +490,13 @@ export function UsersPage() {
       title: t('Extend'),
       key: 'extend',
       render: (_, user) => {
-        // Extending has no effect on unlimited users, except to reactivate them.
-        const unlimited = !user.expire_at && user.status !== 'expired';
+        // Extending has no effect on unlimited users, except to reactivate them. The free plan has no
+        // expiry either, but there the days start a paid term.
+        const unlimited = !user.expire_at && !user.is_free_plan && user.status !== 'expired';
+        const hint = user.is_free_plan ? t('Grant paid subscription (+days)') : undefined;
         const disabled = !writable || unlimited || extendingId !== null || users.loading;
         return (
-          <Tooltip title={unlimited ? t('This user never expires') : undefined}>
+          <Tooltip title={unlimited ? t('This user never expires') : hint}>
             <span>
               <Space.Compact size="small">
                 {EXTEND_DAYS.map((days) => (

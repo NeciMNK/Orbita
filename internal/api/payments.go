@@ -564,8 +564,8 @@ func (s *MemoryStore) CreatePayment(p Payment, actor Actor) (PaymentResult, erro
 	return PaymentResult{Entry: entry, User: s.snapshot(u), AppliedCreditCents: credit}, nil
 }
 
-// startPaidTerm extends a user after a payment. plan is the zero value if the payment only
-// named days. It requires s.mu to be held for writing.
+// startPaidTerm extends a user after a payment or a grant by an admin. plan is the zero value if
+// only days are known. It requires s.mu to be held for writing.
 func (s *MemoryStore) startPaidTerm(u *User, plan billing.Plan, days int, actor Actor) {
 	if u.IsFreePlan {
 		// Days of the free plan are not worth money, so the paid term starts now.
@@ -586,6 +586,30 @@ func (s *MemoryStore) startPaidTerm(u *User, plan billing.Plan, days int, actor 
 		u.PlanID, u.TrafficLimitBytes = plan.ID, plan.TrafficLimitBytes
 	}
 	s.extendAs("user.extend", u, days, actor)
+}
+
+// grantDays is the extension of one user by an admin. Positive days move a user on the free plan to
+// a paid term that starts now, like a payment but without a booking; the perpetual free plan has no
+// expiry that could be shifted. All other extensions only shift the expiry. It requires s.mu to be
+// held for writing.
+func (s *MemoryStore) grantDays(u *User, days int, actor Actor) {
+	if !u.IsFreePlan || days <= 0 {
+		s.extendAs("user.extend", u, days, actor)
+		return
+	}
+	plan, known := s.ledger.Plan(u.PlanID)
+	// A limit that an admin set for this user stays. Once the free plan is deleted, only the origin
+	// of the speed tier tells that the user was put on it.
+	if known && u.TrafficLimitBytes == plan.TrafficLimitBytes || !known && u.SpeedTierFromFreePlan {
+		u.TrafficLimitBytes = 0
+	}
+	if !known || plan.IsFreePlan {
+		plan, _ = s.ledger.Plan(s.downgraded[u.ID].PlanID) // what the user had before, if anything
+	}
+	if u.Status == StatusLimited {
+		u.Status = StatusActive // the used-up quota was that of the free plan
+	}
+	s.startPaidTerm(u, plan, days, actor)
 }
 
 func (s *server) createPayment(w http.ResponseWriter, r *http.Request) {

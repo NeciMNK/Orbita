@@ -68,7 +68,8 @@ type Backend interface {
 	Status(ctx context.Context, telegramID int64) (Account, error)
 	// Credit extends the sender now for a later payment, at most once per 30 days.
 	Credit(ctx context.Context, telegramID int64) (Account, error)
-	// Extend shifts the expiry of any user. The bot has checked that adminID is an admin.
+	// Extend shifts the expiry of any user. Positive days move a user from the free plan to a paid
+	// term that starts now. The bot has checked that adminID is an admin.
 	Extend(ctx context.Context, adminID int64, username string, days int) (Account, error)
 	// Invite creates a single-use invite code.
 	Invite(ctx context.Context, telegramID int64) (code string, expiresAt time.Time, err error)

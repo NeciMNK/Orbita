@@ -125,6 +125,14 @@ func (b *fakeBackend) Credit(_ context.Context, id int64) (Account, error) {
 
 func (b *fakeBackend) Extend(_ context.Context, admin int64, username string, days int) (Account, error) {
 	b.extended = fmt.Sprintf("%d %s %d", admin, username, days)
+	for id, a := range b.accounts { // a known account is on the perpetual free plan, see Start
+		if a.Username == username && days > 0 {
+			expireAt := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, days)
+			a.ExpireAt, a.TrafficLimitBytes = &expireAt, 0
+			b.accounts[id] = a
+			return a, nil
+		}
+	}
 	return Account{Username: username, SubscriptionURL: "https://sub.example.com/sub/foreign"}, nil
 }
 
@@ -253,6 +261,11 @@ func TestCommands(t *testing.T) {
 	if backend.extended != "1 Bob Smith -7" {
 		t.Errorf("got %q", backend.extended)
 	}
+	// The user from /start above is on the perpetual free plan; the admin and the user see the paid term.
+	say(adminID, "/extend tg 30")
+	telegram.wantAnswer("1: tg: +30 days", "used, unlimited", "Expires: 2030-01-31")
+	say(userID, "/status")
+	telegram.wantAnswer("42: ", "Expires: 2030-01-31")
 
 	telegram.mu.Lock()
 	defer telegram.mu.Unlock()

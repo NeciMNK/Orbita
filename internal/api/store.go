@@ -499,7 +499,8 @@ func (s *MemoryStore) extend(u *User, days int) {
 	}
 }
 
-// ExtendUser shifts the expiry of one user by a number of days.
+// ExtendUser shifts the expiry of one user by a number of days. Adding days to a user on the free
+// plan starts a paid term; see grantDays.
 func (s *MemoryStore) ExtendUser(id string, days int, actor Actor) (User, error) {
 	s.mu.Lock()
 	defer s.unlock()
@@ -507,7 +508,7 @@ func (s *MemoryStore) ExtendUser(id string, days int, actor Actor) (User, error)
 	if u == nil {
 		return User{}, fmt.Errorf("user %w", errNotFound)
 	}
-	s.extendAs("user.extend", u, days, actor)
+	s.grantDays(u, days, actor)
 	return s.snapshot(u), nil
 }
 

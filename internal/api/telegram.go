@@ -170,7 +170,7 @@ func (b *TelegramBackend) Extend(_ context.Context, adminID int64, username stri
 	if i < 0 {
 		return tgbot.Account{}, tgbot.UserError("There is no user with this name.")
 	}
-	s.extendAs("user.extend", s.users[i], days, telegramActor(adminID))
+	s.grantDays(s.users[i], days, telegramActor(adminID)) // ends a free plan, like the REST API
 	return b.account(s.users[i]), nil
 }
 

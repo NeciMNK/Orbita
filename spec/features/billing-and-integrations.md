@@ -38,7 +38,7 @@
 - The bot answers in private chats only, because replies contain subscription links. The sender ID supplied by Telegram is the identity.
 - `/start [code]`: issues the free plan, or shows the existing account. With a free plan gate (section 1), it says what to do first. A valid invite code is consumed and the inviter noted in the audit log. An invalid code is refused, so that a typing mistake does not lose the invite.
 - `/status`: status, remaining traffic, expiry. `/credit`: see section 1. `/invite`: a single-use code, valid 7 days, at most 5 open codes per account.
-- `/extend <user> <days>`: only for the IDs in `ORBITA_TG_ADMIN_IDS`.
+- `/extend <user> <days>`: only for the IDs in `ORBITA_TG_ADMIN_IDS`. As with `POST /api/v1/users/{id}/extend`, positive days move a user from the free plan to a paid term that starts now. The plan, speed tier and groups from before a downgrade return, and the traffic limit of the free plan ends. Disabled users stay disabled.
 
 ## 4. Import
 
