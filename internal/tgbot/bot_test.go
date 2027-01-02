@@ -59,6 +59,8 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/bot" + testToken + "/sendMessage":
 		f.sent <- fmt.Sprintf("%d: %s", req.ChatID, req.Text)
 		fmt.Fprint(w, `{"ok":true,"result":{}}`)
+	case "/bot" + testToken + "/setMyCommands", "/bot" + testToken + "/deleteMessage":
+		fmt.Fprint(w, `{"ok":true,"result":true}`)
 	default:
 		f.t.Errorf("unexpected path %s", r.URL.Path)
 		http.NotFound(w, r)

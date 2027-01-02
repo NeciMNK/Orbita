@@ -103,6 +103,29 @@ type Backend interface {
 	AnswerPinOutage(ctx context.Context, telegramID int64, ref string, switchNow bool) error
 }
 
+// RecipientUser is a single client with a linked Telegram account that an admin can message directly.
+type RecipientUser struct {
+	ID         string
+	Username   string
+	TelegramID int64
+}
+
+// ClientTrafficRow summarizes one client's traffic usage for the admin traffic screen.
+type ClientTrafficRow struct {
+	Username          string
+	Status            string
+	TrafficUsedBytes  int64
+	TrafficLimitBytes int64
+}
+
+// AdminExtras is an optional extension of Backend for direct-user broadcasts and traffic reports.
+// Keeping it separate preserves compatibility with minimal Backend implementations in tests.
+type AdminExtras interface {
+	BroadcastUsers(ctx context.Context) ([]RecipientUser, error)
+	StartDirectBroadcast(ctx context.Context, adminID int64, groupIDs, userIDs []string) ([]int64, error)
+	ClientTraffic(ctx context.Context) ([]ClientTrafficRow, error)
+}
+
 // Options configures a Bot.
 type Options struct {
 	Token    string  // required; a credential, never log it
@@ -227,10 +250,11 @@ type button struct {
 
 // answer is a message of the bot with optional rows of buttons.
 type answer struct {
-	text  string
-	keys  [][]button
-	code  string // part of text that a tap copies; may be empty
-	photo []byte // PNG that is sent as a new message with text as its caption; only for buttons
+	text      string
+	keys      [][]button
+	code      string // part of text that a tap copies; may be empty
+	photo     []byte // PNG that is sent as a new message with text as its caption; only for buttons
+	deleteMsg bool   // delete the callback's message instead of editing it (e.g. closing a QR photo)
 }
 
 // params returns the fields that sendMessage and editMessageText have in common.
@@ -257,17 +281,58 @@ func (b *Bot) send(ctx context.Context, chatID int64, a answer) error {
 	return b.call(ctx, "sendMessage", a.params(chatID), nil)
 }
 
-// sendPhoto uploads a PNG with a caption.
-func (b *Bot) sendPhoto(ctx context.Context, chatID int64, image []byte, caption string) error {
+// sendPhoto uploads a PNG with a caption and optional inline keyboard.
+func (b *Bot) sendPhoto(ctx context.Context, chatID int64, image []byte, caption string, keys [][]button) error {
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	// Writing to a buffer cannot fail.
 	_ = form.WriteField("chat_id", strconv.FormatInt(chatID, 10))
 	_ = form.WriteField("caption", caption)
+	if len(keys) > 0 {
+		if markup, err := json.Marshal(map[string]any{"inline_keyboard": keys}); err == nil {
+			_ = form.WriteField("reply_markup", string(markup))
+		}
+	}
 	file, _ := form.CreateFormFile("photo", "qr.png")
 	_, _ = file.Write(image)
 	_ = form.Close()
 	return b.post(ctx, "sendPhoto", form.FormDataContentType(), &body, nil)
+}
+
+// deleteMessage removes a message from a chat (used to dismiss sensitive QR photos cleanly).
+func (b *Bot) deleteMessage(ctx context.Context, chatID, messageID int64) error {
+	return b.call(ctx, "deleteMessage", map[string]any{"chat_id": chatID, "message_id": messageID}, nil)
+}
+
+// registerCommands sets the Telegram side-menu quick command list for users and admins.
+func (b *Bot) registerCommands(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
+	defer cancel()
+	userCmds := []map[string]string{
+		{"command": "menu", "description": "Открыть главное меню"},
+		{"command": "start", "description": "Карточка подписки"},
+		{"command": "status", "description": "Статус и трафик"},
+		{"command": "invite", "description": "Пригласить друга"},
+		{"command": "remind", "description": "Напоминания об оплате"},
+		{"command": "help", "description": "Помощь и инструкция"},
+	}
+	if err := b.call(ctx, "setMyCommands", map[string]any{"commands": userCmds}, nil); err != nil {
+		b.opts.Logger.Warn("register Telegram user commands", "error", err)
+	}
+	adminCmds := append(slices.Clone(userCmds),
+		map[string]string{"command": "broadcast", "description": "Рассылка (группам или клиенту)"},
+		map[string]string{"command": "traffic", "description": "Трафик клиентов"},
+		map[string]string{"command": "extend", "description": "Продлить клиента"},
+		map[string]string{"command": "cancel", "description": "Отменить текущее действие"},
+	)
+	for _, adminID := range b.opts.AdminIDs {
+		if err := b.call(ctx, "setMyCommands", map[string]any{
+			"commands": adminCmds,
+			"scope":    map[string]any{"type": "chat", "chat_id": adminID},
+		}, nil); err != nil {
+			b.opts.Logger.Warn("register Telegram admin commands", "admin_id", adminID, "error", err)
+		}
+	}
 }
 
 // SendText sends a plain text to a user who has started the bot before. It is safe for
@@ -280,6 +345,7 @@ func (b *Bot) SendText(ctx context.Context, telegramID int64, text string) error
 // pauses, so a temporary outage of Telegram or the proxy needs no restart.
 func (b *Bot) Run(ctx context.Context) {
 	defer b.sending.Wait() // ends soon, as ctx has ended as well
+	b.registerCommands(ctx)
 	var offset int64
 	backoff := minBackoff
 	for ctx.Err() == nil {
@@ -380,8 +446,14 @@ func (b *Bot) press(ctx context.Context, c *callback) {
 	if err := b.call(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": c.ID}, nil); err != nil {
 		b.opts.Logger.Warn("confirm Telegram button", "telegram_id", c.From.ID, "error", err)
 	}
+	if out.deleteMsg {
+		if err := b.deleteMessage(ctx, c.Message.Chat.ID, c.Message.ID); err != nil {
+			b.opts.Logger.Warn("delete Telegram message", "telegram_id", c.From.ID, "error", err)
+		}
+		return
+	}
 	if out.photo != nil {
-		err := b.sendPhoto(ctx, c.Message.Chat.ID, out.photo, out.text)
+		err := b.sendPhoto(ctx, c.Message.Chat.ID, out.photo, out.text, out.keys)
 		if err == nil {
 			return
 		}
@@ -424,10 +496,19 @@ func (b *Bot) reply(ctx context.Context, sender int64, name, text string) answer
 		if menu, err = b.startBroadcast(ctx, sender); err == nil {
 			return menu
 		}
+	case "/traffic":
+		var scr answer
+		if scr, err = b.trafficScreen(ctx, sender); err == nil {
+			return scr
+		}
 	case "/cancel":
 		delete(b.broadcasts, sender)
 		delete(b.extending, sender)
-		out = "Отменено."
+		if menu, merr := b.menu(ctx, sender); merr == nil {
+			menu.text = "Отменено.\n\n" + menu.text
+			return menu
+		}
+		return answer{text: "Отменено.", keys: backKeys()}
 	case "/remind":
 		out, err = b.remind(ctx, sender, args)
 	case "/start":

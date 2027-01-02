@@ -70,7 +70,7 @@ func menuKeys(account *Account, admin bool) [][]button {
 		keys = append(keys, []button{{"🔄 Обновить", "m:menu"}, {"❓ Помощь", "m:help"}})
 	}
 	if admin {
-		keys = append(keys, []button{{"📢 Рассылка", "m:broadcast"}},
+		keys = append(keys, []button{{"📢 Рассылка", "m:broadcast"}, {"📊 Трафик клиентов", "m:traffic"}},
 			[]button{{"⏳ Продлить клиента", "m:extend"}, {"🖥 Статус нод", "m:nodes"}})
 	}
 	return keys
@@ -101,6 +101,8 @@ func (b *Bot) pressMenu(ctx context.Context, sender int64, data string) (answer,
 	case "menu":
 		delete(b.extending, sender)
 		return b.menu(ctx, sender)
+	case "close_qr":
+		return answer{deleteMsg: true}, nil
 	case "ai":
 		return b.exitScreen(ctx, sender)
 	case "invite":
@@ -108,6 +110,8 @@ func (b *Bot) pressMenu(ctx context.Context, sender int64, data string) (answer,
 		return answer{text: text, keys: backKeys()}, err
 	case "broadcast":
 		return b.startBroadcast(ctx, sender)
+	case "traffic":
+		return b.trafficScreen(ctx, sender)
 	case "extend":
 		return b.startExtend(sender)
 	case "nodes":
@@ -174,7 +178,11 @@ func linkScreen(account Account, asQR bool) (answer, error) {
 	if err != nil {
 		return answer{}, err
 	}
-	return answer{text: "QR-код вашей личной ссылки, не передавайте его никому. Отсканируйте его в приложении." + guideHint, photo: image}, nil
+	return answer{
+		text:  "QR-код вашей личной ссылки, не передавайте его никому. Отсканируйте его в приложении." + guideHint,
+		photo: image,
+		keys:  [][]button{{{"⬅️ Назад (удалить QR)", "m:close_qr"}}},
+	}, nil
 }
 
 // creditScreen asks before it takes the credit, as there is only one per 30 days.
@@ -325,6 +333,44 @@ func (b *Bot) nodeScreen(ctx context.Context, sender int64) (answer, error) {
 	}
 	return answer{
 		text: strings.Join(lines, "\n"), keys: append([][]button{{{"🔄 Обновить", "m:nodes"}}}, backKeys()...),
+	}, nil
+}
+
+// trafficScreen shows per-client traffic consumption sorted by highest usage first (admin only).
+func (b *Bot) trafficScreen(ctx context.Context, sender int64) (answer, error) {
+	if !b.isAdmin(sender) {
+		return answer{}, errAdminOnly
+	}
+	extras, ok := b.opts.Backend.(AdminExtras)
+	if !ok {
+		return answer{}, UserError("Просмотр трафика клиентов недоступен.")
+	}
+	rows, err := extras.ClientTraffic(ctx)
+	if err != nil {
+		return answer{}, err
+	}
+	var total int64
+	for _, r := range rows {
+		total += r.TrafficUsedBytes
+	}
+	lines := []string{fmt.Sprintf("📊 Трафик клиентов (всего: %s, клиентов: %d):", formatBytes(total), len(rows))}
+	const maxTrafficLines = 30
+	for i, r := range rows[:min(len(rows), maxTrafficLines)] {
+		limit := "безлимит"
+		if r.TrafficLimitBytes > 0 {
+			limit = formatBytes(r.TrafficLimitBytes)
+		}
+		lines = append(lines, fmt.Sprintf("%d. %s — %s / %s", i+1, r.Username, formatBytes(r.TrafficUsedBytes), limit))
+	}
+	if rest := len(rows) - maxTrafficLines; rest > 0 {
+		lines = append(lines, fmt.Sprintf("… и ещё %d", rest))
+	}
+	if len(rows) == 0 {
+		lines = append(lines, "клиентов пока нет")
+	}
+	return answer{
+		text: strings.Join(lines, "\n"),
+		keys: append([][]button{{{"🔄 Обновить", "m:traffic"}}}, backKeys()...),
 	}, nil
 }
 

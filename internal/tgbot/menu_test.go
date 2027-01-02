@@ -45,7 +45,7 @@ func TestMenuKeys(t *testing.T) {
 	b, ctx := newMenuBot(t, backend, ""), context.Background()
 	user := []string{"m:sub", "m:qr", "m:guide", "m:ai", "m:invite", "m:credit", "m:remind", "m:menu", "m:help"}
 	exempt := []string{"m:sub", "m:qr", "m:guide", "m:ai", "m:invite", "m:menu", "m:help"}
-	admin := []string{"m:broadcast", "m:extend", "m:nodes"}
+	admin := []string{"m:broadcast", "m:traffic", "m:extend", "m:nodes"}
 	for _, tt := range []struct {
 		sender int64
 		want   []string

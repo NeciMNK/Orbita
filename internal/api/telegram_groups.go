@@ -34,16 +34,62 @@ func (b *TelegramBackend) BroadcastGroups(context.Context) ([]tgbot.Group, error
 }
 
 // StartBroadcast implements tgbot.Backend.
-func (b *TelegramBackend) StartBroadcast(_ context.Context, adminID int64, groupIDs []string) ([]int64, error) {
-	recipients := b.store.TelegramIDs(groupIDs, nil)
+func (b *TelegramBackend) StartBroadcast(ctx context.Context, adminID int64, groupIDs []string) ([]int64, error) {
+	return b.StartDirectBroadcast(ctx, adminID, groupIDs, nil)
+}
+
+// BroadcastUsers implements tgbot.AdminExtras, returning all clients with a linked Telegram account.
+func (b *TelegramBackend) BroadcastUsers(context.Context) ([]tgbot.RecipientUser, error) {
+	s := b.store
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]tgbot.RecipientUser, 0, len(s.users))
+	for _, u := range s.users {
+		if u.TelegramID != 0 {
+			out = append(out, tgbot.RecipientUser{ID: u.ID, Username: u.Username, TelegramID: u.TelegramID})
+		}
+	}
+	slices.SortFunc(out, func(a, b tgbot.RecipientUser) int { return strings.Compare(a.Username, b.Username) })
+	return out, nil
+}
+
+// StartDirectBroadcast implements tgbot.AdminExtras for broadcasts targeting groups, specific users, or both.
+func (b *TelegramBackend) StartDirectBroadcast(_ context.Context, adminID int64, groupIDs, userIDs []string) ([]int64, error) {
+	recipients := b.store.TelegramIDs(groupIDs, userIDs)
 	slices.Sort(recipients)
 	recipients = slices.Compact(recipients)
 	b.store.mu.Lock()
 	defer b.store.unlock()
 	// Without the text, which may be personal and is in the chat of the admin anyway.
 	b.store.record("telegram.broadcast", "squad", "", telegramActor(adminID),
-		map[string]any{"squad_ids": groupIDs, "recipients": len(recipients)})
+		map[string]any{"squad_ids": groupIDs, "user_ids": userIDs, "recipients": len(recipients)})
 	return recipients, nil
+}
+
+// ClientTraffic implements tgbot.AdminExtras, returning clients sorted by highest traffic consumption first.
+func (b *TelegramBackend) ClientTraffic(context.Context) ([]tgbot.ClientTrafficRow, error) {
+	s := b.store
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]tgbot.ClientTrafficRow, 0, len(s.users))
+	for _, u := range s.users {
+		out = append(out, tgbot.ClientTrafficRow{
+			Username:          u.Username,
+			Status:            string(u.Status),
+			TrafficUsedBytes:  u.TrafficUsedBytes,
+			TrafficLimitBytes: u.TrafficLimitBytes,
+		})
+	}
+	slices.SortFunc(out, func(a, b tgbot.ClientTrafficRow) int {
+		if a.TrafficUsedBytes != b.TrafficUsedBytes {
+			if a.TrafficUsedBytes > b.TrafficUsedBytes {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Username, b.Username)
+	})
+	return out, nil
 }
 
 // SetReminder implements tgbot.Backend.
