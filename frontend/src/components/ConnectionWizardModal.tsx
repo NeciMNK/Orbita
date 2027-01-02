@@ -19,6 +19,7 @@ import {
   Input,
   InputNumber,
   Modal,
+  Radio,
   Row,
   Segmented,
   Select,
@@ -81,13 +82,16 @@ type KeyPart = 'port' | 'secret' | 'path' | 'service_name' | 'seed' | 'reality' 
 
 type FieldPath = (string | number)[];
 
+/** Role of the connection. The API has two flags instead, of which at most one may be set. */
+type RouteMode = 'direct' | 'transit' | 'allowlist';
+
 interface WizardForm {
   name: string;
   domain: string;
   port: number;
   weight: number;
   enabled: boolean;
-  is_whitelist_relay: boolean;
+  route_mode: RouteMode;
   // Mounted for relays only, hence undefined for direct hosts.
   relay_node_id?: string;
   decoy_host_id?: string;
@@ -184,7 +188,7 @@ interface ConnectionWizardModalProps {
   onCreated: () => void;
 }
 
-/** Dialog that creates a direct host or an allowlist relay. */
+/** Dialog that creates a direct host, a permanent transit relay or an allowlist relay. */
 export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreated }: ConnectionWizardModalProps) {
   const { t, tx } = useI18n();
   const { message } = App.useApp();
@@ -206,7 +210,8 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
 
   const defaultProtocol = (drivers.find((driver) => driver.id === 'vless') ?? drivers[0]).id;
   const protocol = Form.useWatch('protocol', form) ?? defaultProtocol;
-  const isRelay = Form.useWatch('is_whitelist_relay', form) ?? false;
+  const routeMode = Form.useWatch('route_mode', form) ?? 'direct';
+  const isRelay = routeMode === 'allowlist';
   const nodeId = Form.useWatch('inbound_node_id', form);
   // Mounted fields only, i.e. exactly what would be submitted.
   const watched = Form.useWatch('inbound', form);
@@ -238,7 +243,7 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
   const followPort = useCallback(() => {
     const listenPort = form.getFieldValue(['inbound', 'listen_port']) as number | null | undefined;
     if (listenPort == null) return;
-    const port = form.getFieldValue('is_whitelist_relay') ? RELAY_PORT : listenPort;
+    const port = form.getFieldValue('route_mode') === 'allowlist' ? RELAY_PORT : listenPort;
     const currentPort = form.getFieldValue('port') as number | null | undefined;
     if (currentPort == null || currentPort === derived.current.port) form.setFieldValue('port', port);
     const tag = `${currentProtocol()}-${listenPort}`;
@@ -305,7 +310,7 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
   // Network and security restrict each other. The later choice wins and corrects the other one,
   // because a disabled option would not tell the admin how to get there.
   const handleChange = (changed: Partial<WizardForm>) => {
-    if (changed.is_whitelist_relay !== undefined) followPort();
+    if (changed.route_mode !== undefined) followPort();
     const change = changed.inbound;
     if (!change) return;
     if ('listen_port' in change) followPort();
@@ -348,7 +353,8 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
         port: values.port,
         weight: values.weight,
         enabled: values.enabled,
-        is_whitelist_relay: values.is_whitelist_relay,
+        is_whitelist_relay: values.route_mode === 'allowlist',
+        is_transit_relay: values.route_mode === 'transit',
         relay_node_id: values.relay_node_id ?? null,
         decoy_host_id: values.decoy_host_id ?? null,
         dns_provider: values.dns_provider ?? '',
@@ -398,25 +404,43 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
     </Tooltip>
   );
 
+  const routeModes: { value: RouteMode; label: string; hint: string }[] = [
+    {
+      value: 'direct',
+      label: t('Direct server (foreign)'),
+      hint: t('An ordinary server that clients reach directly. Also the fallback for transit.'),
+    },
+    {
+      value: 'transit',
+      label: t('Permanent transit (cascade)'),
+      hint: t('Always used first while reachable, which protects the foreign IP addresses. If it is down, clients switch to direct servers by themselves.'),
+    },
+    {
+      value: 'allowlist',
+      label: t('Allowlist-bypass relay'),
+      hint: t('Used only when direct and transit servers are blocked'),
+    },
+  ];
+
   const basicTab = (
     <>
-      <Row gutter={16}>
-        <Col xs={12} sm={6}>
-          <Form.Item name="enabled" label={t('Enabled')} valuePropName="checked">
-            <Switch />
-          </Form.Item>
-        </Col>
-        <Col xs={12} sm={18}>
-          <Form.Item
-            name="is_whitelist_relay"
-            label={t('Allowlist relay')}
-            valuePropName="checked"
-            extra={t('A relay forwards TCP to an exit node and is used when direct hosts are unreachable')}
-          >
-            <Switch />
-          </Form.Item>
-        </Col>
-      </Row>
+      <Form.Item name="enabled" label={t('Enabled')} valuePropName="checked">
+        <Switch />
+      </Form.Item>
+      <Form.Item name="route_mode" label={t('Connection role')}>
+        <Radio.Group>
+          <Space orientation="vertical">
+            {routeModes.map(({ value, label, hint }) => (
+              <Radio key={value} value={value}>
+                <Flex vertical>
+                  {label}
+                  <Typography.Text type="secondary">{hint}</Typography.Text>
+                </Flex>
+              </Radio>
+            ))}
+          </Space>
+        </Radio.Group>
+      </Form.Item>
       <Form.Item name="name" label={t('Remark')} extra={t('Shown to users')} rules={plainNameRules(t, t('Remark'))}>
         <Input autoFocus autoComplete="off" />
       </Form.Item>
@@ -447,8 +471,8 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
       <Form.Item
         name="domain"
         label={t('Link address')}
-        // Check again after toggling the relay switch, which changes the rule.
-        dependencies={['is_whitelist_relay']}
+        // Check again after a change of the role, which changes the rule.
+        dependencies={['route_mode']}
         extra={
           isRelay
             ? t('Must be a domain name, never an IPv4 or IPv6 address: a blocked relay is replaced by a DNS update')
@@ -514,7 +538,7 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
       >
         <Input autoComplete="off" />
       </Form.Item>
-      {isRelay && <RelayFields hosts={hosts} nodes={nodes} />}
+      {routeMode !== 'direct' && <RelayFields hosts={hosts} nodes={nodes} transit={routeMode === 'transit'} />}
       <Alert
         type="info"
         showIcon
@@ -1023,7 +1047,7 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
         initialValues={{
           weight: DEFAULT_WEIGHT,
           enabled: true,
-          is_whitelist_relay: false,
+          route_mode: 'direct',
           protocol: defaultProtocol,
         }}
         onValuesChange={handleChange}

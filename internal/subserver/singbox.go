@@ -2,6 +2,7 @@ package subserver
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/NeciMNK/orbita/internal/routingpreset"
 )
@@ -9,10 +10,11 @@ import (
 // Tags of the groups in Sing-box configs. Host tags start with "proxy-" and cannot
 // collide with them.
 const (
-	singboxSelector  = "select"
-	singboxAuto      = "auto"
-	singboxRelayAuto = "wl-auto"
-	singboxAI        = "ai"
+	singboxSelector    = "select"
+	singboxTransitAuto = "transit-auto"
+	singboxAuto        = "auto"
+	singboxRelayAuto   = "wl-auto"
+	singboxAI          = "ai"
 )
 
 // singboxOutbound covers the outbound types vless, vmess, trojan, shadowsocks, selector,
@@ -115,20 +117,30 @@ func newSingboxOutbound(n *node) singboxOutbound {
 //
 // Relays are never part of the urltest group "auto": it picks the lowest latency without a
 // cost factor, and would therefore send ordinary traffic through a nearby relay. They have
-// the group "wl-auto" of their own instead. Sing-box cannot fall back from one group to the
-// other, so users switch to "wl-auto" by hand when filtering sets in.
+// the group "wl-auto" of their own instead, and transit relays have "transit-auto", which is
+// the default if it exists. Sing-box cannot fall back from one group to the other, so users
+// switch by hand when a whole tier fails.
 func renderSingbox(full plan) ([]byte, error) {
 	p := full.portable().only(func(e endpoint) bool { return e.encryption == "" })
-	if len(p.directs)+len(p.relays) == 0 {
+	if p.tiers() == 0 {
 		return nil, errNoHosts
 	}
 	var hosts []singboxOutbound
 	var directTags, tags []string
+	var groups []singboxOutbound
+	for _, n := range p.transits {
+		hosts = append(hosts, newSingboxOutbound(n))
+	}
+	if len(p.transits) > 0 {
+		tags = append(tags, singboxTransitAuto)
+		groups = append(groups, singboxOutbound{
+			Type: "urltest", Tag: singboxTransitAuto, Outbounds: labels(p.transits), URL: probeURL, Interval: "20s",
+		})
+	}
 	for _, n := range p.directs {
 		hosts = append(hosts, newSingboxOutbound(n))
 		directTags = append(directTags, n.label())
 	}
-	var groups []singboxOutbound
 	if len(directTags) > 0 {
 		tags = append(tags, singboxAuto)
 		groups = append(groups, singboxOutbound{
@@ -142,7 +154,7 @@ func renderSingbox(full plan) ([]byte, error) {
 			Type: "urltest", Tag: singboxRelayAuto, Outbounds: labels(p.relays), URL: probeURL, Interval: "20s",
 		})
 	}
-	tags = append(tags, directTags...)
+	tags = slices.Concat(tags, labels(p.transits), directTags)
 	for _, n := range p.relays {
 		hosts = append(hosts, newSingboxOutbound(n))
 		tags = append(tags, n.label())

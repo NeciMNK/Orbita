@@ -208,6 +208,9 @@ func (s *MemoryStore) Hosts() []Host {
 	return slices.Clone(s.hosts)
 }
 
+// errTwoRelayKinds refuses a host that would be both the first and the last choice of clients.
+var errTwoRelayKinds = errors.New("a host cannot be both a transit relay and an allowlist relay")
+
 // insertHost requires s.mu to be held for writing.
 //
 // A relay needs a domain name because its IP address is expected to change: when it
@@ -216,6 +219,9 @@ func (s *MemoryStore) Hosts() []Host {
 func (s *MemoryStore) insertHost(h Host) (Host, error) {
 	if h.IsWhitelistRelay && !protocol.IsFQDN(h.Domain) {
 		return Host{}, errors.New("allowlist relay domain must be an FQDN")
+	}
+	if h.IsWhitelistRelay && h.IsTransitRelay {
+		return Host{}, errTwoRelayKinds
 	}
 	h.ID = newUUID()
 	s.touch()
@@ -238,7 +244,7 @@ func (s *MemoryStore) CreateHost(h Host, actor Actor) (Host, error) {
 	s.mu.Lock()
 	defer s.unlock()
 	if h.DecoyHostID != "" {
-		if i := s.hostIndex(h.DecoyHostID); i < 0 || s.hosts[i].IsWhitelistRelay {
+		if i := s.hostIndex(h.DecoyHostID); i < 0 || s.hosts[i].IsWhitelistRelay || s.hosts[i].IsTransitRelay {
 			return Host{}, fmt.Errorf("%w: decoy_host_id must be an existing direct host", errInvalidReference)
 		}
 	}
@@ -250,7 +256,7 @@ func (s *MemoryStore) CreateHost(h Host, actor Actor) (Host, error) {
 		return Host{}, err
 	}
 	s.changed("host.create", "host", h.ID, actor,
-		map[string]any{"name": h.Name, "domain": h.Domain, "is_whitelist_relay": h.IsWhitelistRelay})
+		map[string]any{"name": h.Name, "domain": h.Domain, "is_whitelist_relay": h.IsWhitelistRelay, "is_transit_relay": h.IsTransitRelay})
 	return h, nil
 }
 

@@ -3,6 +3,7 @@ package subserver
 import (
 	"encoding/json"
 	"slices"
+	"strconv"
 
 	"github.com/NeciMNK/orbita/internal/routingpreset"
 )
@@ -162,8 +163,8 @@ func relayName(relay *node) string {
 }
 
 // failoverStrategy selects the best direct host and, only while none answers, the best relay.
-// The cost does not exclude relays: it multiplies their measured load by 100, so that any
-// reachable direct host wins.
+// The cost does not exclude relays: it makes their measured load count 10 times, the square
+// root of the cost, so that practically any reachable direct host wins.
 func failoverStrategy() xrayStrategy {
 	return xrayStrategy{Type: "leastLoad", Settings: &leastLoadSettings{
 		Expected: 1, MaxRTT: "3s", Tolerance: 0.2,
@@ -180,33 +181,93 @@ func failoverObservatory(subjects []string) *burstObservatory {
 	}
 }
 
-// smartProfile balances over all direct hosts and all relays at once, so that one profile
-// survives the failure of any of them. State transitions on the client: the best direct host
-// carries the traffic while at least one answers; when filtering blocks all of them, the best
-// relay takes over; once a direct host answers again, traffic returns to it. Both lists must
-// not be empty.
+// tierCosts ranks the tiers of a profile that has transit relays. Xray sorts hosts by the
+// deviation of their round-trip time times the square root of the cost, and reads a cost of 0
+// as 1. The costs are thus a strong preference rather than a strict order: between two healthy
+// tiers, a host with a much steadier connection can still win.
+func tierCosts(p plan) []loadCost {
+	costs := []loadCost{{Regexp: true, Match: "^" + transitPrefix, Value: 0}}
+	if len(p.directs) > 0 {
+		costs = append(costs, loadCost{Regexp: true, Match: "^" + directPrefix, Value: 50})
+	}
+	if len(p.relays) > 0 {
+		costs = append(costs, loadCost{Regexp: true, Match: "^" + relayPrefix, Value: 100})
+	}
+	return costs
+}
+
+// smartProfile balances over the hosts of all tiers at once, so that one profile survives the
+// failure of any of them. State transitions on the client: transit relays carry the traffic
+// while one answers, then the direct hosts, and the allowlist relays once filtering blocks all
+// others; when a better tier answers again, traffic returns to it. At least two tiers must
+// have a host.
 //
 // Pins are left to the nodes, which apply them wherever a user enters. A client-side rule for
 // them would need a fallback of its own and could keep traffic on a blocked host.
 func smartProfile(p plan) xrayProfile {
-	proxies := make([]map[string]any, 0, len(p.directs)+len(p.relays)+2)
-	for _, n := range slices.Concat(p.directs, p.relays) {
-		proxies = append(proxies, n.xrayOutbound(n.tag()))
+	proxies := make([]map[string]any, 0, len(p.transits)+len(p.directs)+len(p.relays)+2)
+	var selector []string
+	for _, tier := range []struct {
+		prefix string
+		nodes  []*node
+	}{{transitPrefix, p.transits}, {directPrefix, p.directs}, {relayPrefix, p.relays}} {
+		if len(tier.nodes) > 0 {
+			selector = append(selector, tier.prefix)
+		}
+		for _, n := range tier.nodes {
+			proxies = append(proxies, n.xrayOutbound(n.tag()))
+		}
 	}
-	selector := []string{directPrefix, relayPrefix}
-	profile := newXrayProfile(smartBalancerTag, p.preset, proxies, smartBalancerTag, &xrayBalancer{
-		Tag: smartBalancerTag, Selector: selector,
-		// Used while no probe has succeeded: a relay is the path most likely to work then.
-		FallbackTag: p.relays[0].tag(),
-		Strategy:    failoverStrategy(),
+	strategy := failoverStrategy()
+	if len(p.transits) > 0 {
+		// Without transit relays direct hosts stay free of cost. A cost of 50 would shrink
+		// their lead over the expensive allowlist relays from 10 times to 1.4 times.
+		strategy.Settings.Costs = tierCosts(p)
+	}
+	// The fallback is used while no probe has succeeded. An allowlist relay is the path most
+	// likely to work then; without one, start with the preferred tier.
+	tag, fallback := smartBalancerTag, p.transits
+	if len(p.relays) > 0 {
+		tag, fallback = smartWLBalancerTag, p.relays
+	}
+	profile := newXrayProfile(tag, p.preset, proxies, tag, &xrayBalancer{
+		Tag: tag, Selector: selector, FallbackTag: fallback[0].tag(), Strategy: strategy,
 	})
 	profile.BurstObservatory = failoverObservatory(selector)
 	return profile
 }
 
+// transitProfile pairs a transit relay with its target, for users who pick a country by hand:
+// they still enter through the relay, and connect directly only while it does not answer.
+func transitProfile(remarks string, p plan, transit, target *node) xrayProfile {
+	pair := plan{transits: []*node{transit}, directs: []*node{target}}
+	selector := []string{transit.tag(), target.tag()}
+	strategy := failoverStrategy()
+	strategy.Settings.Costs = tierCosts(pair)
+	profile := newXrayProfile(remarks, p.preset,
+		[]map[string]any{transit.xrayOutbound(transit.tag()), target.xrayOutbound(target.tag())},
+		transitBalancerTag, &xrayBalancer{
+			// If every probe fails, prefer the path that does not reveal the target.
+			Tag: transitBalancerTag, Selector: selector, FallbackTag: transit.tag(), Strategy: strategy,
+		})
+	profile.BurstObservatory = failoverObservatory(selector)
+	return profile
+}
+
+// transitName returns the name of a transit profile. Several relays may lead to one target,
+// but clients need distinct names, so later ones get a number.
+func transitName(target *node, used map[string]int) string {
+	name := "Transit " + target.remark
+	used[name]++
+	if n := used[name]; n > 1 {
+		name += " " + strconv.Itoa(n)
+	}
+	return name
+}
+
 // relayProfile pairs a relay with a direct "decoy" host. State transitions on the
-// client: while the decoy answers probes it wins, because the relay's latency counts
-// 100 times. When filtering blocks the decoy, its probes fail within about 20
+// client: while the decoy answers probes it wins, because of the relay's cost
+// (see failoverStrategy). When filtering blocks the decoy, its probes fail within about 20
 // seconds and only the relay is left. If every probe fails, fallbackTag still
 // selects the relay, the path most likely to work. Once the decoy answers again,
 // traffic returns to it.
@@ -220,11 +281,13 @@ func relayProfile(p plan, relay, decoy *node) xrayProfile {
 	return profile
 }
 
-// renderXray returns the JSON array of profiles: the auto-selector first, then, if there are
-// direct hosts and relays, the one over all of them, then one profile per direct host and one
-// WL_Balancer profile per relay for users who pick a server by hand.
+// renderXray returns the JSON array of profiles. The auto-selector over the direct hosts comes
+// first, followed by the smart profile if there are at least two tiers. With transit relays
+// they swap places, because clients tend to preselect the first entry and the auto-selector
+// would expose the direct hosts. Then follows one profile per host for users who pick a server
+// by hand: transit relays and allowlist relays with failover, direct hosts on their own.
 func renderXray(p plan) ([]byte, error) {
-	if len(p.directs)+len(p.relays) == 0 {
+	if p.tiers() == 0 {
 		return nil, errNoHosts
 	}
 	single := func(n *node) xrayProfile {
@@ -234,8 +297,20 @@ func renderXray(p plan) ([]byte, error) {
 	if len(p.directs) > 0 {
 		profiles = append(profiles, autoProfile(p))
 	}
-	if len(p.directs) > 0 && len(p.relays) > 0 {
-		profiles = append(profiles, smartProfile(p))
+	if p.tiers() > 1 {
+		at := len(profiles)
+		if len(p.transits) > 0 {
+			at = 0
+		}
+		profiles = slices.Insert(profiles, at, smartProfile(p))
+	}
+	names := make(map[string]int, len(p.transits))
+	for _, transit := range p.transits {
+		if target := p.target(transit); target != nil {
+			profiles = append(profiles, transitProfile(transitName(target, names), p, transit, target))
+		} else {
+			profiles = append(profiles, single(transit))
+		}
 	}
 	for _, n := range p.directs {
 		profiles = append(profiles, single(n))

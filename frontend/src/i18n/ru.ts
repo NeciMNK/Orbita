@@ -378,6 +378,10 @@ export const ru = {
   Strategy: 'Стратегия',
   'Subscription, entry "Auto"': 'Подписка, запись «Auto»',
   'Subscription, one entry per relay': 'Подписка, по записи на каждый релей',
+  'Subscription, one entry over all servers': 'Подписка, одна запись на все серверы',
+  'Subscription, one entry per transit with a target': 'Подписка, по записи на каждый транзит с целевым сервером',
+  'An allowlist relay, else a transit': 'Релей из белого списка, иначе транзит',
+  'The transit': 'Транзит',
   'The entry "Auto" of a subscription contains all direct connections. The app measures them every 3 minutes and uses the fastest one. Until the first result, the server chooses at random according to the weight of the connection and the load of its node.':
     'Запись «Auto» в подписке содержит все прямые подключения. Приложение измеряет их каждые 3 минуты и использует самое быстрое. До первого результата сервер выбирает случайно, с учётом веса подключения и нагрузки его узла.',
   'The relay': 'Релей',
@@ -475,10 +479,27 @@ export const ru = {
 
   // ----- Hosts -----
   'A higher weight attracts more users': 'Чем больше вес, тем больше клиентов',
-  'A relay forwards TCP to an exit node and is used when direct hosts are unreachable':
-    'Релей пересылает TCP на выходной узел и используется, когда прямые подключения недоступны',
   'A relay needs a relay node': 'Для релея нужно выбрать узел',
+  'Allowlist bypass': 'Обход БС',
   'Allowlist relay': 'Релей из белого списка',
+  'Allowlist-bypass relay': 'Релей обхода белых списков',
+  'Always used first while it is reachable': 'Всегда используется первым, пока доступен',
+  'Always used first while reachable, which protects the foreign IP addresses. If it is down, clients switch to direct servers by themselves.':
+    'Всегда используется первым, пока доступен, и защищает иностранные IP-адреса. Если он не работает, клиенты сами переключаются на прямые серверы.',
+  'An ordinary server that clients reach directly. Also the fallback for transit.':
+    'Обычный сервер, к которому клиенты подключаются напрямую. Он же — резерв для транзита.',
+  'Connection role': 'Роль подключения',
+  'Direct server (foreign)': 'Прямой сервер (иностранный)',
+  'No target': 'Без целевого сервера',
+  'Permanent transit (cascade)': 'Постоянный транзит (каскад)',
+  'Relay node (optional)': 'Узел релея (необязательно)',
+  'Target direct server (optional)': 'Целевой прямой сервер (необязательно)',
+  'Target: {name}': 'Целевой сервер: {name}',
+  Transit: 'Транзит',
+  'Used only when direct and transit servers are blocked':
+    'Используется, только когда прямые и транзитные серверы заблокированы',
+  'Users who pick this server go through the transit first, and directly only while the transit is down.':
+    'Клиенты, выбравшие этот сервер, идут сначала через транзит, а напрямую — только пока транзит не работает.',
   'DNS provider': 'DNS-провайдер',
   'DNS record ID': 'ID DNS-записи',
   'DNS zone ID': 'ID DNS-зоны',

@@ -1,5 +1,6 @@
-// Fields of an allowlist relay in the connection wizard. The API refuses them for direct hosts,
-// so the wizard mounts them for relays only, which also keeps them out of the submitted values.
+// Fields of the two kinds of relays in the connection wizard. The API refuses them for direct
+// hosts, so the wizard mounts them for relays only, which also keeps them out of the submitted
+// values. Transit relays have no DNS fields, because only allowlist relays swap their address.
 import { Col, Divider, Form, Input, Row, Select } from 'antd';
 import type { ClusterNode, Host } from '../api/client';
 import { useI18n } from '../i18n';
@@ -10,19 +11,16 @@ const MAX_STANDBY_DOMAINS = 10; // enforced by the API
 interface RelayFieldsProps {
   hosts: Host[];
   nodes: ClusterNode[];
+  /** Permanent transit relay instead of an allowlist relay. */
+  transit: boolean;
 }
 
-/** Relay node, main direct server ("decoy host" in the API), DNS references and standby domains. Use it inside of a form. */
-export function RelayFields({ hosts, nodes }: RelayFieldsProps) {
+/** Relay node, paired direct server ("decoy host" in the API), DNS references and standby domains. Use it inside of a form. */
+export function RelayFields({ hosts, nodes, transit }: RelayFieldsProps) {
   const { t } = useI18n();
-  const form = Form.useFormInstance();
-  const dnsRefRule = {
-    pattern: /^[A-Za-z0-9._-]{0,128}$/,
-    message: t('Use at most 128 letters, digits, ".", "_" and "-"'),
-  };
   // The API refuses a relay as decoy: it would send ordinary traffic through a relay.
   const decoyOptions = hosts
-    .filter((host) => !host.is_whitelist_relay)
+    .filter((host) => !host.is_whitelist_relay && !host.is_transit_relay)
     .map((host) => ({ value: host.id, label: `${host.name} (${host.domain})` }));
 
   return (
@@ -32,10 +30,11 @@ export function RelayFields({ hosts, nodes }: RelayFieldsProps) {
         <Col xs={24} sm={12}>
           <Form.Item
             name="relay_node_id"
-            label={t('Relay node')}
-            rules={[{ required: true, message: t('A relay needs a relay node') }]}
+            label={transit ? t('Relay node (optional)') : t('Relay node')}
+            rules={[{ required: !transit, message: t('A relay needs a relay node') }]}
           >
             <Select
+              allowClear={transit}
               options={nodes.map((node) => ({ value: node.id, label: node.name }))}
               showSearch={{ optionFilterProp: 'label' }}
             />
@@ -44,18 +43,38 @@ export function RelayFields({ hosts, nodes }: RelayFieldsProps) {
         <Col xs={24} sm={12}>
           <Form.Item
             name="decoy_host_id"
-            label={t('Main direct server (while it is not blocked)')}
-            extra={t('Normal traffic goes directly through this server while it is reachable. It switches to relays only when the server is blocked, and returns afterwards.')}
+            label={transit ? t('Target direct server (optional)') : t('Main direct server (while it is not blocked)')}
+            extra={
+              transit
+                ? t('Users who pick this server go through the transit first, and directly only while the transit is down.')
+                : t('Normal traffic goes directly through this server while it is reachable. It switches to relays only when the server is blocked, and returns afterwards.')
+            }
           >
             <Select
               allowClear
               options={decoyOptions}
-              placeholder={t('Automatic')}
+              placeholder={transit ? t('No target') : t('Automatic')}
               showSearch={{ optionFilterProp: 'label' }}
             />
           </Form.Item>
         </Col>
       </Row>
+      {!transit && <AllowlistRelayFields />}
+    </>
+  );
+}
+
+/** What a blocked allowlist relay needs to move to another address or domain. */
+function AllowlistRelayFields() {
+  const { t } = useI18n();
+  const form = Form.useFormInstance();
+  const dnsRefRule = {
+    pattern: /^[A-Za-z0-9._-]{0,128}$/,
+    message: t('Use at most 128 letters, digits, ".", "_" and "-"'),
+  };
+
+  return (
+    <>
       <Row gutter={16}>
         <Col xs={24} sm={8}>
           <Form.Item name="dns_provider" label={t('DNS provider')} rules={[dnsRefRule]}>

@@ -145,6 +145,7 @@ type hostRecord struct {
 	Port             int              `json:"port"`
 	Weight           int              `json:"weight"`
 	IsWhitelistRelay bool             `json:"is_whitelist_relay"`
+	IsTransitRelay   bool             `json:"is_transit_relay"` // missing in older files
 	RelayNodeID      string           `json:"relay_node_id"`
 	DecoyHostID      string           `json:"decoy_host_id"`
 	DNSProvider      string           `json:"dns_provider"`
@@ -346,6 +347,9 @@ func (s *MemoryStore) restore(doc *stateDocument) error {
 		// The same rule as in insertHost: it must hold for every host, no matter its origin.
 		if h.ID == "" || h.IsWhitelistRelay && !protocol.IsFQDN(h.Domain) {
 			return fmt.Errorf("host %q has no id, or is an allowlist relay without an FQDN", h.ID)
+		}
+		if h.IsWhitelistRelay && h.IsTransitRelay {
+			return fmt.Errorf("host %q: %w", h.ID, errTwoRelayKinds)
 		}
 		policy, err := h.AccessPolicy.Normalize() // missing in older files
 		if err != nil {

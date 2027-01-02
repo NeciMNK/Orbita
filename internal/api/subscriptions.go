@@ -87,7 +87,8 @@ func (s *SubscriptionSource) Catalog(userID string) subserver.Catalog {
 			exit := nodes[h.Inbound.NodeID] // the zero value if the host has no known node
 			port, plain := s.store.edgeEndpoint(h)
 			catalog.Hosts = append(catalog.Hosts, subserver.Host{
-				Host: h.protocolHost(), Weight: h.Weight, DecoyHostID: h.DecoyHostID, LoadScore: exit.load,
+				Host: h.protocolHost(), Weight: h.Weight, LoadScore: exit.load,
+				IsTransitRelay: h.IsTransitRelay, DecoyHostID: h.DecoyHostID,
 				CountryCode: exit.country, Role: exit.role, Offline: exit.offline,
 				EdgePort: port, EdgePlainHTTP: plain,
 			})

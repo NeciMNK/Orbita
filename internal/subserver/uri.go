@@ -24,14 +24,18 @@ func renameLink(link, name string) string {
 	return base + "#" + url.PathEscape(name)
 }
 
-// renderURI returns the base64-encoded list of share links, one per line. Links cannot express failover, so relays simply follow the direct hosts. The external
-// links of the user come last.
+// renderURI returns the base64-encoded list of share links, one per line. Links cannot express
+// failover, so the hosts are only listed in the order of preference: transit relays, direct
+// hosts, allowlist relays. The external links of the user come last.
 //
-// A list has no groups either. If there is a choice, its first entry therefore repeats the
-// host that the server selected for this update, under the name of the auto-selector. The
+// A list has no groups either. If there is a choice, an entry before the direct hosts therefore repeats the
+// one that the server selected for this update, under the name of the auto-selector. The
 // weighted shuffle decides anew with each update, which spreads users over the hosts.
 func renderURI(p plan) ([]byte, error) {
 	var links []string
+	for _, n := range p.transits {
+		links = append(links, n.uri)
+	}
 	if auto := p.auto(); len(p.directs) > 1 {
 		links = append(links, renameLink(auto[0].uri, autoName(auto)))
 	}

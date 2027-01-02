@@ -265,9 +265,11 @@ export interface Host {
   port: number;
   weight: number;
   is_whitelist_relay: boolean;
+  /** Permanent transit relay, preferred to direct hosts; never set together with is_whitelist_relay. */
+  is_transit_relay: boolean;
   /** Node that forwards the traffic; set for relays only. */
   relay_node_id: string | null;
-  /** Direct host paired with a relay; null means automatic selection. */
+  /** Direct host paired with a relay; null means automatic selection, or none for a transit relay. */
   decoy_host_id: string | null;
   dns_provider: string;
   dns_zone_id: string;
@@ -309,6 +311,7 @@ export interface CreateHostRequest {
   port: number;
   weight?: number;
   is_whitelist_relay?: boolean;
+  is_transit_relay?: boolean;
   relay_node_id?: string | null;
   decoy_host_id?: string | null;
   dns_provider?: string;

@@ -160,6 +160,9 @@ func TestStateSurvivesRestart(t *testing.T) {
 		"name": "Relay", "domain": "relay.example.net", "is_whitelist_relay": true, "relay_node_id": entry,
 		"decoy_host_id": direct["id"], "dns_zone_id": "zone", "standby_domains": []string{"b.example.net"},
 	}))
+	post("/hosts", hostBody(t, map[string]any{
+		"name": "Transit", "domain": "192.0.2.10", "is_transit_relay": true, "decoy_host_id": direct["id"],
+	}))
 	put("/sub-settings", validSettings)
 	post("/cascades", fmt.Sprintf(`{"name":"C","entry_node_id":%q,"exit_node_ids":[%q]}`, entry, exit))
 	post("/fixed-exits", fmt.Sprintf(`{"user_id":%q,"exit_node_id":%q}`, bob["id"], exit))
@@ -223,7 +226,8 @@ func TestStateSurvivesRestart(t *testing.T) {
 		t.Errorf("unexpected webhooks: %+v", e)
 	}
 	_, private := testInbound(t)
-	if h := next.store.Hosts(); len(h) != 2 || h[0].Inbound.RealityPrivateKey == "" || private == "" {
+	if h := next.store.Hosts(); len(h) != 3 || h[0].Inbound.RealityPrivateKey == "" || private == "" ||
+		h[0].IsTransitRelay || h[1].IsTransitRelay || !h[2].IsTransitRelay || h[2].DecoyHostID != direct["id"] {
 		t.Errorf("unexpected hosts: %+v", h)
 	}
 	if _, totals := next.store.LedgerSummary(1); len(totals) != 1 || totals[0].NetCents != 500-2565 { // three months of the server with 5% off
@@ -253,7 +257,7 @@ func TestStateSurvivesRestart(t *testing.T) {
 	if got := next.store.RecentAudit(1)[0].ID; got != last+1 {
 		t.Errorf("audit IDs do not continue: %d after %d", got, last)
 	}
-	if hosts := next.restart().store.Hosts(); len(hosts) != 1 || hosts[0].DecoyHostID != "" {
+	if hosts := next.restart().store.Hosts(); len(hosts) != 2 || hosts[0].DecoyHostID != "" || hosts[1].DecoyHostID != "" {
 		t.Errorf("a deletion was not stored: %+v", hosts)
 	}
 }

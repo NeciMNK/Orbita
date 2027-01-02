@@ -357,6 +357,7 @@ type hostInfo struct {
 	Port             int         `json:"port"`
 	Weight           int         `json:"weight"`
 	IsWhitelistRelay bool        `json:"is_whitelist_relay"`
+	IsTransitRelay   bool        `json:"is_transit_relay"`
 	RelayNodeID      *string     `json:"relay_node_id"`
 	DecoyHostID      *string     `json:"decoy_host_id"`
 	DNSProvider      string      `json:"dns_provider"`
@@ -389,7 +390,7 @@ func newHostInfo(h Host) hostInfo {
 	pqEncryption, pqSignature := h.Inbound.PostQuantum()
 	return hostInfo{
 		ID: h.ID, Name: h.Name, Domain: h.Domain, Port: h.Port, Weight: h.Weight,
-		IsWhitelistRelay: h.IsWhitelistRelay, RelayNodeID: nullable(h.RelayNodeID), DecoyHostID: nullable(h.DecoyHostID),
+		IsWhitelistRelay: h.IsWhitelistRelay, IsTransitRelay: h.IsTransitRelay, RelayNodeID: nullable(h.RelayNodeID), DecoyHostID: nullable(h.DecoyHostID),
 		DNSProvider: h.DNSProvider, DNSZoneID: h.DNSZoneID, DNSRecordID: h.DNSRecordID, Enabled: h.Enabled,
 		AccessPolicy:   h.AccessPolicy.Canonical(),
 		StandbyDomains: append([]string{}, h.StandbyDomains...), // never null in JSON
@@ -419,6 +420,7 @@ type createHostRequest struct {
 	Port             int             `json:"port"`
 	Weight           *int            `json:"weight"`
 	IsWhitelistRelay bool            `json:"is_whitelist_relay"`
+	IsTransitRelay   bool            `json:"is_transit_relay"`
 	RelayNodeID      *string         `json:"relay_node_id"`
 	DecoyHostID      *string         `json:"decoy_host_id"`
 	DNSProvider      string          `json:"dns_provider"`
@@ -439,7 +441,7 @@ func (req createHostRequest) host(registry *protocol.Registry) (Host, error) {
 	domain, domainOK := protocol.NormalizeAddress(strings.ToLower(req.Domain))
 	h := Host{
 		Name: req.Name, Domain: domain, Port: req.Port, Weight: defaultHostWeight,
-		IsWhitelistRelay: req.IsWhitelistRelay, Enabled: req.Enabled == nil || *req.Enabled,
+		IsWhitelistRelay: req.IsWhitelistRelay, IsTransitRelay: req.IsTransitRelay, Enabled: req.Enabled == nil || *req.Enabled,
 		DNSProvider: req.DNSProvider, DNSZoneID: req.DNSZoneID, DNSRecordID: req.DNSRecordID,
 	}
 	if req.Weight != nil {
@@ -451,6 +453,8 @@ func (req createHostRequest) host(registry *protocol.Registry) (Host, error) {
 	switch {
 	case !validName(h.Name, maxUsernameLength):
 		return Host{}, fmt.Errorf("name must be 1-%d printable characters without surrounding spaces, < or >", maxUsernameLength)
+	case h.IsWhitelistRelay && h.IsTransitRelay:
+		return Host{}, errTwoRelayKinds
 	case h.IsWhitelistRelay && !protocol.IsFQDN(h.Domain):
 		return Host{}, errors.New("domain of an allowlist relay must be a fully qualified domain name, not an IP address")
 	case !domainOK:
@@ -463,8 +467,8 @@ func (req createHostRequest) host(registry *protocol.Registry) (Host, error) {
 		return Host{}, errors.New("relay_node_id and decoy_host_id must be UUIDs")
 	case h.IsWhitelistRelay && h.RelayNodeID == "":
 		return Host{}, errors.New("relay_node_id is required for an allowlist relay")
-	case !h.IsWhitelistRelay && (h.RelayNodeID != "" || h.DecoyHostID != ""):
-		return Host{}, errors.New("relay_node_id and decoy_host_id are only allowed for an allowlist relay")
+	case !h.IsWhitelistRelay && !h.IsTransitRelay && (h.RelayNodeID != "" || h.DecoyHostID != ""):
+		return Host{}, errors.New("relay_node_id and decoy_host_id are only allowed for a relay")
 	case !dnsRefPattern.MatchString(h.DNSProvider) || !dnsRefPattern.MatchString(h.DNSZoneID) ||
 		!dnsRefPattern.MatchString(h.DNSRecordID):
 		return Host{}, errors.New("dns_provider, dns_zone_id and dns_record_id may contain only letters, digits, '.', '_' and '-'")

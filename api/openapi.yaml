@@ -5580,7 +5580,7 @@ components:
           required: [name]
     Host:
       type: object
-      required: [id, name, domain, port, weight, is_whitelist_relay, relay_node_id, decoy_host_id, dns_provider, dns_zone_id, dns_record_id, standby_domains, enabled, inbound, access_policy]
+      required: [id, name, domain, port, weight, is_whitelist_relay, is_transit_relay, relay_node_id, decoy_host_id, dns_provider, dns_zone_id, dns_record_id, standby_domains, enabled, inbound, access_policy]
       properties:
         access_policy:
           $ref: "#/components/schemas/AccessPolicy"
@@ -5596,6 +5596,8 @@ components:
         weight:
           type: integer
         is_whitelist_relay:
+          type: boolean
+        is_transit_relay:
           type: boolean
         relay_node_id:
           type: [string, "null"]
@@ -5666,14 +5668,23 @@ components:
         is_whitelist_relay:
           type: boolean
           default: false
+          description: Allowlist relay, which clients use only while no other host answers
+        is_transit_relay:
+          type: boolean
+          default: false
+          description: >-
+            Permanent transit relay, which clients prefer to direct hosts while it answers.
+            Refused together with `is_whitelist_relay`
         relay_node_id:
           type: [string, "null"]
           format: uuid
-          description: Node that runs the relay; required for an allowlist relay, else refused
+          description: Node that runs the relay; required for an allowlist relay, optional for a transit relay, else refused
         decoy_host_id:
           type: [string, "null"]
           format: uuid
-          description: Direct host to try before the relay; relays only
+          description: >-
+            Direct host paired with the relay; relays only, and never another relay. Clients try it
+            before an allowlist relay, and after a transit relay
         dns_provider:
           type: string
           description: "`cloudflare`; empty means the configured provider"

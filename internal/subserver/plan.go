@@ -24,15 +24,19 @@ const (
 	autoBalancerTag = "Auto_Balancer"
 	wlBalancerTag   = "WL_Balancer"
 	aiBalancerTag   = "AI_Balancer"
-	// smartBalancerTag names the profile over all direct hosts and all relays, too.
-	smartBalancerTag = "Smart_Auto_WL"
+	// The smart tags name the profile over all tiers, too: with and without allowlist relays.
+	smartWLBalancerTag = "Smart_Auto_WL"
+	smartBalancerTag   = "Smart_Auto"
+	// transitBalancerTag belongs to the profile of one transit relay and its target.
+	transitBalancerTag = "Transit_Balancer"
 
-	// The tag prefixes keep the traffic classes apart. "^proxy-wl-" is matched by
-	// the balancer cost rule, so no other outbound may start with it.
-	directPrefix = "proxy-direct-"
-	relayPrefix  = "proxy-wl-"
-	decoyPrefix  = "proxy-decoy-"
-	aiPrefix     = "proxy-ai-"
+	// The tag prefixes keep the traffic classes apart. The balancer cost rules match them,
+	// so no prefix may be the beginning of another one.
+	transitPrefix = "proxy-transit-"
+	directPrefix  = "proxy-direct-"
+	relayPrefix   = "proxy-wl-"
+	decoyPrefix   = "proxy-decoy-"
+	aiPrefix      = "proxy-ai-"
 )
 
 // errNoHosts means that no host can be used in the requested format.
@@ -44,8 +48,11 @@ type Host struct {
 	Weight int
 	// LoadScore is the load of the exit node from 0 (idle) to 1 (saturated).
 	LoadScore float64
-	// DecoyHostID names the direct host paired with an allowlist relay. If empty or
-	// unusable, another direct host is chosen.
+	// IsTransitRelay marks a permanent transit relay, which is preferred to direct hosts while
+	// it answers, so that their addresses stay out of sight. It excludes IsWhitelistRelay.
+	IsTransitRelay bool
+	// DecoyHostID names the direct host paired with a relay. If it is empty or unusable, an
+	// allowlist relay gets another direct host, and a transit relay gets none.
 	DecoyHostID string
 	// CountryCode and Role describe the exit node and give the entry its name. Without a
 	// country the entry keeps the name of the host.
@@ -80,7 +87,10 @@ type node struct {
 
 // tag returns the outbound tag of the node outside of WL_Balancer profiles.
 func (n *node) tag() string {
-	if n.relay {
+	switch {
+	case n.transit:
+		return transitPrefix + n.slug
+	case n.relay:
 		return relayPrefix + n.slug
 	}
 	return directPrefix + n.slug
@@ -114,17 +124,29 @@ func (n *node) xrayOutbound(tag string) map[string]any {
 	return out
 }
 
-// plan holds the hosts of one subscription. Relays are kept apart from direct hosts
-// everywhere, because their traffic is expensive and must only be used when the
-// direct path fails.
+// plan holds the hosts of one subscription in three tiers. Transit relays come first, because
+// they hide the addresses of the direct hosts. Allowlist relays come last, because their
+// traffic is expensive and must only be used when the other paths fail.
 type plan struct {
-	directs []*node
-	relays  []*node
-	preset  routingpreset.Preset
+	transits []*node
+	directs  []*node
+	relays   []*node // allowlist relays
+	preset   routingpreset.Preset
 
 	pins      ExitPins
 	aiDomains []string // of pins, canonical
 	external  []string // see Catalog.ExternalLinks
+}
+
+// tiers returns the number of tiers that have a host. Failover needs at least two.
+func (p plan) tiers() int {
+	count := 0
+	for _, tier := range [][]*node{p.transits, p.directs, p.relays} {
+		if len(tier) > 0 {
+			count++
+		}
+	}
+	return count
 }
 
 // auto returns the direct hosts for automatic selection. A user pinned to an exit gets only
@@ -170,7 +192,8 @@ func (p plan) withExit(nodeID string) []*node {
 // endpoint holds the connection parameters in a neutral form for formats that the
 // protocol drivers do not render themselves.
 type endpoint struct {
-	relay       bool
+	relay       bool   // allowlist relay
+	transit     bool   // permanent transit relay
 	protocol    string // "vless", "vmess", "trojan" or "shadowsocks"
 	address     string
 	port        int
@@ -334,7 +357,7 @@ func renderNode(registry *protocol.Registry, host Host, vlessUUID, slug, name st
 	if n.endpoint, err = parseEndpoint(xray.JSON); err != nil {
 		return nil, err
 	}
-	n.relay = host.IsWhitelistRelay
+	n.relay, n.transit = host.IsWhitelistRelay, host.IsTransitRelay
 	if n.protocol == "shadowsocks" {
 		// Its outbound has no stream settings, so take the networks from the inbound. Health checks
 		// need TCP, hence an inbound with UDP alone does not count as portable.
@@ -376,9 +399,12 @@ func buildPlan(
 			logger.Error("host left out of subscription", "host_id", host.ID, "error", err)
 			continue
 		}
-		if n.relay {
+		switch {
+		case n.transit:
+			p.transits = append(p.transits, n)
+		case n.relay:
 			p.relays = append(p.relays, n)
-		} else {
+		default:
 			p.directs = append(p.directs, n)
 		}
 	}
@@ -386,6 +412,7 @@ func buildPlan(
 		weight := func(n *node) float64 { return n.weight }
 		p.directs = weightedShuffle(p.directs, weight, rnd)
 		p.relays = weightedShuffle(p.relays, weight, rnd)
+		p.transits = weightedShuffle(p.transits, weight, rnd)
 	}
 	return p
 }
@@ -406,11 +433,22 @@ func (p plan) only(usable func(endpoint) bool) plan {
 		}
 		return out
 	}
-	p.directs, p.relays = filter(p.directs), filter(p.relays) // p is a copy
+	p.transits, p.directs, p.relays = filter(p.transits), filter(p.directs), filter(p.relays) // p is a copy
 	return p
 }
 
-// decoy returns the direct host to try before a relay, or nil if there is none. The
+// target returns the direct host paired with a transit relay, or nil. Unlike decoy it never
+// picks a substitute: the entry is named after the target, so users would get a wrong country.
+func (p plan) target(transit *node) *node {
+	for _, n := range p.directs {
+		if transit.decoyID != "" && n.id == transit.decoyID {
+			return n
+		}
+	}
+	return nil
+}
+
+// decoy returns the direct host to try before an allowlist relay, or nil if there is none. The
 // configured one wins. Otherwise prefer a host with another exit node, so that an
 // outage of a single node does not break both paths.
 func (p plan) decoy(relay *node) *node {

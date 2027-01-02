@@ -16,14 +16,41 @@
 
 ### Unified Failover over All Hosts
 
-Applies when a user has at least one direct host and at least one allowlist relay that the format supports. The per-host entries remain, so that a server can be picked by hand.
+Hosts form three tiers:
 
-- **Xray JSON** — profile `Smart_Auto_WL`, right after the auto-selector:
-  - Outbounds: every `proxy-direct-<slug>` and every `proxy-wl-<slug>`.
-  - One `leastLoad` balancer with the settings of `WL_Balancer`, selector `["proxy-direct-", "proxy-wl-"]`, `fallbackTag`: the first relay. `burstObservatory` probes both prefixes with `interval: "20s"`, `sampling: 2`, `timeout: "4s"`.
-  - The fastest direct host is used while any answers, else the best relay. Until the first probes are done, `fallbackTag` applies.
-- **Clash** — `WL-Auto` (`url-test` over all relays, 20 s) and `Smart-Fallback` (`fallback` over `Auto`, `WL-Auto`; 20 s, `lazy: false`), which is the first entry of `PROXY`.
-- **Sing-box** — `wl-auto` (`urltest` over all relays, `20s`), right after `auto` in `select`, also if there are only relays. Sing-box has no fallback group, so the user switches by hand.
+| Tier | Host | Tag prefix | Xray cost | Used |
+| --- | --- | --- | --- | --- |
+| 1 | Permanent transit relay (`is_transit_relay`) | `proxy-transit-` | `0` | first, which protects the addresses of the direct hosts |
+| 2 | Direct host (neither flag) | `proxy-direct-` | `50` | while no transit relay answers |
+| 3 | Allowlist relay (`is_whitelist_relay`) | `proxy-wl-` | `100` | while no other host answers |
+
+Unified failover applies when a user has hosts of at least two tiers that the format supports. Empty tiers are left out everywhere. The per-host entries remain, so that a server can be picked by hand.
+
+- **Xray JSON** — profile `Smart_Auto_WL`, or `Smart_Auto` without allowlist relays. It follows the auto-selector, or precedes it if there are transit relays:
+  - Outbounds: every host of every tier.
+  - One `leastLoad` balancer with the settings of `WL_Balancer`, the tag prefixes as selector and the costs of the table. `fallbackTag`: the first allowlist relay, else the first transit relay. `burstObservatory` probes the same prefixes with `interval: "20s"`, `sampling: 2`, `timeout: "4s"`.
+  - Without transit relays, direct hosts have no cost rule, as in earlier versions.
+  - Until the first probes are done, `fallbackTag` applies.
+  - Costs are weights, not a strict order: Xray sorts by the deviation of the round-trip time times `sqrt(cost)`, and reads a cost of 0 as 1. Transit relays thus lead direct hosts by a factor of 7.1, and direct hosts lead allowlist relays by 1.4, or by 10 if there are no transit relays.
+- **Clash** — `Transit-Auto` (`url-test` over all transit relays, 20 s), `WL-Auto` (`url-test` over all allowlist relays, 20 s) and `Smart-Fallback` (`fallback` over `Transit-Auto`, `Auto`, `WL-Auto`; 20 s, `lazy: false`), which is the first entry of `PROXY`. This order is strict.
+- **Sing-box** — `transit-auto` and `wl-auto` (`urltest`, `20s`) before and after `auto` in `select`, also if there is only one tier. Sing-box has no fallback group, so the user switches by hand.
+- **URI** — links in the order of the tiers, without failover.
+
+### Transit Relay with a Target
+
+A transit relay may name a direct host as its target (`decoy_host_id`). Users who pick that server by hand then still enter through the relay, and connect directly only while it does not answer. The direct host also keeps an entry of its own.
+
+- **Xray JSON** — profile `Transit <name of the target>`, numbered if several relays share the target: balancer `Transit_Balancer` over `proxy-transit-<slug>` (cost 0) and `proxy-direct-<slug>` (cost 50), `fallbackTag`: the relay.
+- **Clash** — group `Fallback-<slug of the relay>` (`fallback`; 20 s, `lazy: false`) over the relay and the target.
+
+If the target is missing or the user may not use it, the relay gets a plain entry. No other host replaces the target, because the name would then be wrong.
+
+### Validation
+
+- `is_transit_relay` and `is_whitelist_relay` exclude each other.
+- `relay_node_id` is required for an allowlist relay, optional for a transit relay, and refused for a direct host.
+- `decoy_host_id` must refer to a direct host, and is refused for a direct host itself.
+- The domain of a transit relay may be an IP address. `standby_domains`, health probes and IP swaps exist for allowlist relays only.
 
 ## 2. Dual Transports
 

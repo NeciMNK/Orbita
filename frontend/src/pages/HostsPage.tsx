@@ -1,6 +1,7 @@
 // Hosts page: the client-facing endpoints, i.e. what a subscription connects to.
-// A direct host is reached on its own node. An allowlist relay only forwards TCP to
-// the inbound of an exit node, and moves to a new IP address through DNS.
+// A direct host is reached on its own node. Clients prefer a permanent transit relay to direct
+// hosts. An allowlist relay is the last resort: it only forwards TCP to the inbound of an exit
+// node, and moves to a new IP address through DNS.
 //
 // Data flow: hosts come from /hosts; /nodes only supplies names and options. New hosts
 // are created in ConnectionWizardModal, which needs the driver schemas of /protocols.
@@ -104,6 +105,30 @@ function PlainTag({ inbound }: { inbound: InboundInfo }) {
   );
 }
 
+/** Shows the role of a connection; the tooltip tells when clients use it. */
+function RoleTag({ host }: { host: Host }) {
+  const { t } = useI18n();
+  if (host.is_transit_relay) {
+    return (
+      <Tooltip title={t('Always used first while it is reachable')}>
+        <Tag color="blue">{t('Transit')}</Tag>
+      </Tooltip>
+    );
+  }
+  if (host.is_whitelist_relay) {
+    return (
+      <Tooltip title={t('Used only when direct and transit servers are blocked')}>
+        <Tag color="purple">{t('Allowlist bypass')}</Tag>
+      </Tooltip>
+    );
+  }
+  return (
+    <Tooltip title={t('An ordinary server that clients reach directly. Also the fallback for transit.')}>
+      <Tag color="green">{t('Direct')}</Tag>
+    </Tooltip>
+  );
+}
+
 /** Explains why the IP of a relay cannot be swapped, or returns undefined if it can. */
 function swapObstacle(host: Host, writable: boolean): MessageKey | undefined {
   if (!writable) return 'Your role does not permit changes';
@@ -146,15 +171,19 @@ export function HostsPage() {
     { title: t('Weight'), dataIndex: 'weight', sorter: (a, b) => a.weight - b.weight },
     {
       title: t('Type'),
-      dataIndex: 'is_whitelist_relay',
-      render: (isRelay: boolean) =>
-        isRelay ? <Tag color="purple">{t('Allowlist relay')}</Tag> : <Tag>{t('Direct')}</Tag>,
+      key: 'role',
+      render: (_, host) => <RoleTag host={host} />,
     },
     {
       title: t('Relay links'),
       key: 'links',
       render: (_, host) =>
-        host.is_whitelist_relay ? (
+        host.is_transit_relay ? (
+          <Flex vertical>
+            <span>{t('Relay: {name}', { name: host.relay_node_id ? nodeName(host.relay_node_id) : '—' })}</span>
+            <span>{t('Target: {name}', { name: host.decoy_host_id ? hostName(host.decoy_host_id) : '—' })}</span>
+          </Flex>
+        ) : host.is_whitelist_relay ? (
           <Flex vertical>
             <span>{t('Relay: {name}', { name: host.relay_node_id ? nodeName(host.relay_node_id) : '—' })}</span>
             <span>{t('Main direct server: {name}', { name: host.decoy_host_id ? hostName(host.decoy_host_id) : t('automatic') })}</span>

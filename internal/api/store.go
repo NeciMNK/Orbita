@@ -182,12 +182,17 @@ type Host struct {
 	Port             int
 	Weight           int
 	IsWhitelistRelay bool
-	RelayNodeID      string // node that runs the relay; relays only
-	DecoyHostID      string // direct host tried before this relay; may be empty
-	DNSProvider      string
-	DNSZoneID        string
-	DNSRecordID      string
-	Enabled          bool
+	// IsTransitRelay marks a permanent transit relay, which clients prefer to direct hosts.
+	// It excludes IsWhitelistRelay.
+	IsTransitRelay bool
+	RelayNodeID    string // node that runs the relay; relays only, optional for transit
+	// DecoyHostID is a direct host; relays only, may be empty. An allowlist relay is used after
+	// it, a transit relay before it.
+	DecoyHostID string
+	DNSProvider string
+	DNSZoneID   string
+	DNSRecordID string
+	Enabled     bool
 	// StandbyDomains are replacements in case Domain itself gets blocked; relays only.
 	// The slice is never changed after creation, so copies of the host may share it.
 	StandbyDomains []string

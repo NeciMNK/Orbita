@@ -38,6 +38,20 @@ const RULES: BalancerRule[] = [
     fallback: 'A direct connection chosen by weight',
   },
   {
+    tag: 'Smart_Auto / Smart_Auto_WL',
+    place: 'Subscription, one entry over all servers',
+    strategy: 'leastLoad (transit 0, direct 50, relay 100, maxRTT 3s)',
+    observatory: 'burstObservatory: 20s, sampling 2, timeout 4s',
+    fallback: 'An allowlist relay, else a transit',
+  },
+  {
+    tag: 'Transit_Balancer',
+    place: 'Subscription, one entry per transit with a target',
+    strategy: 'leastLoad (transit 0, direct 50, maxRTT 3s)',
+    observatory: 'burstObservatory: 20s, sampling 2, timeout 4s',
+    fallback: 'The transit',
+  },
+  {
     tag: 'WL_Balancer',
     place: 'Subscription, one entry per relay',
     strategy: 'leastLoad (relay × 100, maxRTT 3s)',

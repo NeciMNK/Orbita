@@ -45,6 +45,8 @@ func smartName(host Host, used map[string]int) string {
 	case host.IsWhitelistRelay:
 		// Without the country: what matters is that it works during filtering.
 		name = relayLabel
+	case host.IsTransitRelay:
+		name += "Transit"
 	case host.Role == "gaming":
 		name += "Gaming"
 	default:

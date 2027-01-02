@@ -3,6 +3,7 @@ package subserver
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/NeciMNK/orbita/internal/routingpreset"
@@ -13,6 +14,7 @@ import (
 const (
 	clashSelector       = "PROXY"
 	clashAuto           = "Auto"
+	clashTransitAuto    = "Transit-Auto"
 	clashRelayAuto      = "WL-Auto"
 	clashSmart          = "Smart-Fallback"
 	clashAI             = "AI"
@@ -169,36 +171,52 @@ func newClashProxy(n *node) yamlMap {
 //
 // Every relay gets a native fallback group of its decoy and itself. Clash uses the
 // first member that passes the health check, which gives the behavior of WL_Balancer:
-// direct while possible, relay during filtering, and back afterwards. Smart-Fallback does the
-// same for all hosts at once: the fastest direct host, else the fastest relay. It comes first
-// in the selector and thus is the default of new users.
+// direct while possible, relay during filtering, and back afterwards. A transit relay with a
+// target gets such a group too, in the opposite order. Smart-Fallback does the same for all
+// hosts at once: the fastest transit relay, else the fastest direct host, else the fastest
+// allowlist relay. It comes first in the selector and thus is the default of new users.
 func renderClash(full plan) ([]byte, error) {
 	p := full.portable().only(endpoint.clashUsable)
-	if len(p.directs)+len(p.relays) == 0 {
+	if p.tiers() == 0 {
 		return nil, errNoHosts
 	}
 	var proxies, groups []any
-	var directNames, relayNames, choices []string
+	var directNames, relayNames, choices, smart []string
+	for _, n := range p.transits {
+		proxies = append(proxies, newClashProxy(n))
+	}
+	if len(p.transits) > 0 {
+		choices, smart = append(choices, clashTransitAuto), append(smart, clashTransitAuto)
+		groups = append(groups, yamlMap{
+			{"name", clashTransitAuto}, {"type", "url-test"}, {"proxies", yamlList(labels(p.transits))},
+			{"url", probeURL}, {"interval", 20}, {"lazy", false},
+		})
+	}
 	for _, n := range p.directs {
 		proxies = append(proxies, newClashProxy(n))
 		directNames = append(directNames, n.label())
 	}
 	if len(directNames) > 0 {
-		choices = append(choices, clashAuto)
+		choices, smart = append(choices, clashAuto), append(smart, clashAuto)
 		groups = append(groups, yamlMap{
 			{"name", clashAuto}, {"type", "url-test"}, {"proxies", yamlList(labels(p.auto()))},
 			{"url", probeURL}, {"interval", 180},
 		})
 	}
-	if len(p.directs) > 0 && len(p.relays) > 0 {
-		choices = append([]string{clashSmart}, choices...)
+	// Relays on their own need no group: there is nothing to fall back from.
+	if len(p.relays) > 0 && p.tiers() > 1 {
+		smart = append(smart, clashRelayAuto)
 		groups = append(groups, yamlMap{
 			{"name", clashRelayAuto}, {"type", "url-test"}, {"proxies", yamlList(labels(p.relays))},
 			{"url", probeURL}, {"interval", 20},
 			// A relay must be known to work before it is needed; see the fallback groups below.
 			{"lazy", false},
-		}, yamlMap{
-			{"name", clashSmart}, {"type", "fallback"}, {"proxies", yamlList([]string{clashAuto, clashRelayAuto})},
+		})
+	}
+	if p.tiers() > 1 {
+		choices = append([]string{clashSmart}, choices...)
+		groups = append(groups, yamlMap{
+			{"name", clashSmart}, {"type", "fallback"}, {"proxies", yamlList(smart)},
 			{"url", probeURL}, {"interval", 20}, {"lazy", false},
 		})
 	}
@@ -210,6 +228,16 @@ func renderClash(full plan) ([]byte, error) {
 			{"name", clashAI}, {"type", "fallback"}, {"proxies", yamlList(append(labels(pinned), clashSelector))},
 			{"url", probeURL}, {"interval", 180},
 		})
+	}
+	for _, transit := range p.transits {
+		if target := p.target(transit); target != nil {
+			name := clashFallbackPrefix + transit.slug
+			choices = append(choices, name)
+			groups = append(groups, yamlMap{
+				{"name", name}, {"type", "fallback"}, {"proxies", yamlList([]string{transit.label(), target.label()})},
+				{"url", probeURL}, {"interval", 20}, {"lazy", false},
+			})
+		}
 	}
 	for _, relay := range p.relays {
 		proxies = append(proxies, newClashProxy(relay))
@@ -226,7 +254,7 @@ func renderClash(full plan) ([]byte, error) {
 			})
 		}
 	}
-	choices = append(append(choices, directNames...), relayNames...)
+	choices = slices.Concat(choices, labels(p.transits), directNames, relayNames)
 	selector := yamlMap{{"name", clashSelector}, {"type", "select"}, {"proxies", yamlList(choices)}}
 
 	var rules []any
