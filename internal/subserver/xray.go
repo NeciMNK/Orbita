@@ -183,15 +183,15 @@ func failoverObservatory(subjects []string) *burstObservatory {
 
 // tierCosts ranks the tiers of a profile that has transit relays. Xray sorts hosts by the
 // deviation of their round-trip time times the square root of the cost, and reads a cost of 0
-// as 1. The costs are thus a strong preference rather than a strict order: between two healthy
-// tiers, a host with a much steadier connection can still win.
+// as 1. Using 0 / 100 / 10000 gives each tier a 10x preference over the next tier (transit 1x,
+// direct 10x, allowlist relay 100x), matching failoverStrategy's 10x separation.
 func tierCosts(p plan) []loadCost {
 	costs := []loadCost{{Regexp: true, Match: "^" + transitPrefix, Value: 0}}
 	if len(p.directs) > 0 {
-		costs = append(costs, loadCost{Regexp: true, Match: "^" + directPrefix, Value: 50})
+		costs = append(costs, loadCost{Regexp: true, Match: "^" + directPrefix, Value: 100})
 	}
 	if len(p.relays) > 0 {
-		costs = append(costs, loadCost{Regexp: true, Match: "^" + relayPrefix, Value: 100})
+		costs = append(costs, loadCost{Regexp: true, Match: "^" + relayPrefix, Value: 10000})
 	}
 	return costs
 }

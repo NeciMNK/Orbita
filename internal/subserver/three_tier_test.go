@@ -63,8 +63,8 @@ func TestThreeTiersXray(t *testing.T) {
 		"tag":"Smart_Auto_WL","selector":["proxy-transit-","proxy-direct-","proxy-wl-"],"fallbackTag":"proxy-wl-r1",
 		"strategy":{"type":"leastLoad","settings":{"expected":1,"maxRTT":"3s","tolerance":0.2,"costs":[
 			{"regexp":true,"match":"^proxy-transit-","value":0},
-			{"regexp":true,"match":"^proxy-direct-","value":50},
-			{"regexp":true,"match":"^proxy-wl-","value":100}]}}}]`)
+			{"regexp":true,"match":"^proxy-direct-","value":100},
+			{"regexp":true,"match":"^proxy-wl-","value":10000}]}}}]`)
 	wantJSON(t, "observatory", smart["burstObservatory"], `{"subjectSelector":["proxy-transit-","proxy-direct-","proxy-wl-"],
 		"pingConfig":{"destination":"https://www.gstatic.com/generate_204","interval":"20s","sampling":2,"timeout":"4s"}}`)
 
@@ -76,7 +76,7 @@ func TestThreeTiersXray(t *testing.T) {
 		"tag":"Transit_Balancer","selector":["proxy-transit-t1","proxy-direct-d2"],"fallbackTag":"proxy-transit-t1",
 		"strategy":{"type":"leastLoad","settings":{"expected":1,"maxRTT":"3s","tolerance":0.2,"costs":[
 			{"regexp":true,"match":"^proxy-transit-","value":0},
-			{"regexp":true,"match":"^proxy-direct-","value":50}]}}}]`)
+			{"regexp":true,"match":"^proxy-direct-","value":100}]}}}]`)
 	wantJSON(t, "pair subjects", pair["burstObservatory"].(object)["subjectSelector"], `["proxy-transit-t1","proxy-direct-d2"]`)
 	rules := routing["rules"].([]any)
 	wantJSON(t, "last pair rule", rules[len(rules)-1], `{"type":"field","network":"tcp,udp","balancerTag":"Transit_Balancer"}`)
