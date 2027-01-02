@@ -7,8 +7,8 @@ import (
 	"net/netip"
 )
 
-// This file holds the drivers for the simple Xray inbounds: HTTP and SOCKS proxies and
-// the tunnel, which forwards a port to a fixed target.
+// This file holds the drivers for the simple Xray inbounds: HTTP, SOCKS and mixed proxies
+// and the tunnel, which forwards a port to a fixed target.
 //
 // None of them encrypts. They are meant for trusted networks and devices without a VPN
 // client, and have no share link, which also keeps them out of the subscription
@@ -17,6 +17,7 @@ import (
 const (
 	httpProxyID  = "http"
 	socksProxyID = "socks"
+	mixedProxyID = "mixed"
 	tunnelID     = "tunnel"
 )
 
@@ -35,7 +36,7 @@ func proxyAccount(protocolID string, u UserCredential) (name, password string, e
 	return name, hex.EncodeToString(deriveKey(nil, protocolID+"-password", secret)[:16]), nil
 }
 
-// renderProxyServer renders an HTTP or SOCKS inbound.
+// renderProxyServer renders an HTTP, SOCKS or mixed inbound.
 func renderProxyServer(in Inbound, protocolID string, settings map[string]any, users []UserCredential) ([]byte, error) {
 	sorted, err := sortedUsers(users)
 	if err != nil {
@@ -61,7 +62,7 @@ func renderProxyServer(in Inbound, protocolID string, settings map[string]any, u
 	return json.Marshal(inbound)
 }
 
-// renderProxyClient renders the Xray outbound for an HTTP or SOCKS inbound.
+// renderProxyClient renders the Xray outbound for an HTTP, SOCKS or mixed inbound.
 func renderProxyClient(host Host, protocolID string, user UserCredential, format SubFormat) (*ClientOutbound, error) {
 	if format != SubFormatXray {
 		return nil, unsupportedFormat(protocolID, format)
@@ -73,8 +74,12 @@ func renderProxyClient(host Host, protocolID string, user UserCredential, format
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", protocolID, err)
 	}
+	outbound := protocolID
+	if protocolID == mixedProxyID {
+		outbound = socksProxyID // Xray has no mixed outbound, and only SOCKS carries UDP
+	}
 	return jsonOutbound(protocolID, clientTag(host), map[string]any{
-		"protocol": protocolID,
+		"protocol": outbound,
 		"settings": map[string]any{"servers": []any{map[string]any{
 			"address": host.Domain, "port": host.Port,
 			"users": []any{map[string]any{"user": name, "pass": password}},
@@ -200,6 +205,81 @@ func (SOCKSProxy) RenderClient(host Host, user UserCredential, format SubFormat)
 		return nil, err
 	}
 	return renderProxyClient(host, socksProxyID, user, format)
+}
+
+// MixedProxy is the driver for an Xray inbound that accepts HTTP and SOCKS5 proxy clients on
+// one port. Like both of them it does not encrypt, and always asks for a password.
+type MixedProxy struct{ detachedRuntime }
+
+var _ ProtocolDriver = MixedProxy{}
+
+// NewMixedProxy returns the mixed proxy driver.
+func NewMixedProxy() MixedProxy { return MixedProxy{} }
+
+// ID implements ProtocolDriver.
+func (MixedProxy) ID() string { return mixedProxyID }
+
+// DisplayName implements ProtocolDriver.
+func (MixedProxy) DisplayName() string { return "Mixed (HTTP + SOCKS5)" }
+
+// RuntimeKind implements ProtocolDriver.
+func (MixedProxy) RuntimeKind() RuntimeKind { return RuntimeXrayNative }
+
+// SettingsJSONSchema implements ProtocolDriver.
+func (MixedProxy) SettingsJSONSchema() []byte {
+	return plainInboundSchema("Mixed HTTP and SOCKS5 proxy inbound (unencrypted)", "Not encrypted. Use it only in trusted networks.",
+		securityNone, tcpOnly, `{
+        "udp": {"type": "boolean", "title": "Relay UDP", "default": false},
+        "allow_transparent": {
+          "type": "boolean", "title": "Transparent HTTP proxy", "default": false,
+          "description": "Forwards all HTTP requests, not only proxy requests. Xray versions without this option ignore it"
+        }
+      }`)
+}
+
+type mixedSettings struct {
+	UDP              bool `json:"udp"`
+	AllowTransparent bool `json:"allow_transparent"`
+}
+
+func checkMixedProxy(in Inbound) (mixedSettings, error) {
+	var s mixedSettings
+	if err := checkPlainInbound(in, mixedProxyID, securityNone, tcpOnly, &s); err != nil {
+		return s, fmt.Errorf("mixed: %w", err)
+	}
+	return s, nil
+}
+
+// ValidateInbound implements ProtocolDriver.
+func (MixedProxy) ValidateInbound(cfg json.RawMessage) error {
+	in, err := decodeInbound(cfg)
+	if err != nil {
+		return fmt.Errorf("mixed: %w", err)
+	}
+	_, err = checkMixedProxy(in)
+	return err
+}
+
+// RenderServerConfig implements ProtocolDriver. It returns one Xray inbound object,
+// which listens on loopback only while there are no users.
+func (MixedProxy) RenderServerConfig(in Inbound, users []UserCredential) ([]byte, error) {
+	s, err := checkMixedProxy(in)
+	if err != nil {
+		return nil, err
+	}
+	settings := map[string]any{"auth": "password", "udp": s.UDP}
+	if s.AllowTransparent {
+		settings["allowTransparent"] = true
+	}
+	return renderProxyServer(in, mixedProxyID, settings, users)
+}
+
+// RenderClient implements ProtocolDriver for the xray format, as a SOCKS outbound.
+func (MixedProxy) RenderClient(host Host, user UserCredential, format SubFormat) (*ClientOutbound, error) {
+	if _, err := checkMixedProxy(host.Inbound); err != nil {
+		return nil, err
+	}
+	return renderProxyClient(host, mixedProxyID, user, format)
 }
 
 // Tunnel is the driver for Xray's port forwarder ("dokodemo-door"). It has no

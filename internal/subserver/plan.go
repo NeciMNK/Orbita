@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/NeciMNK/orbita/internal/pqcrypto"
 	"github.com/NeciMNK/orbita/internal/protocol"
@@ -168,21 +169,24 @@ func (p plan) withExit(nodeID string) []*node {
 // protocol drivers do not render themselves.
 type endpoint struct {
 	relay       bool
-	protocol    string // "vless" or "trojan"
+	protocol    string // "vless", "vmess", "trojan" or "shadowsocks"
 	address     string
 	port        int
-	credential  string // VLESS UUID or Trojan password
+	credential  string // UUID of VLESS and VMess, else the password
 	flow        string
 	encryption  string // VLESS encryption; empty if off
-	network     string // "tcp", "ws" or "xhttp"
+	cipher      string // of VMess and Shadowsocks
+	tcpOnly     bool   // Shadowsocks without UDP
+	network     string // "tcp", "ws", "xhttp", "grpc", "httpupgrade" or "kcp"
 	security    string // "tls", "reality" or "none"
 	sni         string
 	fingerprint string
 	alpn        []string
 	publicKey   string
 	shortID     string
-	wsPath      string
-	wsHost      string
+	wsPath      string // of WebSocket and HTTPUpgrade
+	wsHost      string // likewise; empty means the address
+	serviceName string // of gRPC
 }
 
 // parseEndpoint reads the parameters back from a client outbound rendered by the
@@ -199,12 +203,14 @@ func parseEndpoint(raw json.RawMessage) (endpoint, error) {
 					ID         string `json:"id"`
 					Flow       string `json:"flow"`
 					Encryption string `json:"encryption"`
+					Security   string `json:"security"`
 				} `json:"users"`
 			} `json:"vnext"`
 			Servers []struct {
 				Address  string `json:"address"`
 				Port     int    `json:"port"`
 				Password string `json:"password"`
+				Method   string `json:"method"`
 			} `json:"servers"`
 		} `json:"settings"`
 		Stream struct {
@@ -214,6 +220,13 @@ func parseEndpoint(raw json.RawMessage) (endpoint, error) {
 				Path string `json:"path"`
 				Host string `json:"host"`
 			} `json:"wsSettings"`
+			HTTPUpgrade struct {
+				Path string `json:"path"`
+				Host string `json:"host"`
+			} `json:"httpupgradeSettings"`
+			GRPC struct {
+				ServiceName string `json:"serviceName"`
+			} `json:"grpcSettings"`
 			Reality struct {
 				ServerName  string `json:"serverName"`
 				Fingerprint string `json:"fingerprint"`
@@ -232,19 +245,23 @@ func parseEndpoint(raw json.RawMessage) (endpoint, error) {
 	}
 	e := endpoint{
 		protocol: doc.Protocol, network: doc.Stream.Network, security: doc.Stream.Security,
-		wsPath: doc.Stream.WS.Path, wsHost: doc.Stream.WS.Host,
+		wsPath: doc.Stream.WS.Path, wsHost: doc.Stream.WS.Host, serviceName: doc.Stream.GRPC.ServiceName,
+	}
+	if e.network == "httpupgrade" {
+		e.wsPath, e.wsHost = doc.Stream.HTTPUpgrade.Path, doc.Stream.HTTPUpgrade.Host
 	}
 	switch vnext, servers := doc.Settings.VNext, doc.Settings.Servers; {
 	case len(vnext) == 1 && len(vnext[0].Users) == 1:
 		e.address, e.port = vnext[0].Address, vnext[0].Port
 		user := vnext[0].Users[0]
-		e.credential, e.flow = user.ID, user.Flow
+		e.credential, e.flow, e.cipher = user.ID, user.Flow, user.Security
 		// VMess calls its cipher "encryption", too.
 		if e.protocol == "vless" && pqcrypto.Enabled(user.Encryption) {
 			e.encryption = user.Encryption
 		}
 	case len(servers) == 1:
 		e.address, e.port, e.credential = servers[0].Address, servers[0].Port, servers[0].Password
+		e.cipher = servers[0].Method
 	default:
 		return endpoint{}, errors.New("outbound has no single server")
 	}
@@ -258,11 +275,23 @@ func parseEndpoint(raw json.RawMessage) (endpoint, error) {
 	return e, nil
 }
 
-// portable reports whether Sing-box and Clash can use the endpoint. XHTTP exists
+// portable reports whether Sing-box and Clash can use the endpoint. XHTTP and mKCP exist
 // only in Xray, and an unknown transport would make those clients reject the whole
 // config instead of a single server.
 func (e endpoint) portable() bool {
-	return (e.protocol == "vless" || e.protocol == "trojan") && (e.network == "tcp" || e.network == "ws")
+	switch e.protocol {
+	case "shadowsocks":
+		return e.network == "tcp" // see renderNode
+	case "vless", "vmess", "trojan":
+		return slices.Contains([]string{"tcp", "ws", "grpc", "httpupgrade"}, e.network)
+	}
+	return false
+}
+
+// clashUsable reports whether Clash can use a portable endpoint. Its Trojan always uses TLS, and
+// its gRPC does for some protocols, so a server without TLS would never answer.
+func (e endpoint) clashUsable() bool {
+	return e.security != "none" || e.protocol != "trojan" && e.network != "grpc"
 }
 
 // renderNode renders one host with its protocol driver.
@@ -304,6 +333,14 @@ func renderNode(registry *protocol.Registry, host Host, vlessUUID, slug, name st
 		return nil, err
 	}
 	n.relay = host.IsWhitelistRelay
+	if n.protocol == "shadowsocks" {
+		// Its outbound has no stream settings, so take the networks from the inbound. Health checks
+		// need TCP, hence an inbound with UDP alone does not count as portable.
+		n.security, n.network, n.tcpOnly = "none", "tcp", host.Inbound.Network == "tcp"
+		if host.Inbound.Network == "udp" {
+			n.network = "udp"
+		}
+	}
 	return n, nil
 }
 

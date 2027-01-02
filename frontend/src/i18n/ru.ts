@@ -564,8 +564,19 @@ export const ru = {
   'Generate new keys': 'Сгенерировать новые ключи',
   'Network': 'Сеть',
   'This protocol has a fixed transport.': 'У этого протокола фиксированный транспорт.',
-  'WebSocket works with TLS only, so the security was switched to TLS': 'WebSocket работает только с TLS, поэтому выбрана защита TLS',
-  'Reality does not support WebSocket, so the network was switched to TCP': 'Reality не поддерживает WebSocket, поэтому выбрана сеть TCP',
+  'Reality does not support {network}, so the security was switched to TLS': 'Reality не поддерживает {network}, поэтому выбрана защита TLS',
+  'Reality does not support {network}, so the network was switched to TCP': 'Reality не поддерживает {network}, поэтому выбрана сеть TCP',
+  'gRPC service name': 'Имя сервиса gRPC',
+  'A random name keeps scanners from finding the inbound': 'Случайное имя не даёт сканерам обнаружить входящее',
+  'mKCP seed': 'Seed mKCP',
+  'Obfuscation password. Clients receive it with the subscription': 'Пароль обфускации. Клиенты получают его вместе с подпиской',
+  'mKCP runs over UDP and works only with Xray clients': 'mKCP работает поверх UDP и только с клиентами на Xray',
+  'Sing-box and Clash subscriptions leave this connection out. Xray 26 and later may refuse a seed or header type, and the node then keeps its old configuration. If its Xray is that new, clear the seed and choose the header type none.':
+    'В подписки Sing-box и Clash это подключение не попадёт. Xray 26 и новее может отклонить seed или тип заголовка, и тогда узел останется на старой конфигурации. Если на узле такая версия, очистите seed и выберите тип заголовка none.',
+  'The connection has no TLS': 'Подключение без TLS',
+  'No TLS': 'Без TLS',
+  'Use it behind a reverse proxy that ends TLS, or with a protocol that encrypts by itself: VMess, or VLESS with its own encryption. Otherwise everybody on the path can read the traffic and the credentials.':
+    'Используйте за reverse proxy, который завершает TLS, или с протоколом с собственным шифрованием: VMess или VLESS со встроенным шифрованием. Иначе трафик и учётные данные может прочитать любой на пути.',
   Path: 'Путь',
   'A random path keeps scanners from finding the inbound': 'Случайный путь не даёт сканерам обнаружить входящее',
   'Host header': 'Заголовок Host',
@@ -1443,11 +1454,19 @@ export const ru = {
   // ----- Text of the server, looked up with tx() -----
   'HTTP proxy': 'HTTP-прокси',
   'SOCKS5 proxy': 'SOCKS5-прокси',
+  'Mixed (HTTP + SOCKS5)': 'Смешанный (HTTP + SOCKS5)',
+  'Mixed HTTP and SOCKS5 proxy inbound (unencrypted)': 'Входящее HTTP- и SOCKS5-прокси (без шифрования)',
+  'Transparent HTTP proxy': 'Прозрачный HTTP-прокси',
+  'Forwards all HTTP requests, not only proxy requests. Xray versions without this option ignore it':
+    'Пересылает все HTTP-запросы, а не только запросы к прокси. Версии Xray без этой настройки её игнорируют',
+  'Not encrypted. Use it only in trusted networks.': 'Без шифрования. Используйте только в доверенных сетях.',
   'Tunnel (port forward)': 'Туннель (проброс порта)',
   'VLESS inbound': 'Входящее VLESS',
   'VMess inbound': 'Входящее VMess',
   'Trojan inbound': 'Входящее Trojan',
-  'Shadowsocks 2022 inbound': 'Входящее Shadowsocks 2022',
+  'Shadowsocks inbound': 'Входящее Shadowsocks',
+  'With 2022-blake3-chacha20-poly1305 and none all users share one key and cannot be removed individually.':
+    'С методами 2022-blake3-chacha20-poly1305 и none у всех клиентов один ключ, и отключить их по отдельности нельзя.',
   'WireGuard inbound': 'Входящее WireGuard',
   'AmneziaWG inbound': 'Входящее AmneziaWG',
   'Hysteria 2 inbound': 'Входящее Hysteria 2',
@@ -1510,12 +1529,40 @@ export const ru = {
   '32 random hex digits, or a complete FakeTLS secret starting with ee':
     '32 случайные шестнадцатеричные цифры или полный секрет FakeTLS, начинающийся с ee',
   'An integer, or a string from-to': 'Целое число или диапазон вида 100-1000',
-  'Base64 of 16 random bytes for aes-128-gcm, of 32 for the other methods':
-    'Base64 от 16 случайных байт для aes-128-gcm и от 32 для остальных методов',
+  '2022 methods: base64 of 16 random bytes for aes-128-gcm, of 32 for the others. Other methods: any password':
+    'Методы 2022: base64 от 16 случайных байт для aes-128-gcm и от 32 для остальных. Другие методы: любой пароль',
   'Base64, as printed by wg genkey': 'Base64, как выводит wg genkey',
   'CIDR notation, outside of the user address pool': 'В нотации CIDR, вне пула адресов клиентов',
-  'ChaCha20 has no individual user keys: all users share the server key':
-    'У ChaCha20 нет отдельных ключей: все клиенты используют ключ сервера',
+  'Prefer the 2022 methods. none has neither encryption nor authentication: everybody who finds the port can use it':
+    'Предпочитайте методы 2022. У none нет ни шифрования, ни проверки: портом сможет пользоваться любой, кто его найдёт',
+  'VMess cipher': 'Шифр VMess',
+  'Used by clients. none and zero do not encrypt, so combine them with TLS or Reality only':
+    'Используется клиентами. none и zero не шифруют, поэтому применяйте их только с TLS или Reality',
+  'Required for gRPC. A random name keeps scanners from finding the inbound':
+    'Обязательно для gRPC. Случайное имя не даёт сканерам обнаружить входящее',
+  'gRPC multi mode': 'Режим multi в gRPC',
+  'gRPC authority': 'Authority в gRPC',
+  'Host name that clients send; empty means the server name': 'Имя хоста, которое отправляют клиенты; пусто — имя сервера',
+  'mKCP MTU': 'MTU mKCP',
+  'mKCP TTI (ms)': 'TTI mKCP (мс)',
+  'mKCP uplink capacity (MB/s)': 'Скорость отдачи mKCP (МБ/с)',
+  'mKCP downlink capacity (MB/s)': 'Скорость приёма mKCP (МБ/с)',
+  'Each side uses it as its own sending bandwidth': 'Каждая сторона использует это как свою скорость отправки',
+  'mKCP congestion control': 'Управление перегрузкой mKCP',
+  'mKCP header type': 'Тип заголовка mKCP',
+  'Traffic that the packets imitate. Xray 26 and later may refuse anything but none':
+    'Трафик, под который маскируются пакеты. Xray 26 и новее может отклонить всё, кроме none',
+  'Obfuscation password shared with clients. Xray 26 and later may refuse it; leave it empty there':
+    'Общий с клиентами пароль обфускации. Xray 26 и новее может его отклонить, там оставьте поле пустым',
+  'Metadata only': 'Только метаданные',
+  'Never waits for payload. Only FakeDNS can find domains this way':
+    'Не ждёт содержимого. Домен так можно найти только через FakeDNS',
+  'Routing only': 'Только для маршрутизации',
+  'Uses the domain for routing, but connects to the original IP address':
+    'Домен используется для маршрутизации, но соединение идёт на исходный IP-адрес',
+  'Excluded domains': 'Исключённые домены',
+  'Connections to them keep the original address. A domain, or regexp: with a pattern':
+    'Соединения с ними сохраняют исходный адрес. Домен или regexp: с шаблоном',
   'Choose a random value': 'Выберите случайное значение',
   'Default: 1.1.1.1': 'По умолчанию: 1.1.1.1',
   'Default: h3': 'По умолчанию: h3',

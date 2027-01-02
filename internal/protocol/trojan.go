@@ -28,7 +28,7 @@ func (Trojan) RuntimeKind() RuntimeKind { return RuntimeXrayNative }
 
 // SettingsJSONSchema implements ProtocolDriver.
 func (Trojan) SettingsJSONSchema() []byte {
-	return xrayInboundSchema("Trojan inbound", "", "")
+	return xrayInboundSchema("Trojan inbound", "", "", "")
 }
 
 // ValidateInbound implements ProtocolDriver.

@@ -94,10 +94,20 @@ func (in Inbound) PostQuantum() (vlessEncryption, realitySignature bool) {
 	return pqcrypto.Enabled(in.VLESSEncryption), in.Security == securityReality && in.RealityMLDSA65Seed != ""
 }
 
-// Sniffing selects the protocols in which Xray looks for the destination domain.
+// Sniffing selects how Xray looks for the destination domain of a connection. The other fields
+// have no effect unless Enabled is set.
 type Sniffing struct {
-	Enabled      bool     `json:"enabled"`
-	DestOverride []string `json:"dest_override,omitempty"` // http, tls, quic or fakedns
+	Enabled bool `json:"enabled"`
+	// DestOverride holds any of http, tls, quic, fakedns and fakedns+others.
+	DestOverride []string `json:"dest_override,omitempty"`
+	// MetadataOnly looks at the connection metadata alone and never waits for payload. Only
+	// FakeDNS can find a domain that way.
+	MetadataOnly bool `json:"metadata_only,omitempty"`
+	// RouteOnly uses the domain for routing, but still connects to the original address.
+	RouteOnly bool `json:"route_only,omitempty"`
+	// DomainsExcluded are domains, or patterns with the prefix "regexp:", whose connections keep
+	// their original address.
+	DomainsExcluded []string `json:"domains_excluded,omitempty"`
 }
 
 // Host is a client-facing endpoint for an inbound.
@@ -187,7 +197,7 @@ func NewBuiltinRegistry() (*Registry, error) {
 	for _, d := range []ProtocolDriver{
 		// Tier 1: inbounds of the Xray process on the node.
 		NewVLESS(), NewVMess(), NewTrojan(), NewShadowsocks2022(), NewWireGuard(),
-		NewHTTPProxy(), NewSOCKSProxy(), NewTunnel(),
+		NewHTTPProxy(), NewSOCKSProxy(), NewMixedProxy(), NewTunnel(),
 		// Tier 2: separate processes next to Xray.
 		NewHysteria2(), NewTUIC(), NewAmneziaWG(), NewMTProto(),
 	} {

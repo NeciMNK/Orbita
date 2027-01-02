@@ -133,8 +133,8 @@ func TestProtocols(t *testing.T) {
 		RuntimeKind    string         `json:"runtime_kind"`
 		SettingsSchema map[string]any `json:"settings_schema"`
 	}](newTestAPI(t), "GET", "/protocols", "", http.StatusOK)
-	if len(got) != 12 {
-		t.Fatalf("got %d protocols, want 12: %+v", len(got), got)
+	if len(got) != 13 {
+		t.Fatalf("got %d protocols, want 13: %+v", len(got), got)
 	}
 	sidecars := map[string]bool{"amneziawg": true, "hysteria2": true, "mtproto": true, "tuic": true}
 	for _, p := range got {

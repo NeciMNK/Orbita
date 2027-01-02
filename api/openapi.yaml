@@ -2074,7 +2074,10 @@ paths:
                       description: ID of a built-in protocol
                     method:
                       type: string
-                      description: Shadowsocks method, which decides about the key length
+                      description: |
+                        Shadowsocks method. The `2022-blake3-*` methods get a base64 key of fitting
+                        length, `aes-256-gcm`, `aes-128-gcm`, `chacha20-ietf-poly1305`,
+                        `xchacha20-ietf-poly1305` and `none` a random password
                 - type: object
                   required: [type]
                   properties:
@@ -4782,7 +4785,13 @@ components:
           type: string
         path:
           type: string
-          description: For WebSocket or XHTTP
+          description: For WebSocket, HTTPUpgrade or XHTTP
+        service_name:
+          type: string
+          description: For gRPC
+        seed:
+          type: string
+          description: For mKCP
         obfuscation:
           type: object
           description: AmneziaWG parameters Jc to H4
@@ -5679,6 +5688,39 @@ components:
             node. `protocol` selects the driver, whose `settings_schema` from
             `listProtocols` describes the other properties.
           properties:
+            network:
+              type: string
+              description: |
+                `vless`, `vmess` and `trojan` accept `tcp`, `raw`, `ws`, `xhttp`, `grpc`,
+                `httpupgrade` and `kcp`. Reality excludes `ws`, `httpupgrade` and `kcp`.
+            security:
+              type: string
+              enum: [none, tls, reality]
+              description: |
+                `none` is for inbounds behind a reverse proxy that ends TLS, or for protocols that
+                encrypt by themselves. It refuses certificates, Reality settings and `sni_pool`.
+            transport_params:
+              type: object
+              description: |
+                Options of the transport, apart for both sides. Options of another transport than
+                `network` are refused.
+              properties:
+                server:
+                  $ref: "#/components/schemas/ServerTransport"
+                client:
+                  type: object
+                  additionalProperties: true
+                  description: XHTTP only, `xPaddingBytes` and `xmux`
+            sniffing:
+              $ref: "#/components/schemas/Sniffing"
+            settings:
+              type: object
+              additionalProperties: true
+              description: |
+                Options of the protocol, such as `certificates` for TLS, `cipher` for `vmess`
+                (`auto`, `aes-128-gcm`, `chacha20-poly1305`, `none` or `zero`; `security` is an
+                alias), `method` and `password` for `shadowsocks-2022`, or `udp` and
+                `allow_transparent` for `mixed`.
             vless_decryption:
               type: string
               writeOnly: true
@@ -5711,6 +5753,91 @@ components:
             node_id:
               type: string
               format: uuid
+    ServerTransport:
+      type: object
+      additionalProperties: true
+      description: The options of XHTTP are described by the `settings_schema`.
+      properties:
+        path:
+          type: string
+          default: /
+          description: For `ws`, `httpupgrade` and `xhttp`
+        host:
+          type: string
+          description: For `ws`, `httpupgrade` and `xhttp`
+        service_name:
+          type: string
+          pattern: "^[A-Za-z0-9._~-]{1,128}$"
+          description: Required for `grpc`
+        multi_mode:
+          type: boolean
+          default: false
+          description: For `grpc`
+        authority:
+          type: string
+          description: For `grpc`; only clients use it
+        mtu:
+          type: integer
+          minimum: 576
+          maximum: 1460
+          default: 1350
+          description: For `kcp`, like all that follow
+        tti:
+          type: integer
+          minimum: 10
+          maximum: 100
+          default: 50
+          description: Milliseconds
+        uplink_capacity:
+          type: integer
+          minimum: 0
+          maximum: 1000
+          default: 5
+          description: MB/s. Each side uses it as its own sending bandwidth
+        downlink_capacity:
+          type: integer
+          minimum: 0
+          maximum: 1000
+          default: 20
+          description: MB/s
+        congestion:
+          type: boolean
+          default: false
+        header_type:
+          type: string
+          enum: [none, srtp, utp, wechat-video, dtls, wireguard, dns]
+          default: none
+          description: Recent Xray versions refuse anything but `none`
+        seed:
+          type: string
+          writeOnly: true
+          description: Obfuscation password. Recent Xray versions refuse it
+    Sniffing:
+      type: object
+      additionalProperties: false
+      description: How Xray finds the destination domain of a connection; `vless`, `vmess` and `trojan` only
+      properties:
+        enabled:
+          type: boolean
+          default: false
+        dest_override:
+          type: array
+          items:
+            type: string
+            enum: [http, tls, quic, fakedns, fakedns+others]
+        metadata_only:
+          type: boolean
+          default: false
+          description: Never waits for payload, so that only FakeDNS can find a domain
+        route_only:
+          type: boolean
+          default: false
+          description: Uses the domain for routing, but connects to the original address
+        domains_excluded:
+          type: array
+          description: Domains, or patterns with the prefix `regexp:`, whose connections keep the original address
+          items:
+            type: string
     HostHealth:
       type: object
       required: [host_id, probe_vantage, is_healthy, consecutive_failures, consecutive_successes, last_rtt_ms, last_error, checked_at, in_service, kept_by_breaker]

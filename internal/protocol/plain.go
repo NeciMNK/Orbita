@@ -92,6 +92,17 @@ func checkPlainInbound(in Inbound, protocolID, security string, networks []strin
 // network is the default. properties is the JSON object with the settings, and
 // required lists those that must be present.
 func plainInboundSchema(title, description, security string, networks []string, properties string, required ...string) []byte {
+	return plainInboundSchemaWithRules(title, description, security, networks, properties, "", required...)
+}
+
+// plainInboundSchemaWithRules is plainInboundSchema with conditional rules for the settings.
+// rules is a JSON array for "allOf", or empty.
+func plainInboundSchemaWithRules(
+	title, description, security string, networks []string, properties, rules string, required ...string,
+) []byte {
+	if rules != "" {
+		rules = ",\n      \"allOf\": " + rules
+	}
 	quote := func(v any) string {
 		b, _ := json.Marshal(v) // strings and string slices always encode
 		return string(b)
@@ -116,7 +127,7 @@ func plainInboundSchema(title, description, security string, networks []string, 
       "title": "Protocol settings",
       "additionalProperties": false,
       "required": ` + quote(append([]string{}, required...)) + `,
-      "properties": ` + properties + `
+      "properties": ` + properties + rules + `
     }
   }
 }`)

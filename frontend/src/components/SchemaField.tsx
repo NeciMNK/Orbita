@@ -1,5 +1,5 @@
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
-import { Button, Card, Flex, Form, Input, InputNumber, Select, Switch, Typography } from 'antd';
+import { Button, Card, Checkbox, Flex, Form, Input, InputNumber, Select, Switch, Typography } from 'antd';
 import type { ReactElement } from 'react';
 import {
   allowedValues,
@@ -134,6 +134,17 @@ function ArrayField({ schema, root, path, label, value, required, depth }: Schem
   const minItems = schema.minItems ?? 0;
   const maxItems = schema.maxItems ?? Infinity;
   const emptyItem = items.type === 'object' ? requiredDefaults(items, root) : '';
+
+  // A closed set of texts is a choice of several, so checkboxes serve better than a growing list.
+  // They cannot express limits on the number of entries.
+  const choices = allowedValues(items)?.filter((item) => typeof item === 'string');
+  if (choices && schema.minItems === undefined && schema.maxItems === undefined) {
+    return (
+      <Form.Item name={path} label={label} extra={schema.description && tx(schema.description)} required={required}>
+        <Checkbox.Group options={choices} />
+      </Form.Item>
+    );
+  }
 
   return (
     <Form.Item label={label} extra={schema.description && tx(schema.description)} required={required && minItems > 0}>

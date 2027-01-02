@@ -267,7 +267,7 @@ func bind(in Input, plan *Plan) map[string]Binding {
 func (plan *Plan) addHost(x *index, s Settings, h protocol.Host) error {
 	kind := routeOf(h.Inbound)
 	if kind == routeNone {
-		tcp := h.Inbound.Network != "udp" && !slices.Contains([]string{"hysteria2", "tuic", "wireguard", "amneziawg"}, h.Inbound.Protocol)
+		tcp := h.Inbound.Network != "udp" && h.Inbound.Network != "kcp" && !slices.Contains([]string{"hysteria2", "tuic", "wireguard", "amneziawg"}, h.Inbound.Protocol)
 		if port := h.Inbound.ListenPort; tcp && (port == PublicHTTPSPort || port == PublicHTTPPort) {
 			return invalid("%s cannot share port %d with Nginx, choose another port", h.Inbound.Protocol, port)
 		}

@@ -92,6 +92,18 @@ function PostQuantumTag({ inbound }: { inbound: InboundInfo }) {
   );
 }
 
+/** Marks an inbound whose traffic relies on a reverse proxy or the protocol itself for encryption. */
+function PlainTag({ inbound }: { inbound: InboundInfo }) {
+  const { t } = useI18n();
+  // The other protocols without TLS have no such choice, so a mark would tell nothing.
+  if (inbound.security !== 'none' || !['vless', 'vmess', 'trojan'].includes(inbound.protocol)) return null;
+  return (
+    <Tooltip title={t('The connection has no TLS')}>
+      <Tag color="orange">{t('No TLS')}</Tag>
+    </Tooltip>
+  );
+}
+
 /** Explains why the IP of a relay cannot be swapped, or returns undefined if it can. */
 function swapObstacle(host: Host, writable: boolean): MessageKey | undefined {
   if (!writable) return 'Your role does not permit changes';
@@ -165,6 +177,7 @@ export function HostsPage() {
               {inbound.protocol} / {inbound.network} / {inbound.security}
             </Typography.Text>
             <PostQuantumTag inbound={inbound} />
+            <PlainTag inbound={inbound} />
           </Space>
         </Flex>
       ),

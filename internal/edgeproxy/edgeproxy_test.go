@@ -273,6 +273,7 @@ func TestPublicEndpoint(t *testing.T) {
 		"ws on 80":          {httpInbound("w", "ws", 20002, "/plain"), 80, true},
 		"trojan needs TLS":  {trojan, 443, false},
 		"wireguard is UDP":  {protocol.Inbound{Protocol: "wireguard", ListenPort: 51820}, 0, false},
+		"kcp":               {protocol.Inbound{Protocol: "vless", Network: "kcp", Security: "none", ListenPort: 9000}, 0, false},
 		"plain shadowsocks": {protocol.Inbound{Protocol: "shadowsocks-2022", ListenPort: 9000}, 0, false},
 	} {
 		if port, plain, ok := s.PublicEndpoint(tt.in); port != tt.port || plain != tt.plain || ok != (tt.port != 0) {

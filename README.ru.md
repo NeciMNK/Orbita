@@ -36,7 +36,8 @@ bash deploy/install.sh --role master --non-interactive \
 
 ## Возможности
 
-- **12 протоколов:** VLESS, VMess, Trojan, Shadowsocks-2022, WireGuard, AmneziaWG, Hysteria2, TUIC, MTProto, HTTP, SOCKS и Tunnel.
+- **13 протоколов:** VLESS, VMess, Trojan, Shadowsocks (классический и 2022), WireGuard, AmneziaWG, Hysteria2, TUIC, MTProto, HTTP, SOCKS, Mixed и Tunnel.
+- **Транспорты Xray:** TCP, WebSocket, XHTTP, gRPC, HTTPUpgrade и mKCP.
 - **Постквантовая защита:** шифрование VLESS с ML-KEM-768 и подписи REALITY с ML-DSA-65.
 - **Подписки:** Xray JSON, Sing-box JSON, Clash/Mihomo YAML, список ссылок и веб-страница. Формат выбирается по клиенту.
 - **IPv6:** адреса узлов и подключений, все форматы подписок и, по желанию, порты Nginx.

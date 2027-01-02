@@ -236,7 +236,8 @@ func TestValidateInboundRejects(t *testing.T) {
 		{"mldsa65 on tls", with(tlsConfig("tcp"), "reality_mldsa65_seed", strings.Repeat("A", 43)), "only allowed with reality"},
 
 		{"unknown network", realityConfig(t, "carrier-pigeon"), "network: unsupported"},
-		{"unknown security", with(tlsConfig("tcp"), "security", "none"), "security: unsupported"},
+		{"unknown security", with(tlsConfig("tcp"), "security", "ssl"), "security: unsupported"},
+		{"certificates without tls", with(tlsConfig("tcp"), "security", "none"), "only allowed with tls"},
 		{"unknown field", with(tlsConfig("tcp"), "surprise", 1), "unknown field"},
 		{"other protocol", with(tlsConfig("tcp"), "protocol", "trojan"), "protocol"},
 		{"empty tag", with(tlsConfig("tcp"), "tag", ""), "tag"},
@@ -268,7 +269,7 @@ func TestTrojanRejects(t *testing.T) {
 		"ws tls with pool": with(tlsConfig("ws"), "sni_pool", []string{"www.example.com"}),
 		"xmux conflict": with(tlsConfig("xhttp"), "transport_params",
 			object{"client": object{"xmux": object{"maxConcurrency": 1, "maxConnections": 1}}}),
-		"no security": with(tlsConfig("tcp"), "security", "none"),
+		"certificates without tls": with(tlsConfig("tcp"), "security", "none"),
 	}
 	for name, cfg := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -599,7 +600,7 @@ func TestRegistry(t *testing.T) {
 		ids = append(ids, d.ID())
 	}
 	wantEqual(t, "driver IDs", ids, []string{
-		"amneziawg", "http", "hysteria2", "mtproto", "shadowsocks-2022", "socks",
+		"amneziawg", "http", "hysteria2", "mixed", "mtproto", "shadowsocks-2022", "socks",
 		"trojan", "tuic", "tunnel", "vless", "vmess", "wireguard",
 	})
 	for name, d := range map[string]ProtocolDriver{

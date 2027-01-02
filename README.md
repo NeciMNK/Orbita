@@ -42,7 +42,7 @@ bash deploy/install.sh --role master --non-interactive \
 ## Key Capabilities
 
 - **Master + Thin Agent Architecture:** `panel` stores state in PostgreSQL 17, serves the admin UI, REST API, webhooks, and isolated subscription server. `agent` is a stateless Go binary that connects outbound to the master over **gRPC + mTLS** and applies versioned desired state.
-- **Pluggable Protocol Drivers (`ProtocolDriver`):** Unified Go interface for Xray-native protocols (`VLESS`, `VMess`, `Trojan`, `Shadowsocks-2022`, `WireGuard`, `HTTP/SOCKS`, `Tunnel`), managed sidecars (`Hysteria2`, `TUIC`, `AmneziaWG`, `MTProto`), and external `plugins.d` drivers with automatic JSON Schema UI forms.
+- **Pluggable Protocol Drivers (`ProtocolDriver`):** Unified Go interface for Xray-native protocols (`VLESS`, `VMess`, `Trojan`, `Shadowsocks` classic and 2022, `WireGuard`, `HTTP/SOCKS/Mixed`, `Tunnel`), managed sidecars (`Hysteria2`, `TUIC`, `AmneziaWG`, `MTProto`), and external `plugins.d` drivers with automatic JSON Schema UI forms.
 - **Squads, Hosts & Multi-Format Subscriptions:** Dedicated subscription HTTP server with weighted load-aware shuffling, `User-Agent` routing (Full Xray JSON, Sing-box JSON, Clash/Mihomo YAML, base64 URI), and user subscription web page.
 - **Allowlist & Restrictive-Network Failover:** Client-side `WL_Balancer` (`proxy-decoy` + `proxy-wl` with latency cost penalty), dual transports (`VLESS + XHTTP stream-one + Reality` and `VLESS + WS + TLS`), stateless L4 `realm` relays with short-TTL DNS swap, and end-to-end `HostHealth` probing.
 - **Multi-Master HA & Live Topology:** Automatic live SVG cluster topology, PostgreSQL + Patroni + `etcd` leader election with automatic failover/failback.

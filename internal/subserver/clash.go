@@ -105,17 +105,33 @@ func yamlList(items []string) []any {
 }
 
 func newClashProxy(n *node) yamlMap {
+	if n.protocol == "shadowsocks" {
+		return yamlMap{
+			{"name", n.label()}, {"type", "ss"}, {"server", n.address}, {"port", n.port},
+			{"udp", !n.tcpOnly}, {"cipher", n.cipher}, {"password", n.credential},
+		}
+	}
+	network := n.network
+	if network == "httpupgrade" {
+		network = "ws" // for Clash, HTTPUpgrade is an option of WebSocket
+	}
 	proxy := yamlMap{
 		{"name", n.label()}, {"type", n.protocol}, {"server", n.address}, {"port", n.port},
-		{"udp", true}, {"network", n.network}, {"client-fingerprint", n.fingerprint},
+		{"udp", true}, {"network", network},
+	}
+	if n.security != "none" {
+		proxy = append(proxy, yamlField{"client-fingerprint", n.fingerprint})
 	}
 	if n.protocol == "trojan" {
 		// Trojan always uses TLS and names the SNI field differently.
 		proxy = append(proxy, yamlField{"password", n.credential}, yamlField{"sni", n.sni})
 	} else {
 		proxy = append(proxy, yamlField{"uuid", n.credential}, yamlField{"tls", n.security != "none"})
-		if n.security != "none" { // see Host.EdgePlainHTTP
+		if n.security != "none" {
 			proxy = append(proxy, yamlField{"servername", n.sni})
+		}
+		if n.protocol == "vmess" {
+			proxy = append(proxy, yamlField{"alterId", 0}, yamlField{"cipher", n.cipher})
 		}
 		if n.flow != "" {
 			proxy = append(proxy, yamlField{"flow", n.flow})
@@ -130,22 +146,30 @@ func newClashProxy(n *node) yamlMap {
 	if n.security == "reality" {
 		proxy = append(proxy, yamlField{"reality-opts", yamlMap{{"public-key", n.publicKey}, {"short-id", n.shortID}}})
 	}
-	if n.network == "ws" {
-		proxy = append(proxy, yamlField{"ws-opts", yamlMap{
-			{"path", n.wsPath}, {"headers", yamlMap{{"Host", n.wsHost}}},
-		}})
+	switch n.network {
+	case "ws", "httpupgrade":
+		opts := yamlMap{{"path", n.wsPath}}
+		if n.wsHost != "" {
+			opts = append(opts, yamlField{"headers", yamlMap{{"Host", n.wsHost}}})
+		}
+		if n.network == "httpupgrade" {
+			opts = append(opts, yamlField{"v2ray-http-upgrade", true})
+		}
+		proxy = append(proxy, yamlField{"ws-opts", opts})
+	case "grpc":
+		proxy = append(proxy, yamlField{"grpc-opts", yamlMap{{"grpc-service-name", n.serviceName}}})
 	}
 	return proxy
 }
 
 // renderClash returns a config for Mihomo and compatible clients. XHTTP hosts are left
-// out for portability across client versions.
+// out for portability across client versions, and mKCP hosts because Clash lacks the transport.
 //
 // Every relay gets a native fallback group of its decoy and itself. Clash uses the
 // first member that passes the health check, which gives the behavior of WL_Balancer:
 // direct while possible, relay during filtering, and back afterwards.
 func renderClash(full plan) ([]byte, error) {
-	p := full.portable()
+	p := full.portable().only(endpoint.clashUsable)
 	if len(p.directs)+len(p.relays) == 0 {
 		return nil, errNoHosts
 	}

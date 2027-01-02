@@ -26,10 +26,13 @@ import (
 // drivers: parsing, validation, and server/client stream settings.
 
 const (
-	networkTCP   = "tcp"
-	networkRaw   = "raw" // newer upstream name for tcp
-	networkWS    = "ws"
-	networkXHTTP = "xhttp"
+	networkTCP         = "tcp"
+	networkRaw         = "raw" // newer upstream name for tcp
+	networkWS          = "ws"
+	networkXHTTP       = "xhttp"
+	networkGRPC        = "grpc"
+	networkHTTPUpgrade = "httpupgrade"
+	networkKCP         = "kcp" // mKCP, the only one that runs over UDP
 
 	securityTLS     = "tls"
 	securityReality = "reality"
@@ -43,7 +46,16 @@ var fingerprints = []string{
 }
 
 // sniffers are the values that Xray accepts in sniffing.destOverride.
-var sniffers = []string{"http", "tls", "quic", "fakedns"}
+var sniffers = []string{"http", "tls", "quic", "fakedns", "fakedns+others"}
+
+// kcpHeaders are the packet types that mKCP can imitate. "none" is the default.
+var kcpHeaders = []string{kcpHeaderNone, "srtp", "utp", "wechat-video", "dtls", "wireguard", "dns"}
+
+const kcpHeaderNone = "none"
+
+// serviceNamePattern allows only characters that no client escapes. Otherwise the names that
+// client and server put into the request path could differ.
+var serviceNamePattern = regexp.MustCompile(`^[A-Za-z0-9._~-]{1,128}$`)
 
 // defaultXPadding is the range an Xray XHTTP server accepts when unset.
 var defaultXPadding = intRange{From: 100, To: 1000}
@@ -94,6 +106,20 @@ type serverTransport struct {
 	XPaddingBytes      *intRange `json:"xPaddingBytes"`
 	NoSSEHeader        bool      `json:"noSSEHeader"`
 	SCMaxEachPostBytes *intRange `json:"scMaxEachPostBytes"`
+
+	// gRPC
+	ServiceName string `json:"service_name"`
+	MultiMode   bool   `json:"multi_mode"`
+	Authority   string `json:"authority"`
+
+	// mKCP. Pointers tell an explicit 0 from a missing value, which selects the default.
+	MTU              *int   `json:"mtu"`
+	TTI              *int   `json:"tti"`
+	UplinkCapacity   *int   `json:"uplink_capacity"`
+	DownlinkCapacity *int   `json:"downlink_capacity"`
+	Congestion       bool   `json:"congestion"`
+	HeaderType       string `json:"header_type"`
+	Seed             string `json:"seed"`
 }
 
 type clientTransport struct {
@@ -126,6 +152,9 @@ func (c clientTransport) xmux() *xmuxParams {
 
 type xraySettings struct {
 	Certificates []certificate `json:"certificates"`
+	// Cipher is for VMess only. Security is an alias, because Xray calls the same value so.
+	Cipher   string `json:"cipher"`
+	Security string `json:"security"`
 }
 
 // certificate refers to PEM files on the node.
@@ -140,6 +169,7 @@ type xrayInbound struct {
 	Inbound
 	transport    transportParams
 	certificates []certificate
+	cipher       string // VMess only, as configured; see checkVMess
 }
 
 // decodeStrict decodes exactly one JSON value and rejects unknown fields.
@@ -200,12 +230,8 @@ func checkXrayInbound(in Inbound, protocolID string) (*xrayInbound, error) {
 	if !slices.Contains(fingerprints, x.RealityFingerprint) {
 		return nil, fmt.Errorf("reality_fingerprint: unknown fingerprint %q", x.RealityFingerprint)
 	}
-	if s := in.Sniffing; s != nil {
-		for i, name := range s.DestOverride {
-			if !slices.Contains(sniffers, name) {
-				return nil, fmt.Errorf("sniffing.dest_override[%d]: unknown protocol %q", i, name)
-			}
-		}
+	if err := in.Sniffing.check(); err != nil {
+		return nil, err
 	}
 	if err := decodeOptional(in.TransportParams, &x.transport); err != nil {
 		return nil, fmt.Errorf("transport_params: %w", err)
@@ -215,6 +241,14 @@ func checkXrayInbound(in Inbound, protocolID string) (*xrayInbound, error) {
 		return nil, fmt.Errorf("settings: %w", err)
 	}
 	x.certificates = settings.Certificates
+	if x.cipher = settings.Cipher; x.cipher == "" {
+		x.cipher = settings.Security
+	} else if settings.Security != "" && settings.Security != settings.Cipher {
+		return nil, errors.New("settings: cipher and security are the same setting, set only one")
+	}
+	if protocolID != vmessID && x.cipher != "" {
+		return nil, errors.New("settings.cipher: only supported by vmess")
+	}
 
 	if err := x.checkTransport(); err != nil {
 		return nil, err
@@ -223,6 +257,47 @@ func checkXrayInbound(in Inbound, protocolID string) (*xrayInbound, error) {
 		return nil, err
 	}
 	return x, nil
+}
+
+// check validates the sniffing options; nil means off.
+func (s *Sniffing) check() error {
+	if s == nil {
+		return nil
+	}
+	for i, name := range s.DestOverride {
+		if !slices.Contains(sniffers, name) {
+			return fmt.Errorf("sniffing.dest_override[%d]: unknown protocol %q", i, name)
+		}
+	}
+	for i, domain := range s.DomainsExcluded {
+		// A pattern that does not compile would make Xray refuse the config of the whole node.
+		if pattern, ok := strings.CutPrefix(domain, "regexp:"); ok {
+			if _, err := regexp.Compile(pattern); err != nil || pattern == "" {
+				return fmt.Errorf("sniffing.domains_excluded[%d]: %q is not a valid pattern", i, domain)
+			}
+		} else if !IsFQDN(domain) {
+			return fmt.Errorf("sniffing.domains_excluded[%d]: %q is not a valid FQDN", i, domain)
+		}
+	}
+	return nil
+}
+
+// render returns the sniffing object of an Xray inbound, or nil if sniffing is off.
+func (s *Sniffing) render() map[string]any {
+	if s == nil || !s.Enabled {
+		return nil
+	}
+	out := map[string]any{"enabled": true, "destOverride": append([]string{}, s.DestOverride...)}
+	if s.MetadataOnly {
+		out["metadataOnly"] = true
+	}
+	if s.RouteOnly {
+		out["routeOnly"] = true
+	}
+	if len(s.DomainsExcluded) > 0 {
+		out["domainsExcluded"] = s.DomainsExcluded
+	}
+	return out
 }
 
 func (x *xrayInbound) checkTransport() error {
@@ -245,10 +320,21 @@ func (x *xrayInbound) checkTransport() error {
 		if server != (serverTransport{Host: server.Host, Path: server.Path}) || client != (clientTransport{}) {
 			return errors.New("transport_params: ws only supports server.host and server.path")
 		}
+	case networkHTTPUpgrade:
+		if server != (serverTransport{Host: server.Host, Path: server.Path}) || client != (clientTransport{}) {
+			return errors.New("transport_params: httpupgrade only supports server.host and server.path")
+		}
 	case networkXHTTP:
+		if server.hasGRPC() || server.hasKCP() {
+			return errors.New("transport_params.server: options of grpc and kcp are not supported on xhttp")
+		}
 		if err := checkXHTTP(server, client); err != nil {
 			return err
 		}
+	case networkGRPC:
+		return checkGRPC(server, client)
+	case networkKCP:
+		return checkKCP(server, client)
 	default:
 		return fmt.Errorf("network: unsupported value %q", x.Network)
 	}
@@ -260,6 +346,99 @@ func (x *xrayInbound) checkTransport() error {
 		return fmt.Errorf("transport_params.server.path: %q is not a valid absolute path", server.Path)
 	}
 	return nil
+}
+
+func (s serverTransport) hasGRPC() bool {
+	return s.ServiceName != "" || s.MultiMode || s.Authority != ""
+}
+
+func (s serverTransport) hasKCP() bool {
+	return s.MTU != nil || s.TTI != nil || s.UplinkCapacity != nil || s.DownlinkCapacity != nil ||
+		s.Congestion || s.HeaderType != "" || s.Seed != ""
+}
+
+func checkGRPC(server serverTransport, client clientTransport) error {
+	allowed := serverTransport{ServiceName: server.ServiceName, MultiMode: server.MultiMode, Authority: server.Authority}
+	if server != allowed || client != (clientTransport{}) {
+		return errors.New("transport_params: grpc only supports server.service_name, server.multi_mode and server.authority")
+	}
+	// Clients replace an empty name by different defaults, so it must be explicit.
+	if !serviceNamePattern.MatchString(server.ServiceName) {
+		return errors.New("transport_params.server.service_name: must be 1-128 letters, digits, '.', '_', '~' or '-'")
+	}
+	if server.Authority != "" && !IsFQDN(server.Authority) {
+		return fmt.Errorf("transport_params.server.authority: %q is not a valid FQDN", server.Authority)
+	}
+	return nil
+}
+
+func checkKCP(server serverTransport, client clientTransport) error {
+	allowed := serverTransport{
+		MTU: server.MTU, TTI: server.TTI, UplinkCapacity: server.UplinkCapacity, DownlinkCapacity: server.DownlinkCapacity,
+		Congestion: server.Congestion, HeaderType: server.HeaderType, Seed: server.Seed,
+	}
+	if server != allowed || client != (clientTransport{}) {
+		return errors.New("transport_params: kcp does not support options of other transports")
+	}
+	for _, field := range []struct {
+		name     string
+		value    *int
+		min, max int
+	}{
+		{"mtu", server.MTU, 576, 1460},
+		{"tti", server.TTI, 10, 100},
+		{"uplink_capacity", server.UplinkCapacity, 0, maxKCPCapacity},
+		{"downlink_capacity", server.DownlinkCapacity, 0, maxKCPCapacity},
+	} {
+		if v := field.value; v != nil && (*v < field.min || *v > field.max) {
+			return fmt.Errorf("transport_params.server.%s: %d is not in %d-%d", field.name, *v, field.min, field.max)
+		}
+	}
+	if server.HeaderType != "" && !slices.Contains(kcpHeaders, server.HeaderType) {
+		return fmt.Errorf("transport_params.server.header_type: unsupported value %q", server.HeaderType)
+	}
+	if strings.ContainsFunc(server.Seed, unicode.IsControl) {
+		return errors.New("transport_params.server.seed: must not contain control characters") // it is a secret
+	}
+	return nil
+}
+
+// maxKCPCapacity is the largest accepted bandwidth in MB/s. It is a sanity limit of Orbita: Xray
+// reserves buffers in proportion to it.
+const maxKCPCapacity = 1000
+
+// orDefault returns the value, or the default if it is missing.
+func orDefault(v *int, def int) int {
+	if v == nil {
+		return def
+	}
+	return *v
+}
+
+func (s serverTransport) kcpHeader() string {
+	if s.HeaderType == "" {
+		return kcpHeaderNone
+	}
+	return s.HeaderType
+}
+
+// kcpSettings returns the mKCP settings, which client and server share. Each side takes the
+// uplink as its own sending bandwidth.
+func (s serverTransport) kcpSettings() map[string]any {
+	out := map[string]any{
+		"mtu": orDefault(s.MTU, 1350), "tti": orDefault(s.TTI, 50),
+		"uplinkCapacity": orDefault(s.UplinkCapacity, 5), "downlinkCapacity": orDefault(s.DownlinkCapacity, 20),
+		"congestion": s.Congestion,
+	}
+	// Recent Xray versions refuse a config in which these two are present at all, and a node then
+	// keeps its old config. So leave them out unless they are really in use.
+	if header := s.kcpHeader(); header != kcpHeaderNone {
+		out["header"] = map[string]any{"type": header}
+	}
+	if s.Seed != "" {
+		out["seed"] = s.Seed
+	}
+	return out
 }
 
 func checkXHTTP(server serverTransport, client clientTransport) error {
@@ -287,8 +466,8 @@ func checkXHTTP(server serverTransport, client clientTransport) error {
 func (x *xrayInbound) checkSecurity() error {
 	switch x.Security {
 	case securityReality:
-		if x.Network == networkWS {
-			return errors.New("security: reality is not supported on ws")
+		if x.Network == networkWS || x.Network == networkHTTPUpgrade || x.Network == networkKCP {
+			return fmt.Errorf("security: reality is not supported on %s", x.Network)
 		}
 		if len(x.certificates) > 0 {
 			return errors.New("settings.certificates: only allowed with tls")
@@ -297,8 +476,8 @@ func (x *xrayInbound) checkSecurity() error {
 			return err
 		}
 	case securityTLS:
-		if x.Network == networkWS && len(x.SNIPool) > 0 {
-			return errors.New("sni_pool: must be empty for ws with tls")
+		if (x.Network == networkWS || x.Network == networkHTTPUpgrade) && len(x.SNIPool) > 0 {
+			return fmt.Errorf("sni_pool: must be empty for %s with tls", x.Network)
 		}
 		if len(x.certificates) == 0 {
 			return errors.New("settings.certificates: tls requires at least one certificate")
@@ -307,6 +486,15 @@ func (x *xrayInbound) checkSecurity() error {
 			if !path.IsAbs(c.CertificateFile) || !path.IsAbs(c.KeyFile) {
 				return fmt.Errorf("settings.certificates[%d]: certificate_file and key_file must be absolute paths", i)
 			}
+		}
+	case securityNone:
+		// Ignoring these would make an admin believe that the inbound is protected.
+		if len(x.certificates) > 0 {
+			return errors.New("settings.certificates: only allowed with tls")
+		}
+		if x.RealityTarget != "" || x.RealityXver != 0 || x.RealityPrivateKey != "" || x.RealityPublicKey != "" ||
+			len(x.RealityShortIDs) > 0 || x.RealitySpiderX != "" || len(x.SNIPool) > 0 {
+			return errors.New("reality settings and sni_pool are not allowed with security none")
 		}
 	default:
 		return fmt.Errorf("security: unsupported value %q", x.Security)
@@ -376,9 +564,12 @@ func (x *xrayInbound) path() string {
 }
 
 func (x *xrayInbound) alpn() []string {
-	if x.Network == networkWS {
-		// WebSocket upgrades need HTTP/1.1.
+	switch x.Network {
+	case networkWS, networkHTTPUpgrade:
+		// Upgrades need HTTP/1.1.
 		return []string{"http/1.1"}
+	case networkGRPC:
+		return []string{"h2"} // gRPC exists only on HTTP/2
 	}
 	return []string{"h2", "http/1.1"}
 }
@@ -393,8 +584,8 @@ func (x *xrayInbound) renderServer(protocolID string, settings map[string]any) (
 		"settings":       settings,
 		"streamSettings": x.serverStream(),
 	}
-	if s := x.Sniffing; s != nil && s.Enabled {
-		inbound["sniffing"] = map[string]any{"enabled": true, "destOverride": append([]string{}, s.DestOverride...)}
+	if sniffing := x.Sniffing.render(); sniffing != nil {
+		inbound["sniffing"] = sniffing
 	}
 	return json.Marshal(inbound)
 }
@@ -410,6 +601,17 @@ func (x *xrayInbound) serverStream() map[string]any {
 			ws["host"] = server.Host
 		}
 		stream["wsSettings"] = ws
+	case networkHTTPUpgrade:
+		upgrade := map[string]any{"path": x.path()}
+		if server.Host != "" {
+			upgrade["host"] = server.Host
+		}
+		stream["httpupgradeSettings"] = upgrade
+	case networkGRPC:
+		// The server takes any authority, so only clients get it.
+		stream["grpcSettings"] = map[string]any{"serviceName": server.ServiceName, "multiMode": server.MultiMode}
+	case networkKCP:
+		stream["kcpSettings"] = server.kcpSettings()
 	case networkXHTTP:
 		xhttp := map[string]any{"path": x.path(), "mode": xhttpModeStreamOne}
 		if server.Host != "" {
@@ -474,6 +676,11 @@ func newClientEndpoint(x *xrayInbound, host Host, seed string) (*clientEndpoint,
 	if err != nil {
 		return nil, err
 	}
+	if x.Network == networkKCP {
+		if err := checkUDPClientHost(host); err != nil {
+			return nil, err
+		}
+	}
 	c := &clientEndpoint{
 		inbound: x,
 		tag:     clientTag(host),
@@ -497,6 +704,8 @@ func newClientEndpoint(x *xrayInbound, host Host, seed string) (*clientEndpoint,
 		c.sni = pick(x.SNIPool, seed)
 	case isFQDN:
 		c.sni = host.Domain
+	case x.Security == securityNone && !host.PlainHTTP:
+		// No TLS, hence no name to check. The HTTP transports then send the address as Host.
 	default:
 		return nil, errors.New("host domain: tls without sni_pool requires an FQDN")
 	}
@@ -505,7 +714,7 @@ func newClientEndpoint(x *xrayInbound, host Host, seed string) (*clientEndpoint,
 	}
 
 	c.httpHost = x.transport.Server.Host
-	if x.Network == networkWS && c.httpHost == "" {
+	if (x.Network == networkWS || x.Network == networkHTTPUpgrade) && c.httpHost == "" {
 		c.httpHost = c.sni
 	}
 	if x.Network == networkXHTTP {
@@ -523,13 +732,42 @@ func newClientEndpoint(x *xrayInbound, host Host, seed string) (*clientEndpoint,
 	return c, nil
 }
 
+// pathAndHost returns the client settings of WebSocket and HTTPUpgrade. The host is missing only
+// for an IP address without TLS.
+func (c *clientEndpoint) pathAndHost() map[string]any {
+	out := map[string]any{"path": c.inbound.path()}
+	if c.httpHost != "" {
+		out["host"] = c.httpHost
+	}
+	return out
+}
+
+// grpcMode returns the name of the gRPC mode in share links.
+func (s serverTransport) grpcMode() string {
+	if s.MultiMode {
+		return "multi"
+	}
+	return "gun"
+}
+
 func (c *clientEndpoint) stream() map[string]any {
 	x := c.inbound
 	stream := map[string]any{"network": x.Network, "security": x.Security}
 
 	switch x.Network {
 	case networkWS:
-		stream["wsSettings"] = map[string]any{"path": x.path(), "host": c.httpHost}
+		stream["wsSettings"] = c.pathAndHost()
+	case networkHTTPUpgrade:
+		stream["httpupgradeSettings"] = c.pathAndHost()
+	case networkGRPC:
+		server := x.transport.Server
+		grpc := map[string]any{"serviceName": server.ServiceName, "multiMode": server.MultiMode}
+		if server.Authority != "" {
+			grpc["authority"] = server.Authority
+		}
+		stream["grpcSettings"] = grpc
+	case networkKCP:
+		stream["kcpSettings"] = x.transport.Server.kcpSettings()
 	case networkXHTTP:
 		xhttp := map[string]any{"path": x.path(), "mode": xhttpModeStreamOne}
 		if c.httpHost != "" {
@@ -572,7 +810,7 @@ func (c *clientEndpoint) query() (url.Values, error) {
 	q := url.Values{}
 	q.Set("type", x.Network)
 	q.Set("security", x.Security)
-	if x.Security != securityNone { // see Host.PlainHTTP
+	if x.Security != securityNone {
 		q.Set("sni", c.sni)
 		q.Set("fp", x.RealityFingerprint)
 	}
@@ -591,10 +829,22 @@ func (c *clientEndpoint) query() (url.Values, error) {
 		q.Set("alpn", strings.Join(x.alpn(), ","))
 	}
 
-	if x.Network != networkTCP {
+	switch server := x.transport.Server; x.Network {
+	case networkWS, networkHTTPUpgrade, networkXHTTP:
 		q.Set("path", x.path())
 		if c.httpHost != "" {
 			q.Set("host", c.httpHost)
+		}
+	case networkGRPC:
+		q.Set("serviceName", server.ServiceName)
+		q.Set("mode", server.grpcMode())
+		if server.Authority != "" {
+			q.Set("authority", server.Authority)
+		}
+	case networkKCP:
+		q.Set("headerType", server.kcpHeader())
+		if server.Seed != "" {
+			q.Set("seed", server.Seed)
 		}
 	}
 	if x.Network == networkXHTTP {

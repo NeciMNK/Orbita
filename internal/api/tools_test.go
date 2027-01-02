@@ -55,7 +55,8 @@ func TestGeneratedKeysAreAccepted(t *testing.T) {
 			settings, stream := "{}", ""
 			switch id {
 			case "vless", "vmess", "trojan":
-				if len(k.ShortIDs) != 8 || !path.MatchString(k.SpiderX) || !path.MatchString(k.Path) {
+				if len(k.ShortIDs) != 8 || !path.MatchString(k.SpiderX) || !path.MatchString(k.Path) ||
+					!path.MatchString("/"+k.ServiceName) || len(k.Seed) != 24 {
 					t.Errorf("%s: unexpected stream values: %+v", id, k)
 				}
 				for _, s := range k.ShortIDs {
@@ -91,7 +92,7 @@ func TestGeneratedKeysAreAccepted(t *testing.T) {
 				settings = fmt.Sprintf(`{"secret":%q,"domain":"www.example.com"}`, k.Secret)
 			case "tunnel":
 				settings = `{"target_address":"192.0.2.1","target_port":53}`
-			case "http", "socks":
+			case "http", "socks", "mixed":
 				if k.Username == "" || len(k.Password) != 24 {
 					t.Errorf("%s: unexpected credential: %+v", id, k)
 				}
@@ -109,6 +110,12 @@ func TestGeneratedKeysAreAccepted(t *testing.T) {
 	short := call[generatedKeys](a, "POST", "/tools/generate-keys", `{"protocol":"shadowsocks-2022","method":"2022-blake3-aes-128-gcm"}`, http.StatusOK)
 	if key, err := base64.StdEncoding.DecodeString(short.Password); err != nil || len(key) != 16 {
 		t.Errorf("unexpected key length %d", len(key))
+	}
+	for _, method := range []string{"aes-256-gcm", "aes-128-gcm", "chacha20-ietf-poly1305", "xchacha20-ietf-poly1305", "none"} {
+		classic := call[generatedKeys](a, "POST", "/tools/generate-keys", fmt.Sprintf(`{"protocol":"shadowsocks-2022","method":%q}`, method), http.StatusOK)
+		if classic.Method != method || len(classic.Password) != 24 {
+			t.Errorf("%s: unexpected values", method)
+		}
 	}
 	a.wantError("POST", "/tools/generate-keys", `{"protocol":"shadowsocks-2022","method":"rc4"}`, http.StatusBadRequest)
 	if log := fmt.Sprint(a.store.AuditLog()); strings.Contains(log, short.Password) {

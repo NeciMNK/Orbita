@@ -2,13 +2,29 @@ package subserver
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"net/url"
 	"slices"
 	"strings"
 )
 
-// renderURI returns the base64-encoded list of vless:// and trojan:// links, one per
-// line. Links cannot express failover, so relays simply follow the direct hosts. The external
+// renameLink returns a share link under another display name.
+func renameLink(link, name string) string {
+	// The base64 form of VMess has the name inside. An appended fragment would spoil the base64.
+	if encoded, ok := strings.CutPrefix(link, "vmess://"); ok {
+		var fields map[string]string
+		if raw, err := base64.StdEncoding.DecodeString(encoded); err == nil && json.Unmarshal(raw, &fields) == nil {
+			fields["ps"] = name
+			if raw, err = json.Marshal(fields); err == nil {
+				return "vmess://" + base64.StdEncoding.EncodeToString(raw)
+			}
+		}
+	}
+	base, _, _ := strings.Cut(link, "#")
+	return base + "#" + url.PathEscape(name)
+}
+
+// renderURI returns the base64-encoded list of share links, one per line. Links cannot express failover, so relays simply follow the direct hosts. The external
 // links of the user come last.
 //
 // A list has no groups either. If there is a choice, its first entry therefore repeats the
@@ -17,8 +33,7 @@ import (
 func renderURI(p plan) ([]byte, error) {
 	var links []string
 	if auto := p.auto(); len(p.directs) > 1 {
-		link, _, _ := strings.Cut(auto[0].uri, "#")
-		links = append(links, link+"#"+url.PathEscape(autoName(auto)))
+		links = append(links, renameLink(auto[0].uri, autoName(auto)))
 	}
 	for _, n := range p.directs {
 		links = append(links, n.uri)

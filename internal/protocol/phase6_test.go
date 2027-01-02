@@ -214,9 +214,9 @@ func TestPhase6Rejects(t *testing.T) {
 		wantErr string
 	}{
 		{"vmess flow", NewVMess(), with(realityConfig(t, "tcp"), "flow", flowVision), "flow"},
-		{"vmess no security", NewVMess(), with(tlsConfig("tcp"), "security", "none"), "security"},
+		{"vmess certificates without tls", NewVMess(), with(tlsConfig("tcp"), "security", "none"), "only allowed with tls"},
 
-		{"ss method", NewShadowsocks2022(), ssConfig("aes-256-gcm", 32), "settings.method"},
+		{"ss method", NewShadowsocks2022(), ssConfig("rc4-md5", 32), "settings.method"},
 		{"ss aes-128 long key", NewShadowsocks2022(), ssConfig(ssAES128, 32), "exactly 16 bytes"},
 		{"ss aes-256 short key", NewShadowsocks2022(), ssConfig(ssAES256, 16), "exactly 32 bytes"},
 		{"ss chacha20 short key", NewShadowsocks2022(), ssConfig(ssChaCha, 31), "exactly 32 bytes"},
@@ -298,7 +298,7 @@ func TestPhase6Rejects(t *testing.T) {
 func TestPhase6ServerIsDeterministic(t *testing.T) {
 	configs := map[ProtocolDriver]object{
 		NewVMess(): tlsConfig("tcp"), NewShadowsocks2022(): ssConfig(ssAES128, 16), NewWireGuard(): wgConfig(),
-		NewHTTPProxy(): plainConfig(object{}), NewSOCKSProxy(): plainConfig(object{}), NewTunnel(): tunnelConfig(),
+		NewHTTPProxy(): plainConfig(object{}), NewSOCKSProxy(): plainConfig(object{}), NewMixedProxy(): plainConfig(object{}), NewTunnel(): tunnelConfig(),
 		NewHysteria2(): hy2Config(), NewTUIC(): tuicConfig(), NewAmneziaWG(): awgConfig(), NewMTProto(): mtprotoConfig(),
 	}
 	for d, cfg := range configs {
@@ -476,7 +476,7 @@ func TestAmneziaWGRender(t *testing.T) {
 
 func TestPlainProxiesRender(t *testing.T) {
 	user := UserCredential{Email: "a", UUID: testUUID}
-	for _, d := range []ProtocolDriver{NewHTTPProxy(), NewSOCKSProxy()} {
+	for _, d := range []ProtocolDriver{NewHTTPProxy(), NewSOCKSProxy(), NewMixedProxy()} {
 		t.Run(d.ID(), func(t *testing.T) {
 			cfg := plainConfig(object{})
 			raw := mustServer(t, d, cfg, []UserCredential{user})
@@ -584,6 +584,7 @@ func TestPhase6ClientRejects(t *testing.T) {
 		{NewWireGuard(), wgConfig(), SubFormatURI, true},
 		{NewHTTPProxy(), plainConfig(object{}), SubFormatXray, false},
 		{NewSOCKSProxy(), plainConfig(object{}), SubFormatXray, false},
+		{NewMixedProxy(), plainConfig(object{}), SubFormatXray, false},
 		{NewHysteria2(), hy2Config(), SubFormatURI, true},
 		{NewTUIC(), tuicConfig(), SubFormatURI, true},
 		{NewAmneziaWG(), awgConfig(), SubFormatWGConf, true},

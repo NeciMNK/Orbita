@@ -14,6 +14,7 @@ import (
 	"net/http"
 
 	"github.com/NeciMNK/orbita/internal/pqcrypto"
+	"github.com/NeciMNK/orbita/internal/protocol"
 	"github.com/NeciMNK/orbita/internal/sniscan"
 )
 
@@ -78,12 +79,14 @@ type generatedKeys struct {
 	ShortIDs     []string `json:"short_ids,omitempty"`
 	SpiderX      string   `json:"spider_x,omitempty"`
 	Path         string   `json:"path,omitempty"`
+	ServiceName  string   `json:"service_name,omitempty"` // gRPC
+	Seed         string   `json:"seed,omitempty"`         // mKCP
 
 	Obfuscation map[string]int64 `json:"obfuscation,omitempty"` // AmneziaWG
 }
 
 // newGeneratedKeys returns fresh values for a protocol; ok is false if it is unknown. method
-// selects the key length of Shadowsocks.
+// selects between a key of fitting length and a password for Shadowsocks.
 func newGeneratedKeys(protocolID, method string) (keys generatedKeys, ok bool) {
 	keys.Protocol = protocolID
 	switch protocolID {
@@ -99,16 +102,17 @@ func newGeneratedKeys(protocolID, method string) (keys generatedKeys, ok bool) {
 			keys.UUID = newUUID() // TUIC identifies users by both
 		}
 	case "shadowsocks-2022":
-		length := map[string]int{
-			"2022-blake3-aes-128-gcm": 16, "2022-blake3-aes-256-gcm": 32, "2022-blake3-chacha20-poly1305": 32,
-		}
 		if method == "" {
 			method = "2022-blake3-aes-256-gcm"
 		}
-		if length[method] == 0 {
+		length, known := protocol.ShadowsocksKeyLength(method)
+		if !known {
 			return generatedKeys{}, false
 		}
-		keys.Method, keys.Password = method, base64.StdEncoding.EncodeToString(randomBytes(length[method]))
+		keys.Method, keys.Password = method, randomText(alphanumeric+"-_", passwordChars)
+		if length > 0 { // the 2022 methods take a key instead of a password
+			keys.Password = base64.StdEncoding.EncodeToString(randomBytes(length))
+		}
 	case "wireguard", "amneziawg":
 		keys.PrivateKey, keys.PublicKey = x25519Pair(base64.StdEncoding)
 		keys.PresharedKey = base64.StdEncoding.EncodeToString(randomBytes(32))
@@ -117,7 +121,7 @@ func newGeneratedKeys(protocolID, method string) (keys generatedKeys, ok bool) {
 		}
 	case "mtproto":
 		keys.Secret = hex.EncodeToString(randomBytes(16))
-	case "http", "socks":
+	case "http", "socks", "mixed":
 		keys.Username = randomText("abcdefghijklmnopqrstuvwxyz", 10)
 		keys.Password = randomText(alphanumeric+"-_", passwordChars)
 	case "tunnel": // has no credentials
@@ -136,6 +140,8 @@ func (k *generatedKeys) addStream() {
 	}
 	k.SpiderX = "/" + randomText(alphanumeric, randomPathChars)
 	k.Path = "/" + randomText(alphanumeric, randomPathChars)
+	k.ServiceName = randomText(alphanumeric, randomPathChars)
+	k.Seed = randomText(alphanumeric, passwordChars)
 }
 
 // newObfuscation returns random AmneziaWG parameters that follow the rules of the driver. Defaults

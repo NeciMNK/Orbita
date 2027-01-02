@@ -1144,7 +1144,7 @@ export interface TrafficResetResult {
 export interface GenerateKeysRequest {
   /** ID of a built-in protocol. */
   protocol: string;
-  /** Shadowsocks only: decides about the key length. */
+  /** Shadowsocks only: decides between a key of fitting length and a password. */
   method?: string;
 }
 
@@ -1163,8 +1163,12 @@ export interface GeneratedKeys {
   preshared_key?: string;
   short_ids?: string[];
   spider_x?: string;
-  /** For WebSocket or XHTTP. */
+  /** For WebSocket, HTTPUpgrade or XHTTP. */
   path?: string;
+  /** For gRPC. */
+  service_name?: string;
+  /** For mKCP. */
+  seed?: string;
   /** AmneziaWG parameters Jc to H4. */
   obfuscation?: Record<string, number>;
 }

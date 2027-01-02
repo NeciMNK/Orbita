@@ -8,7 +8,7 @@
 
 | `RuntimeKind` | Execution Model | Examples |
 | --- | --- | --- |
-| `xray_native` | Rendered into node's Xray JSON config; users hot-synced via Xray gRPC API | `vless`, `vmess`, `trojan`, `shadowsocks-2022`, `wireguard`, `http`, `socks`, `tunnel` |
+| `xray_native` | Rendered into node's Xray JSON config; users hot-synced via Xray gRPC API | `vless`, `vmess`, `trojan`, `shadowsocks-2022`, `wireguard`, `http`, `socks`, `mixed`, `tunnel` |
 | `sidecar_process` | Supervised child process managed by `agent` | `hysteria2`, `tuic`, `amneziawg`, `mtproto` |
 | `external_plugin` | External process described by a `plugins.d/*.json` manifest, invoked over loopback HTTP or a Unix socket | Custom or experimental protocols |
 
@@ -35,7 +35,8 @@ type ProtocolDriver interface {
 - `ValidateInbound` must reject:
   - `flow: "xtls-rprx-vision"` unless `network IN ("tcp", "raw")` and `security IN ("tls", "reality")`.
   - Wildcards (`*`) inside Reality `sni_pool` (stock Xray Reality matches exact `serverNames` only).
-  - Non-empty `sni_pool` on `WS + TLS` inbounds.
+  - Non-empty `sni_pool` on `WS + TLS` and `HTTPUpgrade + TLS` inbounds, and with `security: none`.
+  - Transport options that do not belong to the chosen `network`, see `spec/features/xray-parity.md`.
   - Conflicting `maxConcurrency` and `maxConnections` inside `transport_params.client.xmux`.
   - Post-quantum fields that are malformed, incomplete, or do not match each other, see `spec/features/post-quantum-encryption.md`.
 - Server config rendering for `XHTTP` must never emit client-only `extra.xmux` fields into the server JSON.
@@ -45,11 +46,11 @@ type ProtocolDriver interface {
 - `security` is `none` (`tls` for `hysteria2` and `tuic`). `flow`, `transport_params`, Reality fields and `sni_pool` are rejected.
 - UDP-based protocols (`wireguard`, `amneziawg`, `hysteria2`, `tuic`) reject allowlist relay hosts, which forward only TCP.
 - Keys missing from the data model are derived with HMAC-SHA256 from the server key and the user credential, so that server and client rendering agree without stored state:
-  - `shadowsocks-2022`: user PSK, unless the password already is a PSK of the right length. The ChaCha20 method has no multi-user mode; all users share the server PSK.
+  - `shadowsocks-2022`: user PSK, unless the password already is a PSK of the right length. `2022-blake3-chacha20-poly1305` and `none` have no multi-user mode; all users share the server key. With the other classic methods every user has a password of their own and there is no server key on the wire.
   - `wireguard`, `amneziawg`: private key, unless the password already is one. The tunnel address is derived from the public key; two users with the same address are an error.
   - `mtproto`: FakeTLS secret `ee` + 16 key bytes + domain, in hex.
-- `http` and `socks` send credentials in clear text and therefore use a derived name and password, never the user's UUID.
-- `shadowsocks-2022`, `http` and `socks` listen on loopback while they have no users. Xray would otherwise accept the server key alone, or no authentication at all.
+- `http`, `socks` and `mixed` send credentials in clear text and therefore use a derived name and password, never the user's UUID.
+- `shadowsocks-2022`, `http`, `socks` and `mixed` listen on loopback while they have no users. Xray would otherwise accept the server key alone, or no authentication at all.
 - `amneziawg`: `Jmin < Jmax <= 1280`, `S1 + 56 != S2`, `H1`..`H4` distinct and `>= 5`.
 
 ## 6. External Plugin Contract

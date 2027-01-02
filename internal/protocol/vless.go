@@ -53,7 +53,7 @@ func (VLESS) SettingsJSONSchema() []byte {
     {
       "if": {"required": ["flow"], "properties": {"flow": {"const": "xtls-rprx-vision"}}},
       "then": {"properties": {"network": {"enum": ["tcp", "raw"]}, "security": {"enum": ["tls", "reality"]}}}
-    }`)
+    }`, "")
 }
 
 // ValidateInbound implements ProtocolDriver.

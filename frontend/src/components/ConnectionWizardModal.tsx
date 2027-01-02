@@ -62,12 +62,22 @@ const RELAY_PORT = 443;
 const DEFAULT_CERT_FILE = '/etc/orbita/tls/fullchain.pem';
 const DEFAULT_KEY_FILE = '/etc/orbita/tls/privkey.pem';
 
-const SNIFFERS = ['http', 'tls', 'quic', 'fakedns'];
+const SNIFFERS = ['http', 'tls', 'quic', 'fakedns', 'fakedns+others'];
+
+/** Transports that start with an HTTP upgrade or run over UDP, neither of which Reality supports. */
+const WITHOUT_REALITY = ['ws', 'httpupgrade', 'kcp'];
+/** Clients send the host name of the link as server name on these. */
+const WITHOUT_SNI_POOL = ['ws', 'httpupgrade'];
+/** Transports with an HTTP path and host. */
+const WITH_PATH = ['ws', 'httpupgrade', 'xhttp'];
+/** Settings of gRPC and mKCP, by the names of the schema. The random ones have fields of their own. */
+const GRPC_FIELDS = ['multi_mode', 'authority'];
+const KCP_FIELDS = ['header_type', 'mtu', 'tti', 'uplink_capacity', 'downlink_capacity', 'congestion'];
 
 type TabKey = 'basic' | 'protocol' | 'stream' | 'security' | 'sniffing' | 'advanced';
 
 /** What a single regenerate button replaces. */
-type KeyPart = 'port' | 'secret' | 'path' | 'reality' | 'short_ids' | 'spider_x';
+type KeyPart = 'port' | 'secret' | 'path' | 'service_name' | 'seed' | 'reality' | 'short_ids' | 'spider_x';
 
 type FieldPath = (string | number)[];
 
@@ -114,6 +124,11 @@ function without(schema: JsonSchema, keys: string[]): JsonSchema {
   };
 }
 
+/** Schema with only some of its properties. */
+function only(schema: JsonSchema, keys: string[]): JsonSchema {
+  return without(schema, Object.keys(schema.properties ?? {}).filter((key) => !keys.includes(key)));
+}
+
 /** The inbound of a protocol before its random values have arrived. */
 function initialInbound(schema: JsonSchema): Record<string, unknown> {
   const inbound = requiredDefaults(schema, schema);
@@ -137,6 +152,8 @@ function generatedFields(schema: JsonSchema, keys: GeneratedKeys, parts: KeyPart
     if (parts.includes('short_ids')) fields.push([['reality_short_ids'], keys.short_ids]);
     if (parts.includes('spider_x')) fields.push([['reality_spider_x'], keys.spider_x]);
     if (parts.includes('path')) fields.push([['transport_params', 'server', 'path'], keys.path]);
+    if (parts.includes('service_name')) fields.push([['transport_params', 'server', 'service_name'], keys.service_name]);
+    if (parts.includes('seed')) fields.push([['transport_params', 'server', 'seed'], keys.seed]);
   } else if (parts.includes('secret')) {
     const settings = propertyOf(schema, schema, 'settings');
     const values: Record<string, unknown> = {
@@ -153,7 +170,7 @@ function generatedFields(schema: JsonSchema, keys: GeneratedKeys, parts: KeyPart
   return fields;
 }
 
-const ALL_PARTS: KeyPart[] = ['port', 'secret', 'path', 'reality', 'short_ids', 'spider_x'];
+const ALL_PARTS: KeyPart[] = ['port', 'secret', 'path', 'service_name', 'seed', 'reality', 'short_ids', 'spider_x'];
 const REALITY_PARTS: KeyPart[] = ['reality', 'short_ids', 'spider_x'];
 
 interface ConnectionWizardModalProps {
@@ -237,7 +254,7 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
       setGenerating(true);
       setKeyError(undefined);
       try {
-        // Decides about the key length of Shadowsocks; other protocols have no method.
+        // Decides about the key or password of Shadowsocks; other protocols have no method.
         const method = form.getFieldValue(['inbound', 'settings', 'method']) as string | undefined;
         const fresh = await generateKeys({ protocol: id, method });
         if (current !== generation.current) return;
@@ -294,17 +311,19 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
     if (typeof change.network === 'string') {
       // XTLS Vision needs the raw TCP stream.
       if (change.network !== 'tcp' && change.network !== 'raw') setInbound(['flow'], undefined);
-      if (change.network === 'ws' && security !== 'tls') {
+      if (WITHOUT_REALITY.includes(change.network) && security === 'reality') {
         setInbound(['security'], 'tls');
         enterSecurity('tls');
-        message.info(t('WebSocket works with TLS only, so the security was switched to TLS'));
+        message.info(t('Reality does not support {network}, so the security was switched to TLS', { network: change.network }));
       }
     }
     if (typeof change.security === 'string') {
-      if (change.security === 'reality' && network === 'ws') {
+      if (change.security === 'reality' && WITHOUT_REALITY.includes(network)) {
         setInbound(['network'], 'tcp');
-        message.info(t('Reality does not support WebSocket, so the network was switched to TCP'));
+        message.info(t('Reality does not support {network}, so the network was switched to TCP', { network }));
       }
+      // XTLS Vision works inside of TLS or Reality only.
+      if (change.security === 'none') setInbound(['flow'], undefined);
       enterSecurity(change.security);
     }
   };
@@ -522,6 +541,8 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
       ? keys
       : undefined;
   const flowValues = allowedValues(propertyOf(effective, schema, 'flow') ?? {});
+  // Only VMess has a cipher next to the settings of TLS.
+  const cipherSchema = hasXrayStream ? propertyOf(settingsSchema, schema, 'cipher') : undefined;
 
   const protocolTab = (
     <>
@@ -545,6 +566,19 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
             options={flowValues
               .filter((value) => typeof value === 'string' && value !== '')
               .map((value) => ({ value: value as string, label: value as string }))}
+          />
+        </Form.Item>
+      )}
+      {cipherSchema && (
+        <Form.Item
+          name={['inbound', 'settings', 'cipher']}
+          label={tx(cipherSchema.title ?? 'cipher')}
+          extra={cipherSchema.description && tx(cipherSchema.description)}
+        >
+          <Select
+            allowClear
+            placeholder={t('Default: {value}', { value: String(cipherSchema.default) })}
+            options={(allowedValues(cipherSchema) ?? []).map((value) => ({ value: String(value), label: String(value) }))}
           />
         </Form.Item>
       )}
@@ -609,6 +643,7 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
   const networks = allowedValues(propertyOf(schema, schema, 'network') ?? {}) ?? [];
   const serverSchema = propertyOf(transportSchema, schema, 'server');
   const clientSchema = propertyOf(transportSchema, schema, 'client');
+  const serverValue = isRecord(inbound.transport_params) ? inbound.transport_params.server : undefined;
 
   const streamTab = (
     <>
@@ -622,7 +657,7 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
           options={networks.map((value) => ({ value: String(value), label: String(value) }))}
         />
       </Form.Item>
-      {hasXrayStream && (network === 'ws' || network === 'xhttp') && (
+      {hasXrayStream && WITH_PATH.includes(network) && (
         <>
           <Form.Item label={t('Path')} extra={t('A random path keeps scanners from finding the inbound')}>
             <Space.Compact style={{ width: '100%' }}>
@@ -647,6 +682,66 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
           </Form.Item>
         </>
       )}
+      {hasXrayStream && network === 'grpc' && schema && serverSchema && (
+        <>
+          <Form.Item
+            label={t('gRPC service name')}
+            required
+            extra={t('A random name keeps scanners from finding the inbound')}
+          >
+            <Space.Compact style={{ width: '100%' }}>
+              <Form.Item
+                name={['inbound', 'transport_params', 'server', 'service_name']}
+                noStyle
+                rules={[
+                  { required: true, message: t('Required: {label}', { label: t('gRPC service name') }) },
+                  { pattern: /^[A-Za-z0-9._~-]{1,128}$/, message: t('Must match {pattern}', { pattern: 'A-Z a-z 0-9 . _ ~ -' }) },
+                ]}
+              >
+                <Input autoComplete="off" aria-label={t('gRPC service name')} />
+              </Form.Item>
+              {regenerateButton(['service_name'], t('gRPC service name'))}
+            </Space.Compact>
+          </Form.Item>
+          <SchemaProperties
+            schema={only(serverSchema, GRPC_FIELDS)}
+            root={schema}
+            path={['inbound', 'transport_params', 'server']}
+            value={serverValue}
+            required={false}
+          />
+        </>
+      )}
+      {hasXrayStream && network === 'kcp' && schema && serverSchema && (
+        <>
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginBottom: 24 }}
+            title={t('mKCP runs over UDP and works only with Xray clients')}
+            description={t('Sing-box and Clash subscriptions leave this connection out. Xray 26 and later may refuse a seed or header type, and the node then keeps its old configuration. If its Xray is that new, clear the seed and choose the header type none.')}
+          />
+          <Form.Item label={t('mKCP seed')} extra={t('Obfuscation password. Clients receive it with the subscription')}>
+            <Space.Compact style={{ width: '100%' }}>
+              <Form.Item
+                name={['inbound', 'transport_params', 'server', 'seed']}
+                noStyle
+                normalize={(value: string) => value || undefined}
+              >
+                <Input.Password autoComplete="new-password" aria-label={t('mKCP seed')} />
+              </Form.Item>
+              {regenerateButton(['seed'], t('mKCP seed'))}
+            </Space.Compact>
+          </Form.Item>
+          <SchemaProperties
+            schema={only(serverSchema, KCP_FIELDS)}
+            root={schema}
+            path={['inbound', 'transport_params', 'server']}
+            value={serverValue}
+            required={false}
+          />
+        </>
+      )}
       {network === 'xhttp' && schema && serverSchema && clientSchema && (
         <Collapse
           items={[
@@ -659,7 +754,7 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
                   schema={{
                     type: 'object',
                     properties: {
-                      server: without(serverSchema, ['host', 'path']),
+                      server: without(serverSchema, ['host', 'path', 'service_name', 'seed', ...GRPC_FIELDS, ...KCP_FIELDS]),
                       // xmux may be given in two places, of which one is enough.
                       client: without(clientSchema, ['extra']),
                     },
@@ -706,9 +801,17 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
           }
         />
       )}
+      {hasXrayStream && security === 'none' && (
+        <Alert
+          type="warning"
+          showIcon
+          title={t('The connection has no TLS')}
+          description={t('Use it behind a reverse proxy that ends TLS, or with a protocol that encrypts by itself: VMess, or VLESS with its own encryption. Otherwise everybody on the path can read the traffic and the credentials.')}
+        />
+      )}
       {hasXrayStream && security === 'tls' && schema && settingsSchema && (
         <SchemaProperties
-          schema={settingsSchema}
+          schema={without(settingsSchema, ['cipher'])}
           root={schema}
           path={['inbound', 'settings']}
           value={inbound.settings}
@@ -748,7 +851,7 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
           />
         </>
       )}
-      {hasXrayStream && network !== 'ws' && (
+      {hasXrayStream && security !== 'none' && !WITHOUT_SNI_POOL.includes(network) && (
         <Form.Item
           name={['inbound', 'sni_pool']}
           label="SNI"
@@ -830,6 +933,40 @@ export function ConnectionWizardModal({ hosts, nodes, drivers, onClose, onCreate
       </Form.Item>
       <Form.Item name={['inbound', 'sniffing', 'dest_override']} label={t('Look for domains in')}>
         <Checkbox.Group options={SNIFFERS} />
+      </Form.Item>
+      <Form.Item
+        name={['inbound', 'sniffing', 'metadata_only']}
+        label={tx('Metadata only')}
+        valuePropName="checked"
+        extra={tx('Never waits for payload. Only FakeDNS can find domains this way')}
+      >
+        <Switch />
+      </Form.Item>
+      <Form.Item
+        name={['inbound', 'sniffing', 'route_only']}
+        label={tx('Routing only')}
+        valuePropName="checked"
+        extra={tx('Uses the domain for routing, but connects to the original IP address')}
+      >
+        <Switch />
+      </Form.Item>
+      <Form.Item
+        name={['inbound', 'sniffing', 'domains_excluded']}
+        label={tx('Excluded domains')}
+        extra={tx('Connections to them keep the original address. A domain, or regexp: with a pattern')}
+        rules={[
+          {
+            validator: async (_rule: unknown, value: unknown) => {
+              const wrong = Array.isArray(value)
+                ? value.find((item) => !isFQDN(String(item)) && !/^regexp:./.test(String(item)))
+                : undefined;
+              if (wrong !== undefined) throw new Error(`${String(wrong)}: ${t('Enter a full domain name')}`);
+            },
+          },
+        ]}
+      >
+        {/* No comma as separator, because a pattern may contain one. */}
+        <Select mode="tags" open={false} tokenSeparators={[' ', '\n']} placeholder="courier.push.apple.com" />
       </Form.Item>
     </>
   ) : (

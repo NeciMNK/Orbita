@@ -14,8 +14,8 @@ const (
 	singboxAI       = "ai"
 )
 
-// singboxOutbound covers the outbound types vless, trojan, selector, urltest and
-// direct.
+// singboxOutbound covers the outbound types vless, vmess, trojan, shadowsocks, selector,
+// urltest and direct.
 type singboxOutbound struct {
 	Type       string            `json:"type"`
 	Tag        string            `json:"tag"`
@@ -24,6 +24,9 @@ type singboxOutbound struct {
 	UUID       string            `json:"uuid,omitempty"`
 	Password   string            `json:"password,omitempty"`
 	Flow       string            `json:"flow,omitempty"`
+	Security   string            `json:"security,omitempty"` // VMess cipher
+	Method     string            `json:"method,omitempty"`   // Shadowsocks cipher
+	Network    string            `json:"network,omitempty"`  // empty means TCP and UDP
 	TLS        *singboxTLS       `json:"tls,omitempty"`
 	Transport  *singboxTransport `json:"transport,omitempty"`
 
@@ -53,12 +56,23 @@ type singboxReality struct {
 }
 
 type singboxTransport struct {
-	Type    string            `json:"type"`
-	Path    string            `json:"path"`
-	Headers map[string]string `json:"headers,omitempty"`
+	Type        string            `json:"type"`
+	Path        string            `json:"path,omitempty"`
+	Headers     map[string]string `json:"headers,omitempty"`      // ws
+	Host        string            `json:"host,omitempty"`         // httpupgrade
+	ServiceName string            `json:"service_name,omitempty"` // grpc
 }
 
 func newSingboxOutbound(n *node) singboxOutbound {
+	if n.protocol == "shadowsocks" {
+		out := singboxOutbound{
+			Type: n.protocol, Tag: n.label(), Server: n.address, ServerPort: n.port, Method: n.cipher, Password: n.credential,
+		}
+		if n.tcpOnly {
+			out.Network = "tcp"
+		}
+		return out
+	}
 	out := singboxOutbound{
 		Type: n.protocol, Tag: n.label(), Server: n.address, ServerPort: n.port, Flow: n.flow,
 		TLS: &singboxTLS{
@@ -71,20 +85,31 @@ func newSingboxOutbound(n *node) singboxOutbound {
 	} else {
 		out.UUID = n.credential
 	}
+	if n.protocol == "vmess" {
+		out.Security = n.cipher
+	}
 	if n.security == "reality" {
 		out.TLS.Reality = &singboxReality{Enabled: true, PublicKey: n.publicKey, ShortID: n.shortID}
 	}
 	if n.security == "none" {
-		out.TLS = nil // see Host.EdgePlainHTTP
+		out.TLS = nil
 	}
-	if n.network == "ws" {
-		out.Transport = &singboxTransport{Type: "ws", Path: n.wsPath, Headers: map[string]string{"Host": n.wsHost}}
+	switch n.network {
+	case "ws":
+		out.Transport = &singboxTransport{Type: "ws", Path: n.wsPath}
+		if n.wsHost != "" {
+			out.Transport.Headers = map[string]string{"Host": n.wsHost}
+		}
+	case "httpupgrade":
+		out.Transport = &singboxTransport{Type: "httpupgrade", Path: n.wsPath, Host: n.wsHost}
+	case "grpc":
+		out.Transport = &singboxTransport{Type: "grpc", ServiceName: n.serviceName}
 	}
 	return out
 }
 
-// renderSingbox returns a config for Sing-box 1.12 and later. XHTTP hosts are left
-// out, because Sing-box has no such transport, and so are hosts with VLESS encryption, which it
+// renderSingbox returns a config for Sing-box 1.12 and later. XHTTP and mKCP hosts are
+// left out, because Sing-box has no such transports, and so are hosts with VLESS encryption, which it
 // does not implement: the server would refuse every connection.
 //
 // Relays are separate selector entries and never part of the urltest group: it picks

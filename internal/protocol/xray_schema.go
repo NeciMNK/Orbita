@@ -1,10 +1,10 @@
 package protocol
 
 // xrayInboundSchema assembles the JSON Schema shared by Xray-native drivers.
-// extraProperties and extraRules are JSON fragments that start with a comma, or
+// extraProperties, extraRules and extraSettings are JSON fragments that start with a comma, or
 // are empty. ValidateInbound remains authoritative: rules that JSON Schema
 // cannot express, such as key pairs matching, are only checked there.
-func xrayInboundSchema(title, extraProperties, extraRules string) []byte {
+func xrayInboundSchema(title, extraProperties, extraRules, extraSettings string) []byte {
 	return []byte(`{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "` + title + `",
@@ -13,8 +13,8 @@ func xrayInboundSchema(title, extraProperties, extraRules string) []byte {
   "properties": {
     "tag": {"type": "string", "title": "Tag", "minLength": 1},
     "listen_port": {"type": "integer", "title": "Listen port", "minimum": 1, "maximum": 65535},
-    "network": {"type": "string", "title": "Transport", "enum": ["tcp", "raw", "xhttp", "ws"], "default": "tcp"},
-    "security": {"type": "string", "title": "Security", "enum": ["reality", "tls"], "default": "reality"},
+    "network": {"type": "string", "title": "Transport", "enum": ["tcp", "raw", "xhttp", "ws", "grpc", "httpupgrade", "kcp"], "default": "tcp"},
+    "security": {"type": "string", "title": "Security", "enum": ["reality", "tls", "none"], "default": "reality"},
     "transport_params": {
       "type": "object",
       "title": "Transport parameters",
@@ -29,7 +29,32 @@ func xrayInboundSchema(title, extraProperties, extraRules string) []byte {
             "mode": {"type": "string", "title": "XHTTP mode", "enum": ["", "stream-one"], "default": "stream-one"},
             "xPaddingBytes": {"$ref": "#/$defs/range"},
             "noSSEHeader": {"type": "boolean", "default": false},
-            "scMaxEachPostBytes": {"$ref": "#/$defs/range"}
+            "scMaxEachPostBytes": {"$ref": "#/$defs/range"},
+            "service_name": {
+              "type": "string", "title": "gRPC service name",
+              "description": "Required for gRPC. A random name keeps scanners from finding the inbound",
+              "pattern": "^[A-Za-z0-9._~-]{1,128}$"
+            },
+            "multi_mode": {"type": "boolean", "title": "gRPC multi mode", "default": false},
+            "authority": {"type": "string", "title": "gRPC authority", "description": "Host name that clients send; empty means the server name"},
+            "mtu": {"type": "integer", "title": "mKCP MTU", "minimum": 576, "maximum": 1460, "default": 1350},
+            "tti": {"type": "integer", "title": "mKCP TTI (ms)", "minimum": 10, "maximum": 100, "default": 50},
+            "uplink_capacity": {
+              "type": "integer", "title": "mKCP uplink capacity (MB/s)",
+              "description": "Each side uses it as its own sending bandwidth",
+              "minimum": 0, "maximum": 1000, "default": 5
+            },
+            "downlink_capacity": {"type": "integer", "title": "mKCP downlink capacity (MB/s)", "minimum": 0, "maximum": 1000, "default": 20},
+            "congestion": {"type": "boolean", "title": "mKCP congestion control", "default": false},
+            "header_type": {
+              "type": "string", "title": "mKCP header type",
+              "description": "Traffic that the packets imitate. Xray 26 and later may refuse anything but none",
+              "enum": ["none", "srtp", "utp", "wechat-video", "dtls", "wireguard", "dns"], "default": "none"
+            },
+            "seed": {
+              "type": "string", "title": "mKCP seed", "writeOnly": true,
+              "description": "Obfuscation password shared with clients. Xray 26 and later may refuse it; leave it empty there"
+            }
           }
         },
         "client": {
@@ -92,7 +117,20 @@ func xrayInboundSchema(title, extraProperties, extraRules string) []byte {
         "dest_override": {
           "type": "array",
           "title": "Protocols",
-          "items": {"type": "string", "enum": ["http", "tls", "quic", "fakedns"]}
+          "items": {"type": "string", "enum": ["http", "tls", "quic", "fakedns", "fakedns+others"]}
+        },
+        "metadata_only": {
+          "type": "boolean", "title": "Metadata only", "default": false,
+          "description": "Never waits for payload. Only FakeDNS can find domains this way"
+        },
+        "route_only": {
+          "type": "boolean", "title": "Routing only", "default": false,
+          "description": "Uses the domain for routing, but connects to the original IP address"
+        },
+        "domains_excluded": {
+          "type": "array", "title": "Excluded domains",
+          "description": "Connections to them keep the original address. A domain, or regexp: with a pattern",
+          "items": {"type": "string", "minLength": 1}
         }
       }
     },
@@ -119,7 +157,7 @@ func xrayInboundSchema(title, extraProperties, extraRules string) []byte {
               "key_file": {"type": "string", "title": "Key file on the node", "pattern": "^/"}
             }
           }
-        }
+        }` + extraSettings + `
       }
     }` + extraProperties + `
   },
@@ -129,7 +167,7 @@ func xrayInboundSchema(title, extraProperties, extraRules string) []byte {
       "then": {
         "required": ["reality_target", "reality_private_key", "reality_public_key", "reality_short_ids", "sni_pool"],
         "properties": {
-          "network": {"enum": ["tcp", "raw", "xhttp"]},
+          "network": {"enum": ["tcp", "raw", "xhttp", "grpc"]},
           "reality_target": {"minLength": 1},
           "reality_private_key": {"pattern": "^[A-Za-z0-9_-]{43}$"},
           "reality_public_key": {"pattern": "^[A-Za-z0-9_-]{43}$"},
@@ -148,8 +186,23 @@ func xrayInboundSchema(title, extraProperties, extraRules string) []byte {
       }
     },
     {
-      "if": {"required": ["network"], "properties": {"network": {"const": "ws"}}},
-      "then": {"properties": {"security": {"const": "tls"}, "sni_pool": {"maxItems": 0}}}
+      "if": {"required": ["security"], "properties": {"security": {"const": "none"}}},
+      "then": {"properties": {"sni_pool": {"maxItems": 0}}}
+    },
+    {
+      "if": {"required": ["network"], "properties": {"network": {"enum": ["ws", "httpupgrade"]}}},
+      "then": {"properties": {"security": {"enum": ["tls", "none"]}, "sni_pool": {"maxItems": 0}}}
+    },
+    {
+      "if": {"required": ["network"], "properties": {"network": {"const": "kcp"}}},
+      "then": {"properties": {"security": {"enum": ["tls", "none"]}}}
+    },
+    {
+      "if": {"required": ["network"], "properties": {"network": {"const": "grpc"}}},
+      "then": {
+        "required": ["transport_params"],
+        "properties": {"transport_params": {"required": ["server"], "properties": {"server": {"required": ["service_name"]}}}}
+      }
     }` + extraRules + `
   ],
   "$defs": {
