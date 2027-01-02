@@ -2500,7 +2500,8 @@ paths:
         books `net_amount_cents` as income, in one step. Sends the webhook `payment.succeeded`.
         The first payment also uses up the credit of the user (`credit_cents`, a verification deposit or
         referral rewards), as if it had been paid now. The credit stays if `days` is given, the currency differs, or the user never expires.
-        If the referral program is on, the referrer of the user gets a share of the net amount.
+        If the referral program is on, the referrer of the user gets a share of the net amount,
+        and with a `max_depth` above 1 the referrers further up get a share of the reward below them.
         A repetition with the same `external_ref` changes nothing.
       operationId: createPayment
       parameters:
@@ -3671,9 +3672,16 @@ components:
           minimum: 0
           maximum: 100
           description: Share of each net payment of a referred user, rounded down
+        sub_referral_pct:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: |
+            Share of what a referred user earns through their own referrals, rounded down. Without it,
+            the base value applies; 0 turns this share off for the tier
     ReferralSettings:
       type: object
-      required: [enabled, signup_bonus_cents, revenue_share_pct, tiers, credit_to_balance, currency]
+      required: [enabled, signup_bonus_cents, revenue_share_pct, sub_referral_pct, max_depth, tiers, credit_to_balance, currency]
       properties:
         enabled:
           type: boolean
@@ -3689,6 +3697,22 @@ components:
           minimum: 0
           maximum: 100
           description: Share of each net payment of a referred user, rounded down; below the first tier
+        sub_referral_pct:
+          type: integer
+          minimum: 0
+          maximum: 100
+          default: 0
+          description: |
+            Share of what a referred user earns through their own referrals, rounded down; below the
+            first tier, and for tiers without an own value. It has no effect while `max_depth` is 1
+        max_depth:
+          type: integer
+          minimum: 1
+          maximum: 5
+          default: 1
+          description: |
+            How many referrers in a row are rewarded for a payment or signup. 1 is the direct
+            referrer alone, 2 also the referrer of that one
         tiers:
           type: array
           maxItems: 20
@@ -3721,6 +3745,20 @@ components:
           minimum: 0
           maximum: 100
           description: Share of each net payment of a referred user, rounded down; below the first tier
+        sub_referral_pct:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: |
+            Share of what a referred user earns through their own referrals, rounded down; below the
+            first tier, and for tiers without an own value. It has no effect while `max_depth` is 1
+        max_depth:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: |
+            How many referrers in a row are rewarded for a payment or signup. 1 is the direct
+            referrer alone, 2 also the referrer of that one
         tiers:
           type: array
           maxItems: 20
@@ -3738,7 +3776,7 @@ components:
             reward decides. After a reward was granted, it cannot be changed.
     ReferrerStats:
       type: object
-      required: [user_id, username, referral_count, tier_name, effective_signup_bonus_cents, effective_revenue_share_pct, earned_cents]
+      required: [user_id, username, referral_count, tier_name, effective_signup_bonus_cents, effective_revenue_share_pct, effective_sub_referral_pct, earned_cents]
       properties:
         user_id:
           type: string
@@ -3756,6 +3794,9 @@ components:
           format: int64
         effective_revenue_share_pct:
           type: integer
+        effective_sub_referral_pct:
+          type: integer
+          description: Share of what referred users earn through their own referrals; 0 while `max_depth` is 1
         earned_cents:
           type: integer
           format: int64

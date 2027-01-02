@@ -20,18 +20,23 @@ import { LoadError } from './LoadError';
 const MAX_AMOUNT = 1_000_000_000;
 const MAX_REFERRALS = 1_000_000;
 const MAX_TIERS = 20;
+const MAX_DEPTH = 5;
 
 interface TierForm {
   name: string;
   min_referrals: number;
   bonus: number;
   share: number;
+  /** Empty: the base value applies. */
+  sub_share?: number | null;
 }
 
 interface SettingsForm {
   enabled: boolean;
   bonus: number;
   share: number;
+  sub_share: number;
+  max_depth: number;
   currency: string;
   credit_to_balance: boolean;
   tiers: TierForm[];
@@ -42,6 +47,8 @@ function toForm(settings: ReferralSettings): SettingsForm {
     enabled: settings.enabled,
     bonus: settings.signup_bonus_cents / 100,
     share: settings.revenue_share_pct,
+    sub_share: settings.sub_referral_pct,
+    max_depth: settings.max_depth,
     currency: settings.currency,
     credit_to_balance: settings.credit_to_balance,
     tiers: settings.tiers.map((tier) => ({
@@ -49,6 +56,7 @@ function toForm(settings: ReferralSettings): SettingsForm {
       min_referrals: tier.min_referrals,
       bonus: tier.signup_bonus_cents / 100,
       share: tier.revenue_share_pct,
+      sub_share: tier.sub_referral_pct,
     })),
   };
 }
@@ -71,12 +79,12 @@ function TierList() {
         <Flex vertical gap="small">
           {fields.map(({ key, name }) => (
             <Row key={key} gutter={8} align="bottom" wrap>
-              <Col xs={24} md={7}>
+              <Col xs={24} md={6}>
                 <Form.Item name={[name, 'name']} label={t('Level name')} rules={nameRules(t, t('Level name'))} style={{ marginBottom: 8 }}>
                   <Input autoComplete="off" />
                 </Form.Item>
               </Col>
-              <Col xs={12} md={5}>
+              <Col xs={12} md={4}>
                 <Form.Item
                   name={[name, 'min_referrals']}
                   label={t('From N referrals')}
@@ -96,14 +104,19 @@ function TierList() {
                   <InputNumber min={1} max={MAX_REFERRALS} precision={0} style={{ width: '100%' }} />
                 </Form.Item>
               </Col>
-              <Col xs={12} md={5}>
+              <Col xs={12} md={4}>
                 <Form.Item name={[name, 'bonus']} label={t('Bonus per referral')} rules={required(t('Bonus per referral'))} style={{ marginBottom: 8 }}>
                   <InputNumber min={0} max={MAX_AMOUNT} precision={2} style={{ width: '100%' }} />
                 </Form.Item>
               </Col>
-              <Col xs={12} md={5}>
+              <Col xs={12} md={4}>
                 <Form.Item name={[name, 'share']} label={t('% of payments')} rules={required(t('% of payments'))} style={{ marginBottom: 8 }}>
                   <InputNumber min={0} max={100} precision={0} suffix="%" style={{ width: '100%' }} />
+                </Form.Item>
+              </Col>
+              <Col xs={12} md={4}>
+                <Form.Item name={[name, 'sub_share']} label={t('% of referral earnings (level 2+)')} style={{ marginBottom: 8 }}>
+                  <InputNumber min={0} max={100} precision={0} suffix="%" placeholder={t('Base')} style={{ width: '100%' }} />
                 </Form.Item>
               </Col>
               <Col xs={12} md={2}>
@@ -139,6 +152,8 @@ function SettingsSection({ settings, onSaved }: { settings: ReferralSettings; on
         enabled: values.enabled,
         signup_bonus_cents: toCents(values.bonus),
         revenue_share_pct: values.share,
+        sub_referral_pct: values.sub_share,
+        max_depth: values.max_depth,
         currency: values.currency ?? '',
         credit_to_balance: values.credit_to_balance,
         tiers: (values.tiers ?? []).map((tier) => ({
@@ -146,6 +161,7 @@ function SettingsSection({ settings, onSaved }: { settings: ReferralSettings; on
           min_referrals: tier.min_referrals,
           signup_bonus_cents: toCents(tier.bonus),
           revenue_share_pct: tier.share,
+          sub_referral_pct: tier.sub_share ?? undefined, // a cleared input is null
         })),
       });
       form.setFieldsValue(toForm(saved)); // the API sorts the levels
@@ -218,9 +234,32 @@ function SettingsSection({ settings, onSaved }: { settings: ReferralSettings; on
             <Input autoComplete="off" maxLength={3} placeholder="RUB" />
           </Form.Item>
         </Col>
+        <Col xs={24} md={12}>
+          <Form.Item
+            name="max_depth"
+            label={t('Chain depth (levels)')}
+            extra={t('1: only the direct referrer earns. 2 and more: also the referrers above.')}
+            rules={[{ required: true, message: t('Required: {label}', { label: t('Chain depth (levels)') }) }]}
+          >
+            <InputNumber min={1} max={MAX_DEPTH} precision={0} style={{ width: '100%' }} />
+          </Form.Item>
+        </Col>
+        <Col xs={24} md={12}>
+          <Form.Item
+            name="sub_share"
+            label={t('% of referral earnings (level 2+)')}
+            extra={t('Of what each referral earns through their own referrals. Only used with a chain depth of 2 or more.')}
+            rules={[{ required: true, message: t('Required: {label}', { label: t('% of referral earnings (level 2+)') }) }]}
+          >
+            <InputNumber min={0} max={100} precision={0} suffix="%" style={{ width: '100%' }} />
+          </Form.Item>
+        </Col>
       </Row>
       <Typography.Title level={5}>{t('Levels')}</Typography.Title>
-      <Typography.Paragraph type="secondary">{t('From its number of referrals on, a level replaces the base values.')}</Typography.Paragraph>
+      <Typography.Paragraph type="secondary">
+        {t('From its number of referrals on, a level replaces the base values.')}{' '}
+        {t('If its % of referral earnings is empty, the base value stays.')}
+      </Typography.Paragraph>
       <TierList />
       <Button type="primary" htmlType="submit" loading={saving} style={{ marginTop: 16 }}>
         {t('Save')}
@@ -260,7 +299,10 @@ function Referrers() {
     {
       title: t('Rates'),
       key: 'rates',
-      render: (_, row) => `${formatMoney(row.effective_signup_bonus_cents, currency)} + ${row.effective_revenue_share_pct}%`,
+      render: (_, row) => {
+        const rates = `${formatMoney(row.effective_signup_bonus_cents, currency)} + ${row.effective_revenue_share_pct}%`;
+        return row.effective_sub_referral_pct > 0 ? `${rates} (${t('level 2+')}: ${row.effective_sub_referral_pct}%)` : rates;
+      },
     },
     { title: t('Earned'), dataIndex: 'earned_cents', render: (cents: number) => formatMoney(cents, currency) },
   ];

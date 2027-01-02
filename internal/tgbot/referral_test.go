@@ -36,6 +36,10 @@ func TestInviteShowsReferralProgram(t *testing.T) {
 	top.NextLevelName, top.NextLevelIn = "", 0
 	base.LevelName = ""
 	off.Enabled = false
+	chain, direct, noRate := gold, gold, gold
+	chain.MaxDepth, chain.EffectiveSubReferralPct = 3, 5
+	direct.MaxDepth, direct.EffectiveSubReferralPct = 1, 5
+	noRate.MaxDepth = 3
 	const code = "/start CODE"
 	money := []string{"Реферальная", "RUB", "Бонус", "заработано", "уровень", "%"}
 	for _, tt := range []struct {
@@ -51,6 +55,9 @@ func TestInviteShowsReferralProgram(t *testing.T) {
 			"Ваш уровень: Silver", "Приглашено друзей: 7", "Бонус за друга: 50.00 RUB", "Процент от оплат друзей: 10%",
 			"Всего заработано: 350.05 RUB", "До уровня «Gold» осталось пригласить: 3", code}},
 		{name: "highest level", summary: top, want: []string{"Silver", code}, lacks: []string{"До уровня"}},
+		{name: "chain", summary: chain, want: []string{"Процент от оплат друзей: 10%\n+ 5% от дохода их рефералов (до 3 ур.)\nВсего заработано", code}},
+		{name: "direct referrals only", summary: direct, want: []string{code}, lacks: []string{"от дохода"}},
+		{name: "chain without a rate", summary: noRate, want: []string{code}, lacks: []string{"от дохода"}},
 		{name: "base level", summary: base, want: []string{"Ваш уровень: базовый", code}},
 		{name: "off", summary: off, want: []string{code}, lacks: money},
 		{name: "hidden billing", summary: gold, hidden: true, want: []string{code}, lacks: money},

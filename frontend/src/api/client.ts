@@ -1005,6 +1005,8 @@ export interface ReferralTier {
   signup_bonus_cents: number;
   /** 0 to 100. */
   revenue_share_pct: number;
+  /** 0 to 100. Without it, the base value applies; 0 turns this share off for the level. */
+  sub_referral_pct?: number;
 }
 
 export interface ReferralSettings {
@@ -1012,6 +1014,10 @@ export interface ReferralSettings {
   /** Rates below the first tier. */
   signup_bonus_cents: number;
   revenue_share_pct: number;
+  /** Share of what referred users earn through their own referrals; no effect if max_depth is 1. */
+  sub_referral_pct: number;
+  /** How many referrers in a row are rewarded, 1 to 5; 1 is the direct referrer alone. */
+  max_depth: number;
   /** Sorted by min_referrals. */
   tiers: ReferralTier[];
   /** Adds rewards to credit_cents of the referrer. */
@@ -1028,6 +1034,8 @@ export interface ReferrerStats {
   tier_name: string;
   effective_signup_bonus_cents: number;
   effective_revenue_share_pct: number;
+  /** 0 while max_depth is 1. */
+  effective_sub_referral_pct: number;
   earned_cents: number;
 }
 

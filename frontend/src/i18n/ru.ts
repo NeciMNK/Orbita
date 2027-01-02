@@ -1464,23 +1464,31 @@ export const ru = {
 
   // ----- Referral program -----
   '% of payments': '% от платежей',
+  '% of referral earnings (level 2+)': '% от дохода рефералов (2+ ур.)',
+  '1: only the direct referrer earns. 2 and more: also the referrers above.':
+    '1 — награду получает только прямой пригласивший. 2 и больше — также пригласившие выше по цепочке.',
   'Add level': 'Добавить уровень',
   'Add rewards to the client balance': 'Зачислять награды на баланс клиента',
   'Another level starts here': 'С этого числа уже начинается другой уровень',
+  Base: 'Базовый',
   'Base % of payments': 'Базовый % от платежей',
   'Base bonus per referral': 'Базовый бонус за реферала',
   'Base level': 'Базовый',
   'Bonus per referral': 'Бонус за реферала',
+  'Chain depth (levels)': 'Глубина цепочки (уровней)',
   Earned: 'Заработано',
   'Empty: set by the first reward. It cannot change after that, and payments in other currencies earn nothing.':
     'Пусто — определит первая награда. После неё валюту сменить нельзя, а за платежи в других валютах награда не начисляется.',
   'From N referrals': 'От N рефералов',
   'From its number of referrals on, a level replaces the base values.':
     'Начиная со своего числа рефералов, уровень заменяет базовые значения.',
+  'If its % of referral earnings is empty, the base value stays.': 'Если его % от дохода рефералов не указан, действует базовый.',
   'Invited clients': 'Приглашено клиентов',
   Level: 'Уровень',
   'Level name': 'Название уровня',
   Levels: 'Уровни',
+  'Of what each referral earns through their own referrals. Only used with a chain depth of 2 or more.':
+    'От того, что каждый реферал зарабатывает на своих рефералах. Действует при глубине цепочки от 2.',
   'Of the net amount of each payment': 'От чистой суммы каждого платежа',
   Rates: 'Ставки',
   'Referral Program': 'Реферальная программа',
@@ -1492,6 +1500,7 @@ export const ru = {
     'Баланс вычитается из следующей платной покупки. Иначе награды только учитываются.',
   'While this is off, the bot mentions no rewards, but invitations are still counted.':
     'Пока программа выключена, бот не упоминает награды, но приглашения всё равно учитываются.',
+  'level 2+': '2+ ур.',
   'the referral settings': 'настройки реферальной программы',
   'the referral statistics': 'статистику реферальной программы',
 

@@ -1,10 +1,12 @@
 package billing
 
 // This file holds the rules of the referral program: what an owner can configure, which level a
-// referrer has reached, and what a payment of a referred user is worth.
+// referrer has reached, and what a payment of a referred user is worth, also for the referrers
+// further up the chain.
 //
-// Data flow: internal/api counts the referred users, asks Level for the current rates, and books
-// the reward on the referrer. Nothing here changes an account or knows who invited whom.
+// Data flow: internal/api walks up the chain of referrers, counts the referred users of each, asks
+// Level for the current rates, and books the rewards. Nothing here changes an account or knows who
+// invited whom.
 
 import (
 	"cmp"
@@ -21,6 +23,8 @@ const (
 	// MaxReferralEvents bounds the log of rewards in the state file, which is written as a whole
 	// after every change. The totals of the referrers do not depend on it.
 	MaxReferralEvents = 1000
+	// MaxReferralDepth bounds how many referrers in a row one payment or signup can reward.
+	MaxReferralDepth = 5
 
 	maxMinReferrals = 1_000_000
 )
@@ -32,10 +36,13 @@ type ReferralTier struct {
 	MinReferrals     int    `json:"min_referrals"`
 	SignupBonusCents int64  `json:"signup_bonus_cents"`
 	RevenueSharePct  int    `json:"revenue_share_pct"`
+	// SubReferralPct replaces the base rate unless it is nil. It is a pointer because tiers saved
+	// before chains existed lack it, and these must follow the base rate instead of turning it off.
+	SubReferralPct *int `json:"sub_referral_pct,omitempty"`
 }
 
 // ReferralSettings is the ReferralSettings schema of api/openapi.yaml. Use DefaultReferralSettings
-// for a new value, since CreditToBalance is on by default.
+// for a new value, since CreditToBalance is on and MaxDepth is 1 by default.
 type ReferralSettings struct {
 	// Enabled turns rewards on. Who invited whom is recorded either way, so that the levels are
 	// right when the program starts later.
@@ -44,6 +51,11 @@ type ReferralSettings struct {
 	SignupBonusCents int64 `json:"signup_bonus_cents"`
 	// RevenueSharePct is the share of each net payment of a referred user, below the first tier.
 	RevenueSharePct int `json:"revenue_share_pct"`
+	// SubReferralPct is the share of the reward that a referred user earns through their own
+	// referrals, unless a tier replaces it. It has no effect while MaxDepth is 1.
+	SubReferralPct int `json:"sub_referral_pct"`
+	// MaxDepth is how many referrers in a row are rewarded: 1 is the direct referrer alone.
+	MaxDepth int `json:"max_depth"`
 	// Tiers are sorted by MinReferrals and never nil. The slice is replaced as a whole and never
 	// changed, so copies of the settings may share it.
 	Tiers []ReferralTier `json:"tiers"`
@@ -56,13 +68,20 @@ type ReferralSettings struct {
 
 // DefaultReferralSettings returns the settings of a panel that has never configured the program.
 func DefaultReferralSettings() ReferralSettings {
-	return ReferralSettings{CreditToBalance: true, Tiers: []ReferralTier{}}
+	return ReferralSettings{CreditToBalance: true, MaxDepth: 1, Tiers: []ReferralTier{}}
 }
 
-// Normalize checks the settings and returns them with sorted tiers. The receiver stays as it is.
+// Normalize checks the settings and returns them with sorted tiers. A MaxDepth of 0 becomes 1, since
+// state files from before chains existed lack it. The receiver stays as it is.
 func (s ReferralSettings) Normalize() (ReferralSettings, error) {
-	if err := checkRates("", s.SignupBonusCents, s.RevenueSharePct); err != nil {
+	if err := checkRates("", s.SignupBonusCents, s.RevenueSharePct, s.SubReferralPct); err != nil {
 		return s, err
+	}
+	if s.MaxDepth == 0 {
+		s.MaxDepth = 1
+	}
+	if s.MaxDepth < 1 || s.MaxDepth > MaxReferralDepth {
+		return s, fmt.Errorf("%w: max_depth must be between 1 and %d", ErrInvalid, MaxReferralDepth)
 	}
 	if s.Currency != "" && !ValidCurrency(s.Currency) {
 		return s, fmt.Errorf("%w: currency must be a three-letter upper-case code", ErrInvalid)
@@ -82,19 +101,26 @@ func (s ReferralSettings) Normalize() (ReferralSettings, error) {
 			// Only one of the two could ever apply, and which one would be an accident.
 			return s, fmt.Errorf("%w: two tiers start at %d referrals", ErrInvalid, t.MinReferrals)
 		}
-		if err := checkRates("tier "+t.Name+": ", t.SignupBonusCents, t.RevenueSharePct); err != nil {
+		sub := 0
+		if t.SubReferralPct != nil {
+			sub = *t.SubReferralPct
+		}
+		if err := checkRates("tier "+t.Name+": ", t.SignupBonusCents, t.RevenueSharePct, sub); err != nil {
 			return s, err
 		}
 	}
 	return s, nil
 }
 
-func checkRates(where string, bonusCents int64, sharePct int) error {
+func checkRates(where string, bonusCents int64, sharePct, subPct int) error {
 	if bonusCents < 0 || bonusCents > MaxAmountCents {
 		return fmt.Errorf("%w: %ssignup_bonus_cents must be between 0 and %d", ErrInvalid, where, int64(MaxAmountCents))
 	}
 	if sharePct < 0 || sharePct > 100 {
 		return fmt.Errorf("%w: %srevenue_share_pct must be between 0 and 100", ErrInvalid, where)
+	}
+	if subPct < 0 || subPct > 100 {
+		return fmt.Errorf("%w: %ssub_referral_pct must be between 0 and 100", ErrInvalid, where)
 	}
 	return nil
 }
@@ -104,17 +130,26 @@ type ReferralLevel struct {
 	TierName         string // empty below the first tier
 	SignupBonusCents int64
 	RevenueSharePct  int
+	SubReferralPct   int // 0 while only direct referrers are rewarded
 }
 
 // Level returns the highest tier that a number of referred users reaches, or the base rates. It
 // requires normalized settings.
 func (s ReferralSettings) Level(referrals int) ReferralLevel {
+	level := ReferralLevel{"", s.SignupBonusCents, s.RevenueSharePct, s.SubReferralPct}
 	for _, t := range slices.Backward(s.Tiers) {
 		if referrals >= t.MinReferrals {
-			return ReferralLevel{t.Name, t.SignupBonusCents, t.RevenueSharePct}
+			level.TierName, level.SignupBonusCents, level.RevenueSharePct = t.Name, t.SignupBonusCents, t.RevenueSharePct
+			if t.SubReferralPct != nil {
+				level.SubReferralPct = *t.SubReferralPct
+			}
+			break
 		}
 	}
-	return ReferralLevel{"", s.SignupBonusCents, s.RevenueSharePct}
+	if s.MaxDepth < 2 {
+		level.SubReferralPct = 0 // statistics and the bot must not promise what is never paid
+	}
+	return level
 }
 
 // NextTier returns the tier after the current level, if there is one. It requires normalized
@@ -132,6 +167,11 @@ func (l ReferralLevel) Share(netCents int64) int64 {
 	return netCents * int64(l.RevenueSharePct) / 100
 }
 
+// SubShare returns the reward for a reward that a referred user has just earned, rounded down.
+func (l ReferralLevel) SubShare(rewardCents int64) int64 {
+	return rewardCents * int64(l.SubReferralPct) / 100
+}
+
 // ReferralEventKind tells what a reward was for.
 type ReferralEventKind string
 
@@ -143,14 +183,19 @@ const (
 
 // ReferralEvent is one reward. It is history: accounts named in it may have been deleted since.
 type ReferralEvent struct {
-	ID             string            `json:"id"`
-	Kind           ReferralEventKind `json:"kind"`
-	ReferrerID     string            `json:"referrer_id"`
-	ReferredUserID string            `json:"referred_user_id"`
-	AmountCents    int64             `json:"amount_cents"`
-	Currency       string            `json:"currency"`
-	TierName       string            `json:"tier_name,omitempty"`
-	// EntryID is the ledger entry of the payment. At most one event has it.
+	ID         string            `json:"id"`
+	Kind       ReferralEventKind `json:"kind"`
+	ReferrerID string            `json:"referrer_id"`
+	// ReferredUserID is who signed up or paid, at every depth of the chain.
+	ReferredUserID string `json:"referred_user_id"`
+	// Depth is the distance between the two: 1 for the direct referrer, 2 for the referrer of that
+	// one, and so on.
+	Depth       int    `json:"depth"`
+	AmountCents int64  `json:"amount_cents"`
+	Currency    string `json:"currency"`
+	TierName    string `json:"tier_name,omitempty"`
+	// EntryID is the ledger entry of the payment. At most one event per
+	// depth has it.
 	EntryID string `json:"entry_id,omitempty"`
 	// Credited is whether the reward was added to the credit of the referrer.
 	Credited  bool      `json:"credited"`

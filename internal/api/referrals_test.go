@@ -71,7 +71,7 @@ func (a *testAPI) stats() ReferralStats {
 func TestReferralSettings(t *testing.T) {
 	a := newTestAPI(t)
 	if rec := a.do("GET", referralPath, ""); rec.Body.String() !=
-		`{"enabled":false,"signup_bonus_cents":0,"revenue_share_pct":0,"tiers":[],"credit_to_balance":true,"currency":""}` {
+		`{"enabled":false,"signup_bonus_cents":0,"revenue_share_pct":0,"sub_referral_pct":0,"max_depth":1,"tiers":[],"credit_to_balance":true,"currency":""}` {
 		t.Errorf("unexpected defaults: %s", rec.Body)
 	}
 	got := a.setReferrals(`{"enabled":true,"signup_bonus_cents":100,"revenue_share_pct":5,"tiers":[
@@ -85,7 +85,8 @@ func TestReferralSettings(t *testing.T) {
 	if again := a.setReferrals(`{"enabled":false}`); !reflect.DeepEqual(again, got) {
 		t.Errorf("got %+v, want %+v", again, got)
 	}
-	for _, body := range []string{`{"revenue_share_pct":101}`, `{"signup_bonus_cents":-1}`, `{"currency":"rub"}`, `{"tiers":[{"name":"","min_referrals":1}]}`} {
+	for _, body := range []string{`{"revenue_share_pct":101}`, `{"signup_bonus_cents":-1}`, `{"currency":"rub"}`, `{"tiers":[{"name":"","min_referrals":1}]}`,
+		`{"max_depth":0}`, `{"max_depth":6}`, `{"sub_referral_pct":101}`, `{"tiers":[{"name":"A","min_referrals":1,"sub_referral_pct":-1}]}`} {
 		a.wantError("PUT", referralPath, body, http.StatusBadRequest)
 	}
 	if now := a.store.ReferralSettings(); !reflect.DeepEqual(now, got) {
@@ -158,7 +159,7 @@ func TestReferralRewards(t *testing.T) {
 	if !got.Enabled || got.Currency != "EUR" || got.TotalReferrals != 3 || got.TotalAwardedCents != 440 || len(got.Referrers) != 1 {
 		t.Fatalf("unexpected stats: %+v", got)
 	}
-	if want := (ReferrerStats{alice, "alice", 3, "Silver", 250, 10, 440}); got.Referrers[0] != want {
+	if want := (ReferrerStats{alice, "alice", 3, "Silver", 250, 10, 0, 440}); got.Referrers[0] != want {
 		t.Errorf("got %+v, want %+v", got.Referrers[0], want)
 	}
 
@@ -260,9 +261,13 @@ func TestReferralSummary(t *testing.T) {
 		"tiers":[{"name":"Silver","min_referrals":3,"signup_bonus_cents":250,"revenue_share_pct":10}]}`)
 	a.join(7, 101)
 	if got, want := summary(), (tgbot.ReferralSummary{
-		Enabled: true, Referrals: 1, SignupBonusCents: 100, RevenueSharePct: 5, EarnedCents: 100, Currency: "EUR", NextLevelName: "Silver", NextLevelIn: 2,
+		Enabled: true, Referrals: 1, SignupBonusCents: 100, RevenueSharePct: 5, MaxDepth: 1, EarnedCents: 100, Currency: "EUR", NextLevelName: "Silver", NextLevelIn: 2,
 	}); got != want {
 		t.Errorf("got %+v, want %+v", got, want)
+	}
+	a.setReferrals(`{"max_depth":3,"sub_referral_pct":7}`)
+	if got := summary(); got.MaxDepth != 3 || got.EffectiveSubReferralPct != 7 {
+		t.Errorf("with a chain: %+v", got)
 	}
 	call[map[string]any](a, "POST", "/squads", fmt.Sprintf(`{"name":"Staff","hide_billing_ui":true,"user_ids":[%q]}`, alice), http.StatusCreated)
 	if got := summary(); got != (tgbot.ReferralSummary{}) {
@@ -323,5 +328,175 @@ func TestReferralsOfOlderState(t *testing.T) {
 	}
 	if got := store.ReferralSettings(); !reflect.DeepEqual(got, billing.DefaultReferralSettings()) {
 		t.Errorf("unexpected settings: %+v", got)
+	}
+}
+
+// addChain creates users who have invited one another, from the top down, and returns their IDs.
+func (a *testAPI) addChain(names ...string) []string {
+	a.t.Helper()
+	ids := make([]string, len(names))
+	for i, name := range names {
+		ids[i] = a.addUser(name, StatusActive, inDays(30))
+		if i > 0 {
+			a.setReferrer(ids[i], ids[i-1])
+		}
+	}
+	return ids
+}
+
+func (a *testAPI) setReferrer(id, referrerID string) {
+	a.store.mu.Lock()
+	defer a.store.mu.Unlock()
+	a.store.find(id).ReferredByUserID = referrerID
+}
+
+// wantEarned compares the earnings of several users.
+func (a *testAPI) wantEarned(step string, ids []string, want ...int64) {
+	a.t.Helper()
+	for i, id := range ids {
+		if got := a.user(id).ReferralEarnedCents; got != want[i] {
+			a.t.Errorf("%s: user %d earned %d, want %d", step, i, got, want[i])
+		}
+	}
+}
+
+func TestReferralChainPayment(t *testing.T) {
+	a := newTestAPI(t)
+	_, paid := a.addPlans("")
+	ids := a.addChain("a", "b", "c")
+	a.setReferrals(`{"enabled":true,"revenue_share_pct":5,"sub_referral_pct":5,"max_depth":2}`)
+	for range 2 { // the repetition must not reward any depth again
+		a.pay("p1", ids[2], paid.ID, 10000)
+		a.wantEarned("chain", ids, 25, 500, 0)
+	}
+	if got := a.user(ids[0]); got.CreditCents != 25 || got.CreditCurrency != "EUR" {
+		t.Errorf("the sub-referral reward was not credited: %+v", got.User)
+	}
+	events := a.store.referralEvents
+	if len(events) != 2 {
+		t.Fatalf("got %d events", len(events))
+	}
+	for i, e := range events {
+		if e.Depth != i+1 || e.ReferrerID != ids[1-i] || e.ReferredUserID != ids[2] || e.EntryID == "" || e.EntryID != events[0].EntryID {
+			t.Errorf("unexpected event at depth %d: %+v", i+1, e)
+		}
+	}
+	if got := a.lastAudit("referral.reward")["depth"]; got != 2 {
+		t.Errorf("unexpected depth in the audit log: %v", got)
+	}
+	for _, r := range a.stats().Referrers {
+		if r.EffectiveSubReferralPct != 5 {
+			t.Errorf("unexpected stats: %+v", r)
+		}
+	}
+	// Each referrer who misses a reward because of its currency is listed.
+	if _, err := a.store.CreatePayment(Payment{ExternalRef: "p2", UserID: ids[2], AmountCents: 10000, Currency: "USD", Days: 1}, Actor{}); err != nil {
+		t.Fatal(err)
+	}
+	a.wantEarned("other currency", ids, 25, 500, 0)
+	if p := a.lastAudit("referral.skip"); p["depth"] != 2 || p["amount_cents"] != int64(25) {
+		t.Errorf("unexpected audit entry: %v", p)
+	}
+}
+
+// TestReferralChainLimits covers everything that ends a chain except a cycle.
+func TestReferralChainLimits(t *testing.T) {
+	for _, tt := range []struct {
+		name, settings string
+		want           []int64 // from the top of the chain to the paying user
+	}{
+		{"default depth", `"sub_referral_pct":50`, []int64{0, 0, 0, 0, 0, 1000, 0}},
+		{"depth 1", `"sub_referral_pct":50,"max_depth":1`, []int64{0, 0, 0, 0, 0, 1000, 0}},
+		{"depth 3", `"sub_referral_pct":50,"max_depth":3`, []int64{0, 0, 0, 250, 500, 1000, 0}},
+		{"depth 5", `"sub_referral_pct":50,"max_depth":5`, []int64{0, 62, 125, 250, 500, 1000, 0}},
+		{"rounded to 0", `"sub_referral_pct":3,"max_depth":5`, []int64{0, 0, 0, 0, 30, 1000, 0}},
+		{"no rate", `"max_depth":5`, []int64{0, 0, 0, 0, 0, 1000, 0}},
+		{"rate of a tier", `"sub_referral_pct":50,"max_depth":3,"tiers":[{"name":"T","min_referrals":1,"signup_bonus_cents":0,"revenue_share_pct":10,"sub_referral_pct":20}]`,
+			[]int64{0, 0, 0, 40, 200, 1000, 0}},
+		{"tier without a rate", `"sub_referral_pct":50,"max_depth":2,"tiers":[{"name":"T","min_referrals":1,"signup_bonus_cents":0,"revenue_share_pct":10}]`,
+			[]int64{0, 0, 0, 0, 500, 1000, 0}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a := newTestAPI(t)
+			_, paid := a.addPlans("")
+			ids := a.addChain("u0", "u1", "u2", "u3", "u4", "u5", "u6")
+			a.setReferrals(`{"enabled":true,"revenue_share_pct":10,` + tt.settings + `}`)
+			a.pay("p1", ids[6], paid.ID, 10000)
+			a.wantEarned("payment", ids, tt.want...)
+		})
+	}
+}
+
+// TestReferralChainCycle uses relations that only a damaged state file can contain.
+func TestReferralChainCycle(t *testing.T) {
+	a := newTestAPI(t)
+	_, paid := a.addPlans("")
+	ids := a.addChain("a", "b", "c")
+	a.setReferrer(ids[0], ids[1]) // a <-> b
+	a.setReferrals(`{"enabled":true,"revenue_share_pct":50,"sub_referral_pct":100,"max_depth":5}`)
+	a.pay("p1", ids[2], paid.ID, 1000) // enters the cycle from outside
+	a.wantEarned("payment of c", ids, 500, 500, 0)
+	a.pay("p2", ids[1], paid.ID, 1000) // b must not earn from their own payment
+	a.wantEarned("payment of b", ids, 1000, 500, 0)
+	a.setReferrer(ids[2], ids[2])
+	a.pay("p3", ids[2], paid.ID, 1000)
+	a.wantEarned("own referrer", ids, 1000, 500, 0)
+}
+
+func TestReferralChainSignup(t *testing.T) {
+	a := newTestAPI(t)
+	a.addPlans("")
+	top := a.addUser("top", StatusActive, inDays(30))
+	alice := a.addInviter("alice", 7)
+	a.setReferrer(alice, top)
+	a.setReferrals(`{"enabled":true,"signup_bonus_cents":1000,"sub_referral_pct":5}`)
+	a.join(7, 101)
+	a.wantEarned("direct only", []string{top, alice}, 0, 1000)
+	a.setReferrals(`{"max_depth":2}`)
+	friend := a.join(7, 102)
+	a.wantEarned("chain", []string{top, alice}, 50, 2000)
+	last := a.store.referralEvents[len(a.store.referralEvents)-1]
+	if last.Kind != billing.ReferralSignup || last.Depth != 2 || last.ReferrerID != top || last.ReferredUserID != friend {
+		t.Errorf("unexpected event: %+v", last)
+	}
+}
+
+// TestReferralsOfStateWithoutChains loads a file in which the program runs without the fields for
+// chains.
+func TestReferralsOfStateWithoutChains(t *testing.T) {
+	old := newTestAPI(t)
+	_, paid := old.addPlans("")
+	ids := old.addChain("a", "b", "c")
+	old.setReferrals(`{"enabled":true,"revenue_share_pct":5,"tiers":[{"name":"T","min_referrals":1,"signup_bonus_cents":0,"revenue_share_pct":10}]}`)
+	old.pay("p1", ids[2], paid.ID, 1000)
+	data, err := old.store.MarshalState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	record := doc["billing"].(map[string]any)
+	settings := record["referral_settings"].(map[string]any)
+	delete(settings, "max_depth")
+	delete(settings, "sub_referral_pct")
+	delete(record["referral_events"].([]any)[0].(map[string]any), "depth")
+	if data, err = json.Marshal(doc); err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := decodeState(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := NewMemoryStore()
+	if err := store.restore(decoded); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := store.ReferralSettings(), old.store.ReferralSettings(); !reflect.DeepEqual(got, want) || got.MaxDepth != 1 {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	if got := store.referralEvents; len(got) != 1 || got[0].Depth != 1 {
+		t.Errorf("unexpected events: %+v", got)
 	}
 }

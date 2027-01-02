@@ -5,9 +5,10 @@ package api
 // internal/billing/referrals.go.
 //
 // Data flow: issueFreePlan reports each account that came with an invite code to referSignup, and
-// CreatePayment reports each new booking to rewardPayment. Both end in award, which adds the reward
-// to the referrer, writes the event log and the audit log under the lock of the caller. A reward is
-// therefore stored together with its cause, or not at all.
+// CreatePayment reports each new booking to rewardPayment. Both use rewardChain, which walks up the
+// referrers and calls award for each. That adds the reward to the referrer and writes the event log
+// and the audit log under the lock of the caller. All rewards of a chain are therefore stored
+// together with their cause, or not at all.
 
 import (
 	"cmp"
@@ -81,7 +82,7 @@ func (s *MemoryStore) takeClaimedInvite(telegramID int64) string {
 	return ""
 }
 
-// referSignup records who invited a new user and rewards the inviter. u must be in the store, so
+// referSignup records who invited a new user and rewards the chain of inviters. u must be in the store, so
 // that it counts towards the level. It requires s.mu to be held for writing.
 func (s *MemoryStore) referSignup(u *User, inviterID string, actor Actor) {
 	inviter := s.find(inviterID)
@@ -93,37 +94,60 @@ func (s *MemoryStore) referSignup(u *User, inviterID string, actor Actor) {
 	if !s.referrals.Enabled {
 		return
 	}
-	level := s.referrals.Level(s.referralCount(inviter.ID))
-	s.award(inviter, billing.ReferralEvent{
-		Kind: billing.ReferralSignup, ReferredUserID: u.ID, AmountCents: level.SignupBonusCents,
-		Currency: s.referralCurrency(), TierName: level.TierName,
-	}, actor)
+	s.rewardChain(u, billing.ReferralEvent{Kind: billing.ReferralSignup, Currency: s.referralCurrency()},
+		func(l billing.ReferralLevel) int64 { return l.SignupBonusCents }, actor)
 }
 
-// rewardPayment gives the referrer of a paying user their share. CreatePayment calls it only for
-// new bookings, which makes it idempotent: a repeated external_ref never gets here, even after its
-// event has left the bounded log. It requires s.mu to be held for writing.
+// rewardPayment gives the referrers of a paying user their shares. CreatePayment calls it only for
+// new bookings, which makes the whole chain idempotent: a repeated external_ref never gets here,
+// even after its events have left the bounded log. It requires s.mu to be held for writing.
 func (s *MemoryStore) rewardPayment(u *User, entry billing.LedgerEntry, actor Actor) {
-	if !s.referrals.Enabled || u.ReferredByUserID == "" {
+	if !s.referrals.Enabled {
 		return
 	}
-	referrer := s.find(u.ReferredByUserID)
-	if referrer == nil {
-		return
+	s.rewardChain(u, billing.ReferralEvent{Kind: billing.ReferralPayment, Currency: entry.Currency, EntryID: entry.ID},
+		func(l billing.ReferralLevel) int64 { return l.Share(entry.AmountCents) }, actor)
+}
+
+// rewardChain rewards the referrers above source, who has signed up or paid. direct returns the
+// reward of the first one; each further one gets a share of the reward below it. The chain ends at
+// MaxDepth, at a user without a referrer, or when nothing is left to share. cause holds the kind,
+// the currency and the entry of the events. It requires s.mu to be held for writing.
+func (s *MemoryStore) rewardChain(source *User, cause billing.ReferralEvent, direct func(billing.ReferralLevel) int64, actor Actor) {
+	// Invitations cannot form a cycle, but a damaged or edited state file can. Nobody may earn twice
+	// from one payment, or from their own.
+	visited := map[string]bool{source.ID: true}
+	child, reward := source, int64(0)
+	for depth := 1; depth <= s.referrals.MaxDepth; depth++ {
+		if child.ReferredByUserID == "" || visited[child.ReferredByUserID] {
+			return
+		}
+		referrer := s.find(child.ReferredByUserID)
+		if referrer == nil {
+			return
+		}
+		visited[referrer.ID] = true
+		level := s.referrals.Level(s.referralCount(referrer.ID))
+		if depth == 1 {
+			reward = direct(level)
+		} else {
+			reward = level.SubShare(reward)
+		}
+		if reward <= 0 {
+			return
+		}
+		if c := s.referrals.Currency; c != "" && c != cause.Currency {
+			// There are no exchange rates, so the sum would mix currencies. The audit entry of each
+			// referrer lets an admin settle it by hand.
+			s.record("referral.skip", "user", referrer.ID, actor, map[string]any{
+				"reason": "currency", "entry_id": cause.EntryID, "amount_cents": reward, "currency": cause.Currency, "depth": depth})
+		} else {
+			e := cause
+			e.ReferredUserID, e.Depth, e.AmountCents, e.TierName = source.ID, depth, reward, level.TierName
+			s.award(referrer, e, actor)
+		}
+		child = referrer
 	}
-	level := s.referrals.Level(s.referralCount(referrer.ID))
-	reward := level.Share(entry.AmountCents)
-	if c := s.referrals.Currency; c != "" && c != entry.Currency && reward > 0 {
-		// There are no exchange rates, so the sum would mix currencies. The audit entry lets an
-		// admin settle it by hand.
-		s.record("referral.skip", "user", referrer.ID, actor, map[string]any{
-			"reason": "currency", "entry_id": entry.ID, "amount_cents": reward, "currency": entry.Currency})
-		return
-	}
-	s.award(referrer, billing.ReferralEvent{
-		Kind: billing.ReferralPayment, ReferredUserID: u.ID, AmountCents: reward, Currency: entry.Currency,
-		TierName: level.TierName, EntryID: entry.ID,
-	}, actor)
 }
 
 // award adds a reward to the referrer. The caller fills in everything about its cause. It requires
@@ -148,7 +172,7 @@ func (s *MemoryStore) award(referrer *User, e billing.ReferralEvent, actor Actor
 	referrer.ReferralEarnedCents += e.AmountCents
 	s.referralEvents = billing.AppendReferralEvent(s.referralEvents, e)
 	s.record("referral.reward", "user", referrer.ID, actor, map[string]any{
-		"kind": e.Kind, "referred_user_id": e.ReferredUserID, "amount_cents": e.AmountCents, "currency": e.Currency,
+		"kind": e.Kind, "referred_user_id": e.ReferredUserID, "depth": e.Depth, "amount_cents": e.AmountCents, "currency": e.Currency,
 		"tier_name": e.TierName, "entry_id": e.EntryID, "credited": e.Credited})
 }
 
@@ -181,6 +205,7 @@ func (s *MemoryStore) UpdateReferralSettings(change func(*billing.ReferralSettin
 	s.referrals = settings
 	s.record("referral_settings.update", "referral_settings", "", actor, map[string]any{
 		"enabled": settings.Enabled, "signup_bonus_cents": settings.SignupBonusCents, "revenue_share_pct": settings.RevenueSharePct,
+		"sub_referral_pct": settings.SubReferralPct, "max_depth": settings.MaxDepth,
 		"tiers": settings.Tiers, "credit_to_balance": settings.CreditToBalance, "currency": settings.Currency})
 	return settings, nil
 }
@@ -193,6 +218,7 @@ type ReferrerStats struct {
 	TierName                  string `json:"tier_name"` // empty below the first tier
 	EffectiveSignupBonusCents int64  `json:"effective_signup_bonus_cents"`
 	EffectiveRevenueSharePct  int    `json:"effective_revenue_share_pct"`
+	EffectiveSubReferralPct   int    `json:"effective_sub_referral_pct"` // 0 while max_depth is 1
 	EarnedCents               int64  `json:"earned_cents"`
 }
 
@@ -227,7 +253,7 @@ func (s *MemoryStore) ReferralStats() ReferralStats {
 		out.Referrers = append(out.Referrers, ReferrerStats{
 			UserID: u.ID, Username: u.Username, ReferralCount: n, TierName: level.TierName,
 			EffectiveSignupBonusCents: level.SignupBonusCents, EffectiveRevenueSharePct: level.RevenueSharePct,
-			EarnedCents: u.ReferralEarnedCents,
+			EffectiveSubReferralPct: level.SubReferralPct, EarnedCents: u.ReferralEarnedCents,
 		})
 	}
 	slices.SortFunc(out.Referrers, func(a, b ReferrerStats) int {
@@ -255,7 +281,8 @@ func (b *TelegramBackend) ReferralSummary(_ context.Context, telegramID int64) (
 	level := s.referrals.Level(n)
 	out := tgbot.ReferralSummary{
 		Enabled: true, LevelName: level.TierName, Referrals: n, SignupBonusCents: level.SignupBonusCents,
-		RevenueSharePct: level.RevenueSharePct, EarnedCents: u.ReferralEarnedCents, Currency: s.referralCurrency(),
+		RevenueSharePct: level.RevenueSharePct, EffectiveSubReferralPct: level.SubReferralPct, MaxDepth: s.referrals.MaxDepth,
+		EarnedCents: u.ReferralEarnedCents, Currency: s.referralCurrency(),
 	}
 	if next, ok := s.referrals.NextTier(n); ok {
 		out.NextLevelName, out.NextLevelIn = next.Name, next.MinReferrals-n
@@ -275,6 +302,8 @@ func (s *server) updateReferralSettings(w http.ResponseWriter, r *http.Request) 
 		Enabled          *bool                   `json:"enabled"`
 		SignupBonusCents *int64                  `json:"signup_bonus_cents"`
 		RevenueSharePct  *int                    `json:"revenue_share_pct"`
+		SubReferralPct   *int                    `json:"sub_referral_pct"`
+		MaxDepth         *int                    `json:"max_depth"`
 		Tiers            *[]billing.ReferralTier `json:"tiers"`
 		CreditToBalance  *bool                   `json:"credit_to_balance"`
 		Currency         *string                 `json:"currency"`
@@ -282,10 +311,17 @@ func (s *server) updateReferralSettings(w http.ResponseWriter, r *http.Request) 
 	if !s.readJSON(w, r, &req) {
 		return
 	}
+	if req.MaxDepth != nil && *req.MaxDepth == 0 {
+		// Normalize would read it as missing and quietly turn it into 1.
+		s.writeStoreError(w, fmt.Errorf("%w: max_depth must be between 1 and %d", billing.ErrInvalid, billing.MaxReferralDepth))
+		return
+	}
 	settings, err := s.Store.UpdateReferralSettings(func(c *billing.ReferralSettings) {
 		assign(&c.Enabled, req.Enabled)
 		assign(&c.SignupBonusCents, req.SignupBonusCents)
 		assign(&c.RevenueSharePct, req.RevenueSharePct)
+		assign(&c.SubReferralPct, req.SubReferralPct)
+		assign(&c.MaxDepth, req.MaxDepth)
 		assign(&c.Tiers, req.Tiers)
 		assign(&c.CreditToBalance, req.CreditToBalance)
 		assign(&c.Currency, req.Currency)

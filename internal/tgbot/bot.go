@@ -134,10 +134,14 @@ type ReferralSummary struct {
 	Referrals        int
 	SignupBonusCents int64 // for each new friend
 	RevenueSharePct  int   // of each payment of a friend
-	EarnedCents      int64
-	Currency         string // of all amounts; may be empty
-	NextLevelName    string // empty on the highest level
-	NextLevelIn      int    // friends that are missing for the next level
+	// EffectiveSubReferralPct is the share of what friends earn through their own referrals, and
+	// MaxDepth how many levels of referrals count. Below 2 levels, the bot does not mention it.
+	EffectiveSubReferralPct int
+	MaxDepth                int
+	EarnedCents             int64
+	Currency                string // of all amounts; may be empty
+	NextLevelName           string // empty on the highest level
+	NextLevelIn             int    // friends that are missing for the next level
 }
 
 // ReferralBackend is an optional extension of Backend for the referral program. Like AdminExtras, it
@@ -647,8 +651,11 @@ func (b *Bot) referralText(ctx context.Context, sender int64) string {
 	lines := []string{
 		"🎁 Реферальная программа", "", "Ваш уровень: " + level, fmt.Sprintf("Приглашено друзей: %d", s.Referrals),
 		"Бонус за друга: " + formatMoney(s.SignupBonusCents, s.Currency), fmt.Sprintf("Процент от оплат друзей: %d%%", s.RevenueSharePct),
-		"Всего заработано: " + formatMoney(s.EarnedCents, s.Currency),
 	}
+	if s.MaxDepth > 1 && s.EffectiveSubReferralPct > 0 {
+		lines = append(lines, fmt.Sprintf("+ %d%% от дохода их рефералов (до %d ур.)", s.EffectiveSubReferralPct, s.MaxDepth))
+	}
+	lines = append(lines, "Всего заработано: "+formatMoney(s.EarnedCents, s.Currency))
 	if s.NextLevelName != "" {
 		lines = append(lines, fmt.Sprintf("До уровня «%s» осталось пригласить: %d", s.NextLevelName, s.NextLevelIn))
 	}

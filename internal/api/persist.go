@@ -422,6 +422,11 @@ func (s *MemoryStore) restore(doc *stateDocument) error {
 		s.referrals = referrals
 	}
 	s.referralEvents = doc.Billing.ReferralEvents
+	for i := range s.referralEvents {
+		if s.referralEvents[i].Depth == 0 { // from a version that rewarded direct referrers only
+			s.referralEvents[i].Depth = 1
+		}
+	}
 	if doc.Alerts != nil { // missing in files of older versions
 		config, err := doc.Alerts.Normalize()
 		if err != nil {
