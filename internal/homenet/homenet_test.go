@@ -319,6 +319,33 @@ func TestL2TPRendering(t *testing.T) {
 	}
 }
 
+func TestIKEv2Rendering(t *testing.T) {
+	n := normalized(t, HomeNetwork{
+		ID: "ikev2-1", Name: "home-ikev2", NodeID: "gw", TunnelType: TunnelIKEv2IPsec,
+		Subnets: []string{"192.168.50.0/24"},
+		Config:  TunnelConfig{Endpoint: "home.example.com", IPsecPSK: "secret-psk", LocalID: "@orbita", RemoteID: "home.example.com"},
+	})
+	files, err := n.RenderFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all strings.Builder
+	for _, f := range files {
+		all.WriteString(f.Path + "\n" + f.Content)
+	}
+	dev, table := n.InterfaceName(), n.RoutingTable()
+	for _, part := range []string{
+		"conn " + dev, "keyexchange=ikev2", "type=tunnel", "leftid=@orbita", "right=home.example.com",
+		"rightsubnet=192.168.50.0/24", `@orbita home.example.com : PSK "secret-psk"`,
+		fmt.Sprintf("ip -4 route replace 192.168.50.0/24 dev %s table %d", dev, table),
+		fmt.Sprintf("ip -4 rule add fwmark %d lookup %d", table, table),
+	} {
+		if !strings.Contains(all.String(), part) {
+			t.Errorf("the files lack %q:\n%s", part, all.String())
+		}
+	}
+}
+
 func TestTunnelConfigRejects(t *testing.T) {
 	const subnet = "192.168.1.0/24"
 	for name, tt := range map[string]struct {

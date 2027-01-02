@@ -137,8 +137,11 @@ func TestLoginFailures(t *testing.T) {
 	wrong := c.want("POST", "/auth/login", credentials("owner", "wrong password", ""), http.StatusUnauthorized)
 	unknown := c.want("POST", "/auth/login", credentials("hunter2-typo", testPassword, ""), http.StatusUnauthorized)
 	noCode := c.want("POST", "/auth/login", credentials("totp", testPassword, ""), http.StatusUnauthorized)
-	if wrong.Body.String() != unknown.Body.String() || wrong.Body.String() != noCode.Body.String() {
-		t.Error("the response reveals why the login failed")
+	if wrong.Body.String() != unknown.Body.String() {
+		t.Error("the response reveals whether a username exists")
+	}
+	if !strings.Contains(noCode.Body.String(), `"totp_required":true`) {
+		t.Errorf("valid password with missing 2FA code should ask for TOTP, got %s", noCode.Body.String())
 	}
 	if len(wrong.Result().Cookies()) != 0 {
 		t.Error("a failed login sets cookies")

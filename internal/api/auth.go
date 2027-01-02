@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -78,12 +79,22 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	account, known := s.Store.adminByUsername(req.Username)
-	if !s.checkCredentials(account, known, req.Password, req.TOTPCode) {
+	ok, totpRequired := s.checkCredentials(account, known, req.Password, req.TOTPCode)
+	if !ok {
 		// The submitted name is logged only if it exists, because people sometimes
 		// type their password into the username field.
 		s.Store.recordAuth("auth.login_failed", account.id, Actor{Username: account.username, IP: ip})
+		if totpRequired {
+			// Only reached after password verification succeeds, so unknown usernames
+			// and wrong passwords still receive the same generic response below.
+			s.writeJSON(w, http.StatusUnauthorized, map[string]any{
+				"error":         "two-factor code required",
+				"totp_required": true,
+			})
+			return
+		}
 		// One message for all causes, so that a guesser learns neither valid names
-		// nor that a password was right and only the code is missing.
+		// nor why the login failed.
 		s.writeError(w, http.StatusUnauthorized, "invalid username, password or two-factor code")
 		return
 	}
@@ -104,7 +115,8 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 }
 
 // checkCredentials verifies the password and, if enabled, the second factor.
-func (s *server) checkCredentials(account admin, known bool, password, code string) bool {
+// It reports totpRequired=true only after the password has passed and code is empty.
+func (s *server) checkCredentials(account admin, known bool, password, code string) (ok bool, totpRequired bool) {
 	hash := account.passwordHash
 	if !known {
 		// Do the same work for unknown names, or the response time would reveal
@@ -113,14 +125,17 @@ func (s *server) checkCredentials(account admin, known bool, password, code stri
 	}
 	// A disabled account is refused only here, for the same reason.
 	if !auth.VerifyPassword(hash, password) || !known || account.disabled {
-		return false
+		return false, false
 	}
 	if account.totpSecret == "" {
-		return true
+		return true, false
 	}
-	step, ok := auth.VerifyTOTP(account.totpSecret, code, s.Store.now())
+	if strings.TrimSpace(code) == "" {
+		return false, true
+	}
+	step, valid := auth.VerifyTOTP(account.totpSecret, code, s.Store.now())
 	// Consume the step last, so that a wrong password cannot burn a valid code.
-	return ok && s.Store.consumeTOTPStep(account.id, step)
+	return valid && s.Store.consumeTOTPStep(account.id, step), false
 }
 
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {

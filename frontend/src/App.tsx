@@ -277,6 +277,17 @@ function Shell({ session, onLoggedOut }: ShellProps) {
   /** Whether an unpinned sidebar is open for now, because of the pointer or the keyboard. */
   const [peeking, setPeeking] = useState(false);
   const expanded = !collapsed || peeking;
+  // Delay showing the wordmark and header controls until the width transition finishes
+  // so text never wraps or flickers while the sidebar opens.
+  const [labelsVisible, setLabelsVisible] = useState(expanded);
+  useEffect(() => {
+    if (!expanded) {
+      setLabelsVisible(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setLabelsVisible(true), 150);
+    return () => window.clearTimeout(timer);
+  }, [expanded]);
   const [searching, setSearching] = useState(false);
   const hash = useHash();
   const pages = (isScoped(session) ? SCOPED_PAGES : PAGES).filter((item) => !item.privileged || canWrite(session));
@@ -410,25 +421,32 @@ function Shell({ session, onLoggedOut }: ShellProps) {
         {/* The full labels are there before the animation ends, and must not stick out until then. */}
         <Flex vertical style={{ height: '100%', overflow: 'hidden' }}>
           <Flex
-            vertical={!expanded}
             align="center"
-            justify={expanded ? 'space-between' : 'center'}
+            justify={labelsVisible ? 'space-between' : 'center'}
             gap="small"
-            style={{ padding: expanded ? 16 : '16px 8px' }}
+            style={{
+              height: 64,
+              flexShrink: 0,
+              padding: labelsVisible ? '0 16px' : '0 8px',
+              overflow: 'hidden',
+              whiteSpace: 'nowrap',
+            }}
           >
-            <OrbitaLogo size={32} wordmark={expanded} />
-            <LanguageSwitcher size="small" />
-            <Tooltip title={toggleLabel} placement="right">
-              <Button
-                type="text"
-                icon={collapsed ? <RightOutlined /> : <LeftOutlined />}
-                aria-label={toggleLabel}
-                aria-expanded={expanded}
-                onClick={toggleSidebar}
-              />
-            </Tooltip>
+            <OrbitaLogo size={32} wordmark={labelsVisible} />
+            {labelsVisible && <LanguageSwitcher size="small" />}
+            {labelsVisible && (
+              <Tooltip title={toggleLabel} placement="right">
+                <Button
+                  type="text"
+                  icon={collapsed ? <RightOutlined /> : <LeftOutlined />}
+                  aria-label={toggleLabel}
+                  aria-expanded={expanded}
+                  onClick={toggleSidebar}
+                />
+              </Tooltip>
+            )}
           </Flex>
-          <div style={{ padding: '0 12px 12px' }}>
+          <div style={{ padding: '0 12px 12px', flexShrink: 0 }}>
             <Button
               block
               icon={<SearchOutlined />}
@@ -436,8 +454,8 @@ function Shell({ session, onLoggedOut }: ShellProps) {
               aria-keyshortcuts="Control+K Meta+K"
               onClick={() => setSearching(true)}
             >
-              {expanded && (
-                <Flex justify="space-between" style={{ flex: 1 }}>
+              {labelsVisible && (
+                <Flex justify="space-between" style={{ flex: 1, whiteSpace: 'nowrap' }}>
                   <span>{t('Search...')}</span>
                   <Typography.Text type="secondary">Ctrl+K</Typography.Text>
                 </Flex>
@@ -499,7 +517,7 @@ function Shell({ session, onLoggedOut }: ShellProps) {
                 else navigate(key);
               }}
             />
-            <VersionLink collapsed={!expanded} />
+            <VersionLink collapsed={!labelsVisible} />
           </div>
         </Flex>
       </Layout.Sider>

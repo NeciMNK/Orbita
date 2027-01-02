@@ -25,6 +25,7 @@ import {
   Typography,
 } from 'antd';
 import type { TableProps } from 'antd';
+import type { HTMLAttributes } from 'react';
 import { useState } from 'react';
 import {
   createUser,
@@ -351,6 +352,152 @@ function UserSquadsModal({ user, squads, onClose, onSaved }: UserSquadsModalProp
 
 const USERS_PAGE_SIZE_KEY = 'orbita.users.pageSize';
 const USERS_PAGE_SIZE_OPTIONS = [10, 20, 50, 100, 200, 0] as const; // 0 means show all without pagination
+const USERS_COL_ORDER_KEY = 'orbita.users.colOrder';
+const USERS_COL_WIDTHS_KEY = 'orbita.users.colWidths';
+const DEFAULT_COL_ORDER = [
+  'username',
+  'status',
+  'squads',
+  'flags',
+  'expire_at',
+  'traffic',
+  'subscription',
+  'extend',
+  'actions',
+] as const;
+const DEFAULT_COL_WIDTHS: Record<string, number> = {
+  username: 150,
+  status: 140,
+  squads: 230,
+  flags: 150,
+  expire_at: 165,
+  traffic: 190,
+  subscription: 115,
+  extend: 255,
+  actions: 215,
+};
+
+function loadColOrder(): string[] {
+  try {
+    const raw = localStorage.getItem(USERS_COL_ORDER_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        const valid = parsed.filter((k): k is string => typeof k === 'string' && (DEFAULT_COL_ORDER as readonly string[]).includes(k));
+        const missing = DEFAULT_COL_ORDER.filter((k) => !valid.includes(k));
+        if (valid.length > 0) return [...valid, ...missing];
+      }
+    }
+  } catch {
+    // Ignore storage read errors.
+  }
+  return [...DEFAULT_COL_ORDER];
+}
+
+function loadColWidths(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(USERS_COL_WIDTHS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === 'object') {
+        const out: Record<string, number> = {};
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (typeof v === 'number' && v >= 70 && v <= 700) out[k] = v;
+        }
+        return out;
+      }
+    }
+  } catch {
+    // Ignore storage read errors.
+  }
+  return {};
+}
+
+interface ResizableDraggableHeaderProps extends HTMLAttributes<HTMLTableCellElement> {
+  colKey?: string;
+  colWidth?: number;
+  onReorder?: (fromKey: string, toKey: string) => void;
+  onResizeWidth?: (key: string, nextWidth: number) => void;
+}
+
+function ResizableDraggableHeaderCell({
+  colKey,
+  colWidth,
+  onReorder,
+  onResizeWidth,
+  style,
+  children,
+  ...rest
+}: ResizableDraggableHeaderProps) {
+  if (!colKey) {
+    return (
+      <th {...rest} style={style}>
+        {children}
+      </th>
+    );
+  }
+  return (
+    <th
+      {...rest}
+      draggable
+      onDragStart={(event) => {
+        event.dataTransfer.setData('text/plain', colKey);
+        event.dataTransfer.effectAllowed = 'move';
+      }}
+      onDragOver={(event) => {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        const fromKey = event.dataTransfer.getData('text/plain');
+        if (fromKey && fromKey !== colKey) onReorder?.(fromKey, colKey);
+      }}
+      style={{
+        ...style,
+        position: 'relative',
+        cursor: 'grab',
+        userSelect: 'none',
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {children}
+      <span
+        role="separator"
+        aria-orientation="vertical"
+        draggable={false}
+        onClick={(event) => event.stopPropagation()}
+        onDragStart={(event) => event.preventDefault()}
+        onMouseDown={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          const startX = event.clientX;
+          const th = event.currentTarget.parentElement;
+          const startWidth = colWidth ?? th?.getBoundingClientRect().width ?? 140;
+          const handleMove = (moveEvent: MouseEvent) => {
+            const nextWidth = Math.max(70, Math.min(700, Math.round(startWidth + (moveEvent.clientX - startX))));
+            onResizeWidth?.(colKey, nextWidth);
+          };
+          const handleUp = () => {
+            window.removeEventListener('mousemove', handleMove);
+            window.removeEventListener('mouseup', handleUp);
+          };
+          window.addEventListener('mousemove', handleMove);
+          window.addEventListener('mouseup', handleUp);
+        }}
+        style={{
+          position: 'absolute',
+          top: 0,
+          right: 0,
+          bottom: 0,
+          width: 8,
+          cursor: 'col-resize',
+          zIndex: 2,
+        }}
+      />
+    </th>
+  );
+}
 
 function loadUsersPageSize(): number {
   try {
@@ -377,7 +524,52 @@ export function UsersPage() {
   const writable = canWrite(session);
   const [creating, setCreating] = useState(false);
   const [pageSize, setPageSize] = useState<number>(loadUsersPageSize);
+  const [colOrder, setColOrder] = useState<string[]>(loadColOrder);
+  const [colWidths, setColWidths] = useState<Record<string, number>>(loadColWidths);
   const [qrUser, setQRUser] = useState<User | null>(null);
+
+  const reorderColumns = (fromKey: string, toKey: string) => {
+    setColOrder((prev) => {
+      const fromIdx = prev.indexOf(fromKey);
+      const toIdx = prev.indexOf(toKey);
+      if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return prev;
+      const next = [...prev];
+      const [moved] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, moved);
+      try {
+        localStorage.setItem(USERS_COL_ORDER_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage write errors.
+      }
+      return next;
+    });
+  };
+
+  const resizeColumn = (key: string, width: number) => {
+    setColWidths((prev) => {
+      const next = { ...prev, [key]: width };
+      try {
+        localStorage.setItem(USERS_COL_WIDTHS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage write errors.
+      }
+      return next;
+    });
+  };
+
+  const resetColumns = () => {
+    setColOrder([...DEFAULT_COL_ORDER]);
+    setColWidths({});
+    try {
+      localStorage.removeItem(USERS_COL_ORDER_KEY);
+      localStorage.removeItem(USERS_COL_WIDTHS_KEY);
+    } catch {
+      // Ignore storage errors.
+    }
+  };
+
+  const columnsCustomized =
+    JSON.stringify(colOrder) !== JSON.stringify(DEFAULT_COL_ORDER) || Object.keys(colWidths).length > 0;
   const [squadsUser, setSquadsUser] = useState<User | null>(null);
   // IDs, so that the dialogs follow changes of the user.
   const [infoId, setInfoId] = useState<string | null>(null);
@@ -431,13 +623,15 @@ export function UsersPage() {
     users.reload();
   };
 
-  const columns: TableProps<User>['columns'] = [
-    {
+  const baseColumns: Record<string, NonNullable<TableProps<User>['columns']>[number]> = {
+    username: {
+      key: 'username',
       title: t('Username'),
       dataIndex: 'username',
       sorter: (a, b) => a.username.localeCompare(b.username),
     },
-    {
+    status: {
+      key: 'status',
       title: t('Status'),
       dataIndex: 'status',
       render: (status: UserStatus, user) => (
@@ -454,14 +648,9 @@ export function UsersPage() {
         </Space>
       ),
     },
-    {
-      title: t('Flags'),
-      key: 'flags',
-      render: (_, user) => <FlagTags user={user} />,
-    },
-    {
-      title: t('Squads'),
+    squads: {
       key: 'squads',
+      title: t('Squads'),
       render: (_, user) => (
         <Flex align="center" gap="small">
           <SquadTags user={user} squads={squads.data ?? []} />
@@ -476,24 +665,29 @@ export function UsersPage() {
         </Flex>
       ),
     },
-    {
-      title: t('Expires'),
+    flags: {
+      key: 'flags',
+      title: t('Flags'),
+      render: (_, user) => <FlagTags user={user} />,
+    },
+    expire_at: {
       key: 'expire_at',
+      title: t('Expires'),
       render: (_, user) => (user.expire_at ? new Date(user.expire_at).toLocaleString(locale) : t('Never')),
     },
-    {
-      title: t('Traffic'),
+    traffic: {
       key: 'traffic',
+      title: t('Traffic'),
       render: (_, user) => <TrafficCell user={user} />,
     },
-    {
-      title: t('Subscription'),
+    subscription: {
       key: 'subscription',
+      title: t('Subscription'),
       render: (_, user) => <SubscriptionLink user={user} link={linkOf(user)} onShowQR={() => setQRUser(user)} />,
     },
-    {
-      title: t('Extend'),
+    extend: {
       key: 'extend',
+      title: t('Extend'),
       render: (_, user) => {
         // Extending has no effect on unlimited users, except to reactivate them. The free plan has no
         // expiry either, but there the days start a paid term.
@@ -518,9 +712,9 @@ export function UsersPage() {
         );
       },
     },
-    {
-      title: '',
+    actions: {
       key: 'actions',
+      title: '',
       render: (_, user) => (
         <Space>
           <Button size="small" icon={<InfoCircleOutlined />} onClick={() => setInfoId(user.id)}>
@@ -540,7 +734,24 @@ export function UsersPage() {
         </Space>
       ),
     },
-  ];
+  };
+
+  const columns: TableProps<User>['columns'] = colOrder
+    .filter((key) => key in baseColumns)
+    .map((key) => {
+      const width = colWidths[key] ?? DEFAULT_COL_WIDTHS[key];
+      return {
+        ...baseColumns[key],
+        width,
+        onHeaderCell: () =>
+          ({
+            colKey: key,
+            colWidth: width,
+            onReorder: reorderColumns,
+            onResizeWidth: resizeColumn,
+          }) as HTMLAttributes<HTMLTableCellElement>,
+      };
+    });
 
   return (
     <Flex vertical gap="middle">
@@ -570,6 +781,11 @@ export function UsersPage() {
                 }
               }}
             />
+            {columnsCustomized && (
+              <Button onClick={resetColumns}>
+                {t('Reset columns')}
+              </Button>
+            )}
             <Button icon={<ReloadOutlined />} loading={users.loading} onClick={users.reload}>
               {t('Reload')}
             </Button>
@@ -587,6 +803,7 @@ export function UsersPage() {
         <Table<User>
           rowKey="id"
           columns={columns}
+          components={{ header: { cell: ResizableDraggableHeaderCell } }}
           dataSource={users.data ?? []}
           loading={users.loading}
           scroll={{ x: 'max-content' }}

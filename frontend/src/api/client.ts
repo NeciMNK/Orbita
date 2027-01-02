@@ -583,7 +583,7 @@ export interface TopologySnapshot {
   cluster_masters: MasterNode[];
 }
 
-export type TunnelType = 'wireguard' | 'openvpn' | 'l2tp_ipsec';
+export type TunnelType = 'wireguard' | 'openvpn' | 'l2tp_ipsec' | 'ikev2_ipsec';
 
 /** State of the gateway node; it does not prove that the tunnel is up. */
 export type HomeNetworkStatus = 'pending' | NodeStatus;
@@ -612,10 +612,12 @@ export interface TunnelConfigInput {
   ca_pem?: string;
   client_cert_pem?: string;
   client_key_pem?: string;
-  /** L2TP/IPsec. */
+  /** L2TP/IPsec and IKEv2/IPsec. */
   username?: string;
   password?: string;
   ipsec_psk?: string;
+  local_id?: string;
+  remote_id?: string;
 }
 
 /** The server never returns the credentials among the parameters. */
@@ -1414,11 +1416,13 @@ export interface SystemUpdateResult {
 
 export class ApiError extends Error {
   readonly status: number;
+  readonly totpRequired?: boolean;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, totpRequired?: boolean) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.totpRequired = totpRequired;
   }
 }
 
@@ -1471,19 +1475,23 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
     onUnauthorized();
   }
   if (!response.ok) {
-    throw new ApiError(response.status, await readError(response));
+    const info = await readErrorInfo(response);
+    throw new ApiError(response.status, info.message, info.totpRequired);
   }
   return (await response.json()) as T;
 }
 
 // Errors from the panel are {"error": "..."}; a proxy in front may send anything.
-async function readError(response: Response): Promise<string> {
+async function readErrorInfo(response: Response): Promise<{ message: string; totpRequired?: boolean }> {
   const fallback = `Request failed with status ${response.status}`;
   try {
-    const body = (await response.json()) as { error?: unknown } | null;
-    return typeof body?.error === 'string' ? body.error : fallback;
+    const body = (await response.json()) as { error?: unknown; totp_required?: unknown } | null;
+    return {
+      message: typeof body?.error === 'string' ? body.error : fallback,
+      totpRequired: body?.totp_required === true,
+    };
   } catch {
-    return fallback;
+    return { message: fallback };
   }
 }
 

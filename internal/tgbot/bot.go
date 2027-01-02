@@ -513,18 +513,29 @@ func (b *Bot) press(ctx context.Context, c *callback) {
 // errAdminOnly answers everybody else who tries an admin action.
 const errAdminOnly = UserError("Эта команда доступна только администраторам.")
 
-// helpText lists the commands. Users who do not pay do not see those about payments; the backend
-// refuses these commands for them as well.
+// helpText explains how to use the subscription and contact support, with a brief command summary.
+// Users who do not pay do not see anything about payments; the backend refuses those commands too.
 func helpText(hideBilling bool) string {
-	lines := []string{"Команды:", "/start – получить подписку", "/menu – все функции в виде кнопок", "/status – остаток трафика и срок действия"}
-	if !hideBilling {
-		lines = append(lines, "/credit – продлить сейчас и оплатить позже (раз в 30 дней)")
+	lines := []string{
+		"❓ Помощь",
+		"",
+		"• Как подключиться: нажмите «📱 Как подключить» — там пошаговая инструкция и ссылки на приложения.",
+		"• Если VPN не подключается или пропал доступ: обновите подписку в приложении (кнопка обновления рядом с профилем).",
+		"• По любым вопросам напишите администратору или в поддержку.",
+		"",
+		"Команды: /menu (меню), /status (трафик и срок), /invite (пригласить друга)",
 	}
-	lines = append(lines, "/invite – создать код приглашения")
 	if !hideBilling {
-		lines = append(lines, "/remind <дни> – за сколько дней напомнить об оплате, 0 – не напоминать")
+		lines = append(lines, "Уведомления и отсрочка: /remind (напоминания), /credit (продлить в кредит)")
 	}
 	return strings.Join(lines, "\n")
+}
+
+func helpScreen(hideBilling bool) answer {
+	return answer{
+		text: helpText(hideBilling),
+		keys: append([][]button{{{"📱 Как подключить", "m:guide"}, {"🔗 Подписка", "m:sub"}}}, backKeys()...),
+	}
 }
 
 // reply runs a command and returns the answer. name is how the sender calls themselves.
@@ -554,7 +565,17 @@ func (b *Bot) reply(ctx context.Context, sender int64, name, text string) answer
 		}
 		return answer{text: "Отменено.", keys: backKeys()}
 	case "/remind":
-		out, err = b.remind(ctx, sender, args)
+		if args == "" {
+			var account Account
+			if account, err = b.opts.Backend.Status(ctx, sender); err == nil {
+				var scr answer
+				if scr, err = b.remindScreen(ctx, sender, account, ""); err == nil {
+					return scr
+				}
+			}
+		} else {
+			out, err = b.remind(ctx, sender, args)
+		}
 	case "/start":
 		var welcome answer
 		if welcome, err = b.start(ctx, sender, name, args); err == nil {
@@ -582,7 +603,7 @@ func (b *Bot) reply(ctx context.Context, sender int64, name, text string) answer
 	default:
 		// Without an account, or if it cannot be read, the full list does no harm.
 		account, _ := b.opts.Backend.Status(ctx, sender)
-		return answer{text: helpText(account.HideBilling)}
+		return helpScreen(account.HideBilling)
 	}
 	if err != nil {
 		out = b.explain(command, sender, err)

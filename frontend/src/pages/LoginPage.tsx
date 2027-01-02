@@ -2,7 +2,7 @@
 // an HttpOnly cookie set by the API; this page never sees or stores it.
 import { Alert, Button, Card, Flex, Form, Input } from 'antd';
 import { useState } from 'react';
-import { errorMessage, login } from '../api/client';
+import { ApiError, errorMessage, login } from '../api/client';
 import type { LoginRequest, Session } from '../api/client';
 import { OrbitaLogo } from '../components/OrbitaLogo';
 import { useI18n } from '../i18n';
@@ -15,6 +15,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
   const { t } = useI18n();
   const [form] = Form.useForm<LoginRequest>();
   const [error, setError] = useState<string | undefined>(undefined);
+  const [needsTotp, setNeedsTotp] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const submit = async (values: LoginRequest) => {
@@ -23,7 +24,12 @@ export function LoginPage({ onLogin }: LoginPageProps) {
     try {
       onLogin(await login({ ...values, totp_code: values.totp_code ?? '' }));
     } catch (cause) {
-      setError(errorMessage(cause));
+      if (cause instanceof ApiError && cause.totpRequired) {
+        setNeedsTotp(true);
+        setError(undefined);
+      } else {
+        setError(errorMessage(cause));
+      }
       // Each code works only once, so the next attempt needs a new one.
       form.resetFields(['totp_code']);
       setSubmitting(false);
@@ -41,6 +47,11 @@ export function LoginPage({ onLogin }: LoginPageProps) {
           layout="vertical"
           requiredMark={false}
           onFinish={(values) => void submit(values)}
+          onValuesChange={(changed) => {
+            if ('username' in changed && needsTotp) {
+              setNeedsTotp(false);
+            }
+          }}
         >
           <Form.Item
             name="username"
@@ -56,15 +67,19 @@ export function LoginPage({ onLogin }: LoginPageProps) {
           >
             <Input.Password autoComplete="current-password" />
           </Form.Item>
-          {/* Always shown: the API does not reveal whether an account uses 2FA. */}
-          <Form.Item
-            name="totp_code"
-            label={t('Two-factor code')}
-            extra={t('Only if two-factor authentication is enabled')}
-            rules={[{ pattern: /^\d{6}$/, message: t('The code has 6 digits') }]}
-          >
-            <Input inputMode="numeric" maxLength={6} autoComplete="one-time-code" />
-          </Form.Item>
+          {needsTotp && (
+            <Form.Item
+              name="totp_code"
+              label={t('Two-factor code')}
+              extra={t('Only if two-factor authentication is enabled')}
+              rules={[
+                { required: true, message: t('The code has 6 digits') },
+                { pattern: /^\d{6}$/, message: t('The code has 6 digits') },
+              ]}
+            >
+              <Input autoFocus inputMode="numeric" maxLength={6} autoComplete="one-time-code" />
+            </Form.Item>
+          )}
           {error !== undefined && (
             <Alert type="error" showIcon title={error} style={{ marginBottom: 16 }} />
           )}

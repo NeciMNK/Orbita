@@ -1650,6 +1650,17 @@ export const ru = {
     'Настоящий HTTPS-сайт для имитации. Необязательно, если он указан в секрете',
   'host:port of the camouflage site': 'host:port сайта маскировки',
   'https://, or http:// on a loopback address such as 127.0.0.1': 'https:// или http:// на loopback-адресе, например 127.0.0.1',
+  'Reset columns': 'Сбросить колонки',
+  'Drag column headers to reorder; drag the right edge to resize':
+    'Перетаскивайте заголовки колонок для изменения порядка и правый край для изменения ширины',
+  'Billing mode': 'Режим оплаты',
+  'Paid (30d)': 'Платный (+30 дн.)',
+  'Free plan mode': 'Бесплатный тариф',
+  'Perpetual (non-paying)': 'Бессрочный (не платит)',
+  'IKEv2 / IPsec': 'IKEv2 / IPsec',
+  'Pre-shared key (PSK)': 'Общий ключ (PSK)',
+  'Remote identity': 'Удалённый идентификатор',
+  'Local identity': 'Локальный идентификатор',
 };
 
 /** Every text that may be passed to t(). */

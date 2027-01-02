@@ -128,7 +128,7 @@ func (b *Bot) pressMenu(ctx context.Context, sender int64, data string) (answer,
 	case "guide":
 		return guideScreen(), nil
 	case "help":
-		return answer{text: helpText(account.HideBilling), keys: backKeys()}, nil
+		return helpScreen(account.HideBilling), nil
 	case "credit":
 		return b.creditScreen(ctx, sender, account, arg == "yes")
 	case "remind":

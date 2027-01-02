@@ -60,6 +60,7 @@ export const TUNNEL_LABELS: Record<TunnelType, string> = {
   wireguard: 'WireGuard',
   openvpn: 'OpenVPN',
   l2tp_ipsec: 'L2TP/IPsec',
+  ikev2_ipsec: 'IKEv2/IPsec',
 };
 
 const STATUS_COLORS: Record<HomeNetworkStatus, string> = {
@@ -146,6 +147,23 @@ function TunnelFields({ type }: { type: TunnelType }) {
           </Form.Item>
           <Form.Item name={['config', 'ipsec_psk']} label={t('IPsec preshared key')} rules={required(t, t('Preshared key'))}>
             <Input.Password autoComplete="new-password" />
+          </Form.Item>
+        </>
+      );
+    case 'ikev2_ipsec':
+      return (
+        <>
+          <Form.Item name={['config', 'endpoint']} label={t('Server')} extra={t('Host without a port')} rules={required(t, t('Server'))}>
+            <Input autoComplete="off" placeholder="home.example.com" />
+          </Form.Item>
+          <Form.Item name={['config', 'ipsec_psk']} label={t('Pre-shared key (PSK)')} rules={required(t, t('Preshared key'))}>
+            <Input.Password autoComplete="new-password" />
+          </Form.Item>
+          <Form.Item name={['config', 'local_id']} label={t('Local identity')} extra={t('Optional')}>
+            <Input autoComplete="off" placeholder="@orbita-node" />
+          </Form.Item>
+          <Form.Item name={['config', 'remote_id']} label={t('Remote identity')} extra={t('Optional')}>
+            <Input autoComplete="off" placeholder="home.example.com" />
           </Form.Item>
         </>
       );

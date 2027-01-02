@@ -52,10 +52,12 @@ type TunnelConfig struct {
 	ClientCertPEM string `json:"client_cert_pem,omitempty"`
 	ClientKeyPEM  string `json:"client_key_pem,omitempty"`
 
-	// L2TP/IPsec. Password and IPsecPSK are credentials.
+	// L2TP/IPsec and IKEv2/IPsec. Password and IPsecPSK are credentials.
 	Username string `json:"username,omitempty"`
 	Password string `json:"password,omitempty"`
 	IPsecPSK string `json:"ipsec_psk,omitempty"`
+	LocalID  string `json:"local_id,omitempty"`  // optional IKEv2 leftid
+	RemoteID string `json:"remote_id,omitempty"` // optional IKEv2 rightid
 }
 
 // redacted returns a copy without credentials.
@@ -69,7 +71,9 @@ func (c TunnelConfig) redacted() TunnelConfig {
 func (c TunnelConfig) normalize(kind TunnelType) (TunnelConfig, error) {
 	wireGuard := c.PrivateKey != "" || c.PeerPublicKey != "" || c.PresharedKey != "" || len(c.Addresses) > 0 || c.MTU != 0
 	openVPN := c.Transport != "" || c.CAPEM != "" || c.ClientCertPEM != "" || c.ClientKeyPEM != ""
-	l2tp := c.Username != "" || c.Password != "" || c.IPsecPSK != ""
+	l2tpCreds := c.Username != "" || c.Password != ""
+	ipsecPSK := c.IPsecPSK != ""
+	ikev2IDs := c.LocalID != "" || c.RemoteID != ""
 	c.PublicKey = "" // read-only
 
 	// Refuse foreign fields instead of ignoring them, or a credential would be stored
@@ -78,16 +82,19 @@ func (c TunnelConfig) normalize(kind TunnelType) (TunnelConfig, error) {
 	var err error
 	switch kind {
 	case TunnelWireGuard:
-		foreign = openVPN || l2tp
+		foreign = openVPN || l2tpCreds || ipsecPSK || ikev2IDs
 		c, err = c.normalizeWireGuard()
 	case TunnelOpenVPN:
-		foreign = wireGuard || l2tp
+		foreign = wireGuard || l2tpCreds || ipsecPSK || ikev2IDs
 		c, err = c.normalizeOpenVPN()
 	case TunnelL2TPIPsec:
-		foreign = wireGuard || openVPN
+		foreign = wireGuard || openVPN || ikev2IDs
 		err = c.checkL2TP()
+	case TunnelIKEv2IPsec:
+		foreign = wireGuard || openVPN || l2tpCreds
+		err = c.checkIKEv2()
 	default:
-		return TunnelConfig{}, errors.New("tunnel_type must be wireguard, openvpn or l2tp_ipsec")
+		return TunnelConfig{}, errors.New("tunnel_type must be wireguard, openvpn, l2tp_ipsec or ikev2_ipsec")
 	}
 	if foreign {
 		return TunnelConfig{}, fmt.Errorf("config contains fields that do not belong to %s", kind)
@@ -184,6 +191,23 @@ func (c TunnelConfig) checkL2TP() error {
 		{"username", c.Username}, {"password", c.Password}, {"ipsec_psk", c.IPsecPSK},
 	} {
 		if !validSecret(field.value) {
+			return fmt.Errorf("%s must be 1-%d printable ASCII characters without spaces, quotes, backslashes or #", field.name, maxSecretLength)
+		}
+	}
+	return nil
+}
+
+func (c TunnelConfig) checkIKEv2() error {
+	if !validHost(c.Endpoint) {
+		return errors.New("endpoint must be a host name or IP address without a port")
+	}
+	if !validSecret(c.IPsecPSK) {
+		return fmt.Errorf("ipsec_psk must be 1-%d printable ASCII characters without spaces, quotes, backslashes or #", maxSecretLength)
+	}
+	for _, field := range []struct{ name, value string }{
+		{"local_id", c.LocalID}, {"remote_id", c.RemoteID},
+	} {
+		if field.value != "" && !validSecret(field.value) {
 			return fmt.Errorf("%s must be 1-%d printable ASCII characters without spaces, quotes, backslashes or #", field.name, maxSecretLength)
 		}
 	}
@@ -331,6 +355,8 @@ func (n HomeNetwork) RenderFiles() ([]File, error) {
 		return []File{file}, err
 	case TunnelL2TPIPsec:
 		return n.renderL2TP(), nil
+	case TunnelIKEv2IPsec:
+		return n.renderIKEv2(), nil
 	}
 	return nil, fmt.Errorf("unknown tunnel type %q", n.TunnelType)
 }
@@ -424,5 +450,54 @@ lcp-echo-failure 3
 `, dev, c.Username, c.Password)},
 		// pppd runs these scripts for every connection, hence the check of the device.
 		{Path: "/etc/ppp/ip-up.d/" + dev, Content: fmt.Sprintf("#!/bin/sh\n[ \"$1\" = \"%s\" ] || exit 0\n%s", dev, routes.String())},
+	}
+}
+
+func (n HomeNetwork) renderIKEv2() []File {
+	dev, c, table := n.InterfaceName(), n.Config, n.RoutingTable()
+	leftID := c.LocalID
+	if leftID == "" {
+		leftID = "%any"
+	}
+	rightID := c.RemoteID
+	if rightID == "" {
+		rightID = c.Endpoint
+	}
+	var routes strings.Builder
+	hasV4, hasV6 := false, false
+	for _, p := range n.prefixes() {
+		family := "-4"
+		if p.Addr().Is6() {
+			family = "-6"
+			hasV6 = true
+		} else {
+			hasV4 = true
+		}
+		fmt.Fprintf(&routes, "ip %s route replace %s dev %s table %d\n", family, p, dev, table)
+	}
+	if hasV4 {
+		fmt.Fprintf(&routes, "ip -4 rule del fwmark %d lookup %d 2>/dev/null || true\n", table, table)
+		fmt.Fprintf(&routes, "ip -4 rule add fwmark %d lookup %d\n", table, table)
+	}
+	if hasV6 {
+		fmt.Fprintf(&routes, "ip -6 rule del fwmark %d lookup %d 2>/dev/null || true\n", table, table)
+		fmt.Fprintf(&routes, "ip -6 rule add fwmark %d lookup %d\n", table, table)
+	}
+	return []File{
+		{Path: "/etc/ipsec.d/" + dev + ".conf", Content: fmt.Sprintf(`conn %s
+    keyexchange=ikev2
+    type=tunnel
+    authby=secret
+    left=%%defaultroute
+    leftid=%s
+    right=%s
+    rightid=%s
+    rightsubnet=%s
+    mark=%d
+    dpdaction=restart
+    auto=start
+`, dev, leftID, c.Endpoint, rightID, strings.Join(n.Subnets, ","), table)},
+		{Path: "/etc/ipsec.d/" + dev + ".secrets", Content: fmt.Sprintf("%s %s : PSK \"%s\"\n", leftID, rightID, c.IPsecPSK)},
+		{Path: "/etc/ipsec.d/" + dev + "-routes.sh", Content: fmt.Sprintf("#!/bin/sh\nset -e\nip link add %s type xfrm if_id %d 2>/dev/null || true\nip link set %s up\n%s", dev, table, dev, routes.String())},
 	}
 }

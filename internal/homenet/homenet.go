@@ -25,9 +25,10 @@ type TunnelType string
 
 // Tunnel types.
 const (
-	TunnelWireGuard TunnelType = "wireguard"
-	TunnelOpenVPN   TunnelType = "openvpn"
-	TunnelL2TPIPsec TunnelType = "l2tp_ipsec"
+	TunnelWireGuard  TunnelType = "wireguard"
+	TunnelOpenVPN    TunnelType = "openvpn"
+	TunnelL2TPIPsec  TunnelType = "l2tp_ipsec"
+	TunnelIKEv2IPsec TunnelType = "ikev2_ipsec"
 )
 
 // Status is the state of the gateway node of a home network. Nodes do not report on

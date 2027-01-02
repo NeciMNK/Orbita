@@ -4706,7 +4706,7 @@ components:
             $ref: "#/components/schemas/MasterNode"
     TunnelType:
       type: string
-      enum: [wireguard, openvpn, l2tp_ipsec]
+      enum: [wireguard, openvpn, l2tp_ipsec, ikev2_ipsec]
     HomeNetworkStatus:
       type: string
       enum: [pending, online, degraded, offline]
@@ -4772,7 +4772,13 @@ components:
         ipsec_psk:
           type: string
           writeOnly: true
-          description: "`l2tp_ipsec`"
+          description: "`l2tp_ipsec` or `ikev2_ipsec`"
+        local_id:
+          type: string
+          description: "`ikev2_ipsec`: optional local identity (leftid)"
+        remote_id:
+          type: string
+          description: "`ikev2_ipsec`: optional remote identity (rightid)"
     CreateHomeNetworkRequest:
       type: object
       required: [name, node_id, tunnel_type, subnets, config]

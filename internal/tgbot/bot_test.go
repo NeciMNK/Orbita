@@ -247,7 +247,7 @@ func TestCommands(t *testing.T) {
 	say(userID, "/credit")
 	telegram.wantAnswer("42: next credit in 30 days")
 	say(userID, "/unknown")
-	telegram.wantAnswer("Команды:")
+	telegram.wantAnswer("Помощь")
 
 	say(userID, "/extend bob 7")
 	telegram.wantAnswer("только администраторам")

@@ -191,8 +191,34 @@ export function UserEditModal({ user, squads, hosts, onClose, onChanged }: UserE
     if (Object.keys(body).length === 0 || (await send(body))) onClose();
   };
 
+  const applyBillingMode = (mode: 'paid' | 'free' | 'perpetual') => {
+    if (mode === 'paid') {
+      const currentExpire = form.getFieldValue('expire_at') as string | undefined;
+      const nextExpire = currentExpire || toLocalInput(new Date(Date.now() + 30 * 86400 * 1000).toISOString());
+      form.setFieldsValue({ is_free_plan: false, is_non_paying: false, expire_at: nextExpire });
+    } else if (mode === 'free') {
+      form.setFieldsValue({ is_free_plan: true, is_non_paying: false, expire_at: '' });
+    } else {
+      form.setFieldsValue({ is_free_plan: false, is_non_paying: true, expire_at: '' });
+    }
+  };
+
   const general = (
     <Row gutter={16}>
+      <Col span={24} style={{ marginBottom: 12 }}>
+        <Flex wrap align="center" gap="small">
+          <Typography.Text type="secondary">{t('Billing mode')}:</Typography.Text>
+          <Button size="small" onClick={() => applyBillingMode('paid')}>
+            {t('Paid (30d)')}
+          </Button>
+          <Button size="small" onClick={() => applyBillingMode('free')}>
+            {t('Free plan mode')}
+          </Button>
+          <Button size="small" onClick={() => applyBillingMode('perpetual')}>
+            {t('Perpetual (non-paying)')}
+          </Button>
+        </Flex>
+      </Col>
       <Col xs={24} md={12}>
         <Form.Item name="username" label={t('Username')} rules={plainNameRules(t, t('Username'))}>
           <Input autoComplete="off" />
